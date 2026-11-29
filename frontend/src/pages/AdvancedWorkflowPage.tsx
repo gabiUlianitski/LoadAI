@@ -2264,6 +2264,11 @@ export default function AdvancedWorkflowPage() {
   // Get all components from registry
   const allComponents = Object.values(componentRegistry);
 
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+  const toggleCategory = (catId: string) => {
+    setCollapsedCategories(prev => ({ ...prev, [catId]: !prev[catId] }));
+  };
+
   // Group components by category
   // The vector nodes live in the dedicated "Connectors" sidebar tab, not in the components list
   const componentCategories = categories.filter(cat => cat.id !== 'vector').map(cat => ({
@@ -2819,12 +2824,44 @@ export default function AdvancedWorkflowPage() {
                 }}
               />
 
-              {filteredCategories.map(category => (
-                <Box key={category.id} sx={{ mb: 3 }}>
-                  <Typography sx={{ fontSize: 10, textTransform: 'uppercase', color: '#707090', fontWeight: 600, mb: 1 }}>
-                    {category.title} ({category.items.length})
-                  </Typography>
-                  {category.items.map(component => (
+              <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mb: 1.5 }}>
+                <Typography
+                  onClick={() => setCollapsedCategories({})}
+                  sx={{ fontSize: 10, color: '#8b5cf6', cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                >
+                  Expand all
+                </Typography>
+                <Typography sx={{ fontSize: 10, color: '#4b4b6b' }}>|</Typography>
+                <Typography
+                  onClick={() => setCollapsedCategories(Object.fromEntries(componentCategories.map(c => [c.id, true])))}
+                  sx={{ fontSize: 10, color: '#8b5cf6', cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
+                >
+                  Collapse all
+                </Typography>
+              </Box>
+
+              {filteredCategories.map(category => {
+                const isCollapsed = !searchQuery.trim() && !!collapsedCategories[category.id];
+                return (
+                <Box key={category.id} sx={{ mb: isCollapsed ? 1.25 : 2.5 }}>
+                  <Box
+                    onClick={() => toggleCategory(category.id)}
+                    sx={{
+                      display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                      cursor: 'pointer', py: 0.6, px: 0.75, mb: isCollapsed ? 0 : 1,
+                      borderRadius: 1, userSelect: 'none',
+                      bgcolor: '#1e1e30', border: '1px solid #2d2d44',
+                      '&:hover': { borderColor: '#6366f1', bgcolor: '#252538' },
+                    }}
+                  >
+                    <Typography sx={{ fontSize: 10, textTransform: 'uppercase', color: '#a0a0c0', fontWeight: 600 }}>
+                      {category.title} ({category.items.length})
+                    </Typography>
+                    <Typography sx={{ fontSize: 11, color: '#8b5cf6', fontWeight: 700, lineHeight: 1 }}>
+                      {isCollapsed ? '▸' : '▾'}
+                    </Typography>
+                  </Box>
+                  {!isCollapsed && category.items.map(component => (
                     <Box
                       key={component.type}
                       draggable
@@ -2860,7 +2897,8 @@ export default function AdvancedWorkflowPage() {
                     </Box>
                   ))}
                 </Box>
-              ))}
+                );
+              })}
             </>
           )}
 
