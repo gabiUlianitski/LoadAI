@@ -1,0 +1,173 @@
+"""
+Connector catalog, persistence helpers and secret masking.
+
+A connector row stores non-secret settings in `config_json` and secrets in
+`credentials_json`. Anything returned to the browser goes through
+`row_to_public()`, which masks every credential value and any password embedded
+in a connection URI.
+"""
+import json
+import re
+from typing import Any, Dict, Optional
+
+from database import get_connection
+
+# db = vector databases, file = vector files / S3, rdb = relational databases, storage = local files
+CATEGORIES = ("db", "model", "file", "rdb", "storage")
+
+PROVIDERS: Dict[str, Dict[str, str]] = {
+    # Vector databases
+    "pgvector": {"category": "db", "label": "PostgreSQL / pgvector"},
+    "qdrant": {"category": "db", "label": "Qdrant"},
+    "pinecone": {"category": "db", "label": "Pinecone"},
+    "weaviate": {"category": "db", "label": "Weaviate"},
+    "sqlite_vec": {"category": "db", "label": "SQLite-vec"},
+    # Embedding models
+    "huggingface": {"category": "model", "label": "Hugging Face"},
+    "openai": {"category": "model", "label": "OpenAI"},
+    "cohere": {"category": "model", "label": "Cohere"},
+    "voyage": {"category": "model", "label": "Voyage AI"},
+    "custom_model": {"category": "model", "label": "Custom / Legacy Model"},
+    # Vector files & object storage
+    "json_jsonl": {"category": "file", "label": "JSON / JSONL"},
+    "csv": {"category": "file", "label": "CSV"},
+    "npy": {"category": "file", "label": "NumPy (.npy)"},
+    "pdf": {"category": "file", "label": "PDF Document (.pdf)"},
+    "s3": {"category": "file", "label": "AWS S3 Bucket"},
+    # Relational databases
+    "postgresql": {"category": "rdb", "label": "PostgreSQL"},
+    "mssql": {"category": "rdb", "label": "Microsoft SQL Server"},
+    "oracle": {"category": "rdb", "label": "Oracle"},
+    "mysql": {"category": "rdb", "label": "MySQL"},
+    "mariadb": {"category": "rdb", "label": "MariaDB"},
+    "sqlite": {"category": "rdb", "label": "SQLite"},
+    # Local file storage
+    "local_files": {"category": "storage", "label": "Local files"},
+}
+
+MASK_PREFIX = "****"
+_URI_PASSWORD = re.compile(r"(://[^:/@\s]+:)([^@\s]+)(@)")
+
+
+def provider_label(provider: str) -> str:
+    return PROVIDERS.get(provider, {}).get("label", provider)
+
+
+def mask_secret(value: Any) -> str:
+    text = str(value or "")
+    if not text:
+        return ""
+    # Long secrets keep their last 4 chars so users can tell keys apart.
+    return MASK_PREFIX + (text[-4:] if len(text) >= 12 else "")
+
+
+def is_masked(value: Any) -> bool:
+    return isinstance(value, str) and value.startswith(MASK_PREFIX)
+
+
+def mask_uri(uri: str) -> str:
+    return _URI_PASSWORD.sub(lambda m: f"{m.group(1)}{MASK_PREFIX}{m.group(3)}", uri)
+
+
+def merge_credentials(existing: Dict[str, Any], incoming: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Masked values coming back from the UI mean "unchanged"; empty values remove the secret."""
+    if incoming is None:
+        return dict(existing)
+    merged: Dict[str, Any] = {}
+    for key, value in incoming.items():
+        if is_masked(value):
+            if key in existing:
+                merged[key] = existing[key]
+        elif value not in (None, ""):
+            merged[key] = value
+    return merged
+
+
+def merge_config(existing: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep the stored connection URI when the UI sends back its masked form."""
+    merged = dict(incoming)
+    uri = merged.get("connection_uri")
+    old_uri = existing.get("connection_uri")
+    if isinstance(uri, str) and MASK_PREFIX in uri and old_uri and mask_uri(old_uri) == uri:
+        merged["connection_uri"] = old_uri
+    return merged
+
+
+def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    clean: Dict[str, Any] = {}
+    for key, value in (config or {}).items():
+        if isinstance(value, str):
+            value = value.strip()
+        if value in (None, ""):
+            continue
+        if key in ("dimensions", "port"):
+            try:
+                value = int(value)
+            except (TypeError, ValueError):
+                raise ValueError(f"'{key}' must be an integer")
+            if value <= 0:
+                raise ValueError(f"'{key}' must be positive")
+        clean[key] = value
+    return clean
+
+
+def _loads(text: Optional[str]) -> Dict[str, Any]:
+    if not text:
+        return {}
+    try:
+        data = json.loads(text)
+        return data if isinstance(data, dict) else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _iso(value: Any) -> Optional[str]:
+    return value.isoformat() if value is not None else None
+
+
+def row_to_internal(row: Any) -> Dict[str, Any]:
+    """Full connector including secrets - server side only."""
+    config = _loads(row["config_json"])
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "category": row["category"],
+        "provider": row["provider"],
+        "config": config,
+        "credentials": _loads(row["credentials_json"]),
+        "detected_dimensions": row["detected_dimensions"],
+        "dimensions": row["detected_dimensions"] or config.get("dimensions"),
+        "status": row["status"] or "untested",
+        "status_message": row["status_message"],
+        "last_tested_at": _iso(row["last_tested_at"]),
+        "created_at": _iso(row["created_at"]),
+        "updated_at": _iso(row["updated_at"]),
+    }
+
+
+def row_to_public(row: Any) -> Dict[str, Any]:
+    data = row_to_internal(row)
+    if isinstance(data["config"].get("connection_uri"), str):
+        data["config"]["connection_uri"] = mask_uri(data["config"]["connection_uri"])
+    data["credentials"] = {k: mask_secret(v) for k, v in data["credentials"].items()}
+    data["has_credentials"] = bool(data["credentials"])
+    data["provider_label"] = provider_label(data["provider"])
+    return data
+
+
+SELECT_COLUMNS = """
+    id, name, category, provider, config_json, credentials_json, detected_dimensions,
+    status, status_message, last_tested_at, created_at, updated_at
+"""
+
+
+async def load_connector(connector_id: str) -> Optional[Dict[str, Any]]:
+    """Connector with unmasked credentials (for test / workflow execution)."""
+    if not connector_id:
+        return None
+    conn = await get_connection()
+    try:
+        row = await conn.fetchrow(f"SELECT {SELECT_COLUMNS} FROM connectors WHERE id = $1", str(connector_id))
+        return row_to_internal(row) if row else None
+    finally:
+        await conn.close()

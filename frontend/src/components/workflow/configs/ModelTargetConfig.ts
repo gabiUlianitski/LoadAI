@@ -1,0 +1,71 @@
+import { ComponentConfig } from '../types';
+
+export const ModelTargetConfig: ComponentConfig = {
+  type: 'vectorvault-model-target',
+  category: 'vector',
+  name: 'Embedding Model Target',
+  description: 'Choose where to save and register your newly trained embedding model',
+  icon: '🎯',
+  tabs: [
+    { id: 'output', label: 'Model Output' },
+  ],
+  fields: [
+    {
+      name: 'destination_type',
+      label: 'Target Destination',
+      type: 'select',
+      default: 'catalog',
+      options: [
+        { value: 'catalog', label: 'LoadAI Embedding Models Catalog' },
+        { value: 'local_folder', label: 'Local Folder Path' },
+      ],
+      helpText: 'Where the newly trained model weights and metadata will be stored',
+      tab: 'output',
+    },
+    {
+      name: 'custom_output_dir',
+      label: 'Destination Folder',
+      type: 'folder',
+      default: '',
+      placeholder: 'Click Browse to choose a folder...',
+      showWhen: { field: 'destination_type', equals: 'local_folder' },
+      helpText: 'Select a local folder where the trained model folder will be saved',
+      tab: 'output',
+    },
+    {
+      name: 'output_model_name',
+      label: 'New Model Name',
+      type: 'text',
+      required: true,
+      default: 'custom-domain-embedder-v1',
+      helpText: 'Name for the newly trained model in your Embedding Models page',
+      tab: 'output',
+    },
+    {
+      name: 'create_connector',
+      label: 'Register as Model Connector',
+      type: 'boolean',
+      default: true,
+      helpText: 'Automatically create or update a reusable Model Connector for this trained model on execution',
+      tab: 'output',
+    },
+    {
+      name: 'connector_name',
+      label: 'Connector Name (Optional)',
+      type: 'text',
+      default: '',
+      placeholder: 'Defaults to New Model Name',
+      showWhen: { field: 'create_connector', equals: true },
+      helpText: 'Display name in your Connectors hub (leave blank to match New Model Name)',
+      tab: 'output',
+    },
+    {
+      name: 'notes',
+      label: 'Description / Notes (Optional)',
+      type: 'text',
+      default: '',
+      helpText: 'Optional description shown on the Embedding Models card',
+      tab: 'output',
+    },
+  ],
+};

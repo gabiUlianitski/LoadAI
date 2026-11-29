@@ -1,0 +1,67 @@
+import { ComponentConfig } from '../types';
+
+export const VectorVaultProjectorConfig: ComponentConfig = {
+  type: 'vectorvault-projector',
+  category: 'ai_transformation',
+  name: 'VectorVault Projector',
+  description: 'Cross-model projection (X @ W) with quality metrics',
+  icon: '🧬',
+  tabs: [
+    { id: 'models', label: 'Models' },
+    { id: 'advanced', label: 'Advanced' },
+  ],
+  fields: [
+    {
+      name: 'input_connector',
+      label: 'Source',
+      type: 'linked-connector',
+      linkedNode: 'input',
+      helpText: 'Taken from the Vector Source connected to this node',
+      tab: 'models',
+    },
+    {
+      name: 'source_model_id',
+      label: 'Source Embedding Model',
+      type: 'model',
+      modelDimensionsFrom: 'input',
+      inheritModelFrom: 'input',
+      autoDetectModel: true,
+      helpText: 'Model that produced the source vectors (Embedding Models page)',
+      tab: 'models',
+    },
+    {
+      name: 'output_connector',
+      label: 'Target',
+      type: 'linked-connector',
+      linkedNode: 'output',
+      helpText: 'Taken from the Vector Target connected to this node',
+      tab: 'models',
+    },
+    {
+      name: 'target_model_id',
+      label: 'Target Embedding Model',
+      type: 'model',
+      modelDimensionsFrom: 'output',
+      inheritModelFrom: 'output',
+      excludeModelOfField: 'source_model_id',
+      helpText: 'Model space to project into (Embedding Models page)',
+      tab: 'models',
+    },
+    {
+      name: 'normalize_output',
+      label: 'L2-normalize output',
+      type: 'boolean',
+      default: true,
+      helpText: 'Unit-length vectors (recommended for cosine indexes)',
+      tab: 'advanced',
+    },
+    {
+      name: 'metrics_sample',
+      label: 'Metrics Sample Size',
+      type: 'number',
+      default: 1000,
+      helpText: 'Vectors used for Cosine Fidelity / Recall@10',
+      tab: 'advanced',
+    },
+  ],
+};

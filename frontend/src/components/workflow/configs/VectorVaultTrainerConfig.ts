@@ -1,0 +1,66 @@
+import { ComponentConfig } from '../types';
+
+export const VectorVaultTrainerConfig: ComponentConfig = {
+  type: 'vectorvault-trainer',
+  category: 'ai_transformation',
+  name: 'Embedding Model Trainer',
+  description: 'Train a custom domain embedding model from raw text data',
+  icon: '🎓',
+  tabs: [
+    { id: 'training', label: 'Training Setup' },
+    { id: 'advanced', label: 'Hyperparameters' },
+  ],
+  fields: [
+    {
+      name: 'file_connector_id',
+      label: 'Training Data File',
+      type: 'connector',
+      required: true,
+      helpText: 'Select your raw domain text file connector (e.g. JsonTest, .csv, .json, .jsonl)',
+      tab: 'training',
+    },
+    {
+      name: 'base_model_id',
+      label: 'Base Model Architecture',
+      type: 'model',
+      required: true,
+      helpText: 'Starting backbone architecture to fine-tune on your domain text',
+      tab: 'training',
+    },
+    {
+      name: 'text_column',
+      label: 'Text Column',
+      type: 'column',
+      sourceConnectorField: 'file_connector_id',
+      default: 'text',
+      helpText: 'Pick the column containing your domain text (or query column if using pairs)',
+      tab: 'training',
+    },
+    {
+      name: 'positive_column',
+      label: 'Positive Pair Column (Optional)',
+      type: 'column',
+      sourceConnectorField: 'file_connector_id',
+      allowEmpty: true,
+      default: '',
+      helpText: 'Optional matching answer/passage column for supervised contrastive training',
+      tab: 'training',
+    },
+    {
+      name: 'epochs',
+      label: 'Training Epochs',
+      type: 'number',
+      default: 1,
+      helpText: 'Number of passes over the training file (1-5 recommended)',
+      tab: 'advanced',
+    },
+    {
+      name: 'batch_size',
+      label: 'Batch Size',
+      type: 'number',
+      default: 16,
+      helpText: 'Samples per gradient step (8, 16, or 32)',
+      tab: 'advanced',
+    },
+  ],
+};

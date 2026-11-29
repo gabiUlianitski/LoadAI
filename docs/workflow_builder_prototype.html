@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Complete Workflow Builder - All 28 Components</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0a0a14; color: #e0e0e0; height: 100vh; overflow: hidden; }
+.toolbar { background: linear-gradient(135deg, #1a1a2e 0%, #16162a 100%); border-bottom: 1px solid #2d2d44; padding: 12px 20px; display: flex; justify-content: space-between; align-items: center; }
+.toolbar-left { display: flex; align-items: center; gap: 20px; }
+.logo { font-size: 18px; font-weight: 700; color: #6366f1; }
+.btn { padding: 8px 16px; border-radius: 6px; border: none; font-size: 13px; cursor: pointer; transition: all 0.2s; font-weight: 500; }
+.btn-primary { background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%); color: white; }
+.btn-secondary { background: #2d2d44; color: #e0e0e0; }
+.main-container { display: flex; height: calc(100vh - 57px); }
+.sidebar { width: 280px; background: #1a1a2e; border-right: 1px solid #2d2d44; overflow-y: auto; padding: 16px; }
+.canvas-container { flex: 1; background: #0f0f1e; overflow: auto; }
+.canvas { min-width: 2000px; min-height: 2000px; background-image: linear-gradient(#1a1a2e 1px, transparent 1px), linear-gradient(90deg, #1a1a2e 1px, transparent 1px); background-size: 20px 20px; position: relative; padding: 40px; }
+.component-item { background: #252538; border: 1px solid #3d3d54; border-radius: 6px; padding: 10px; margin-bottom: 8px; cursor: grab; display: flex; gap: 10px; align-items: center; transition: all 0.2s; }
+.component-item:hover { background: #2d2d44; border-color: #6366f1; transform: translateX(4px); }
+.component-icon { width: 28px; height: 28px; background: linear-gradient(135deg, #6366f1, #8b5cf6); border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 14px; }
+.component-name { font-size: 12px; font-weight: 600; color: #e0e0e0; }
+.component-desc { font-size: 10px; color: #707090; }
+.category-title { font-size: 11px; text-transform: uppercase; color: #707090; font-weight: 600; margin: 16px 0 10px 0; }
+.workflow-node { position: absolute; background: #1a1a2e; border: 2px solid #3d3d54; border-radius: 8px; padding: 14px; width: 220px; cursor: move; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
+.workflow-node:hover { border-color: #6366f1; }
+.node-header { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.node-icon { width: 32px; height: 32px; background: linear-gradient(135deg, #6366f1, #8b5cf6); border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 16px; }
+.node-title { font-size: 12px; font-weight: 600; flex: 1; }
+.node-actions { display: flex; gap: 4px; }
+.node-btn { width: 22px; height: 22px; background: #2d2d44; border: none; border-radius: 4px; color: #e0e0e0; cursor: pointer; font-size: 11px; }
+.node-btn:hover { background: #6366f1; }
+.node-content { background: #252538; border-radius: 4px; padding: 8px; font-size: 10px; color: #a0a0b0; max-height: 40px; overflow: hidden; }
+.modal-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.85); z-index: 1000; align-items: center; justify-content: center; }
+.modal-overlay.active { display: flex; }
+.modal { background: #1a1a2e; border: 2px solid #3d3d54; border-radius: 12px; width: 90%; max-width: 750px; max-height: 88vh; overflow: hidden; display: flex; flex-direction: column; }
+.modal-header { background: linear-gradient(135deg, #2d2d44, #3d3d54); padding: 16px 20px; border-bottom: 1px solid #3d3d54; display: flex; justify-content: space-between; align-items: center; }
+.modal-title { font-size: 17px; font-weight: 600; display: flex; gap: 10px; align-items: center; }
+.modal-close { background: transparent; border: none; color: #a0a0b0; font-size: 22px; cursor: pointer; }
+.modal-close:hover { color: #ef4444; }
+.modal-body { padding: 20px; overflow-y: auto; flex: 1; }
+.modal-footer { background: #16162a; padding: 14px 20px; border-top: 1px solid #2d2d44; display: flex; justify-content: flex-end; gap: 10px; }
+.form-group { margin-bottom: 16px; }
+.form-label { display: block; font-size: 12px; color: #a0a0b0; margin-bottom: 6px; font-weight: 500; }
+.form-input, .form-select, .form-textarea { width: 100%; background: #252538; border: 1px solid #3d3d54; border-radius: 6px; padding: 9px; color: #e0e0e0; font-size: 12px; }
+.form-input:focus, .form-select:focus, .form-textarea:focus { outline: none; border-color: #6366f1; }
+.form-textarea { min-height: 80px; font-family: 'Courier New', monospace; resize: vertical; }
+.form-help { font-size: 10px; color: #707090; margin-top: 4px; }
+.tabs { display: flex; gap: 4px; margin-bottom: 18px; border-bottom: 2px solid #2d2d44; }
+.tab { padding: 8px 14px; background: transparent; border: none; color: #a0a0b0; cursor: pointer; font-size: 12px; border-bottom: 2px solid transparent; margin-bottom: -2px; }
+.tab.active { color: #6366f1; border-bottom-color: #6366f1; }
+.tab-content { display: none; }
+.tab-content.active { display: block; }
+.info-box { background: rgba(99,102,241,0.1); border: 1px solid rgba(99,102,241,0.3); border-radius: 6px; padding: 10px; margin: 12px 0; font-size: 11px; }
+.code-preview { background: #0a0a14; border: 1px solid #3d3d54; border-radius: 6px; padding: 10px; font-family: 'Courier New', monospace; font-size: 10px; color: #a0a0b0; overflow-x: auto; margin: 10px 0; }
+.highlight { color: #6366f1; font-weight: 600; }
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-track { background: #1a1a2e; }
+::-webkit-scrollbar-thumb { background: #3d3d54; border-radius: 4px; }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+<div class="toolbar-left">
+<div class="logo">⚡ Complete Workflow Builder</div>
+<div style="font-size: 12px; color: #707090;">All 28 Components with Full Configuration</div>
+</div>
+<div style="display: flex; gap: 8px;">
+<button class="btn btn-secondary" onclick="clearCanvas()">🗑️ Clear</button>
+<button class="btn btn-secondary" onclick="alert('Export: ' + nodes.length + ' components')">📥 Export</button>
+<button class="btn btn-primary" onclick="alert('Deploy to CodeWords')">🚀 Deploy</button>
+</div>
+</div>
+
+<div class="main-container">
+<div class="sidebar">
+<input type="text" style="width: 100%; padding: 8px; margin-bottom: 16px; background: #252538; border: 1px solid #3d3d54; border-radius: 6px; color: #e0e0e0; font-size: 12px;" placeholder="Search 28 components..." onkeyup="filterComponents(this.value)">
+
+<div class="category-title">🚀 TRIGGERS (4)</div>
+<div class="component-item" draggable="true" data-type="trigger-manual"><div class="component-icon">▶️</div><div><div class="component-name">Manual</div><div class="component-desc">Run on demand</div></div></div>
+<div class="component-item" draggable="true" data-type="trigger-schedule"><div class="component-icon">⏰</div><div><div class="component-name">Schedule</div><div class="component-desc">Cron/rate</div></div></div>
+<div class="component-item" draggable="true" data-type="trigger-webhook"><div class="component-icon">🔗</div><div><div class="component-name">Webhook</div><div class="component-desc">HTTP endpoint</div></div></div>
+<div class="component-item" draggable="true" data-type="trigger-event"><div class="component-icon">📨</div><div><div class="component-name">Event</div><div class="component-desc">Platform events</div></div></div>
+
+<div class="category-title">⭐ STANDARD (6)</div>
+<div class="component-item" draggable="true" data-type="api-request"><div class="component-icon">🌐</div><div><div class="component-name">API Request</div><div class="component-desc">HTTP calls</div></div></div>
+<div class="component-item" draggable="true" data-type="data-transform"><div class="component-icon">🔄</div><div><div class="component-name">Transform</div><div class="component-desc">Process data</div></div></div>
+<div class="component-item" draggable="true" data-type="condition"><div class="component-icon">🔀</div><div><div class="component-name">Condition</div><div class="component-desc">If/else</div></div></div>
+<div class="component-item" draggable="true" data-type="loop"><div class="component-icon">🔁</div><div><div class="component-name">Loop</div><div class="component-desc">Iterate arrays</div></div></div>
+<div class="component-item" draggable="true" data-type="merge"><div class="component-icon">🔗</div><div><div class="component-name">Merge</div><div class="component-desc">Combine data</div></div></div>
+<div class="component-item" draggable="true" data-type="delay"><div class="component-icon">⏱️</div><div><div class="component-name">Delay</div><div class="component-desc">Wait/pause</div></div></div>
+
+<div class="category-title">🤖 AI/LLM (6)</div>
+<div class="component-item" draggable="true" data-type="llm-gpt"><div class="component-icon">✨</div><div><div class="component-name">GPT-4/5</div><div class="component-desc">OpenAI</div></div></div>
+<div class="component-item" draggable="true" data-type="llm-claude"><div class="component-icon">🧠</div><div><div class="component-name">Claude</div><div class="component-desc">Anthropic</div></div></div>
+<div class="component-item" draggable="true" data-type="llm-gemini"><div class="component-icon">💎</div><div><div class="component-name">Gemini</div><div class="component-desc">Google</div></div></div>
+<div class="component-item" draggable="true" data-type="llm-perplexity"><div class="component-icon">🔍</div><div><div class="component-name">Perplexity</div><div class="component-desc">Search AI</div></div></div>
+<div class="component-item" draggable="true" data-type="image-gen"><div class="component-icon">🎨</div><div><div class="component-name">Image Gen</div><div class="component-desc">DALL-E/Imagen</div></div></div>
+<div class="component-item" draggable="true" data-type="video-gen"><div class="component-icon">🎬</div><div><div class="component-name">Video Gen</div><div class="component-desc">Veo</div></div></div>
+
+<div class="category-title">🕷️ SCRAPING (4)</div>
+<div class="component-item" draggable="true" data-type="firecrawl"><div class="component-icon">🔥</div><div><div class="component-name">Firecrawl</div><div class="component-desc">Fast scraping</div></div></div>
+<div class="component-item" draggable="true" data-type="chrome-ext"><div class="component-icon">🌐</div><div><div class="component-name">Chrome Ext</div><div class="component-desc">Auth scraping</div></div></div>
+<div class="component-item" draggable="true" data-type="web-agent"><div class="component-icon">🤖</div><div><div class="component-name">Web Agent</div><div class="component-desc">AI automation</div></div></div>
+<div class="component-item" draggable="true" data-type="searchapi"><div class="component-icon">🔍</div><div><div class="component-name">SearchAPI</div><div class="component-desc">Google search</div></div></div>
+
+<div class="category-title">🔌 INTEGRATIONS (5)</div>
+<div class="component-item" draggable="true" data-type="slack"><div class="component-icon">📢</div><div><div class="component-name">Slack</div><div class="component-desc">Messaging</div></div></div>
+<div class="component-item" draggable="true" data-type="google-sheets"><div class="component-icon">📊</div><div><div class="component-name">Sheets</div><div class="component-desc">Spreadsheets</div></div></div>
+<div class="component-item" draggable="true" data-type="gmail"><div class="component-icon">📧</div><div><div class="component-name">Gmail</div><div class="component-desc">Email</div></div></div>
+<div class="component-item" draggable="true" data-type="airtable"><div class="component-icon">📋</div><div><div class="component-name">Airtable</div><div class="component-desc">Database</div></div></div>
+<div class="component-item" draggable="true" data-type="pipedream"><div class="component-icon">⚡</div><div><div class="component-name">Pipedream</div><div class="component-desc">2000+ apps</div></div></div>
+
+<div class="category-title">🔧 CUSTOM (3)</div>
+<div class="component-item" draggable="true" data-type="custom-code"><div class="component-icon">💻</div><div><div class="component-name">Custom Code</div><div class="component-desc">Python/JS</div></div></div>
+<div class="component-item" draggable="true" data-type="reusable"><div class="component-icon">📦</div><div><div class="component-name">Reusable</div><div class="component-desc">Call workflows</div></div></div>
+<div class="component-item" draggable="true" data-type="state-store"><div class="component-icon">💾</div><div><div class="component-name">State Store</div><div class="component-desc">Redis cache</div></div></div>
+
+</div>
+
+<div class="canvas-container">
+<div class="canvas" id="canvas">
+<div style="text-align: center; padding: 80px 40px; color: #404060;">
+<div style="font-size: 48px; margin-bottom: 16px;">🎯</div>
+<div style="font-size: 18px; font-weight: 600; margin-bottom: 8px; color: #e0e0e0;">28 Components - All Configurable!</div>
+<div style="font-size: 14px; margin-bottom: 12px;">Drag any component here, then click ⚙️ to configure</div>
+<div style="font-size: 12px;">Each component has unique settings based on CodeWords documentation</div>
+</div>
+</div>
+</div>
+</div>
+
+<div class="modal-overlay" id="modal">
+<div class="modal">
+<div class="modal-header">
+<div class="modal-title"><span id="mIcon">⚙️</span><span id="mTitle">Configure</span></div>
+<button class="modal-close" onclick="closeModal()">✕</button>
+</div>
+<div class="modal-body" id="mBody"></div>
+<div class="modal-footer">
+<button class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+<button class="btn btn-primary" onclick="saveConfig()">💾 Save</button>
+</div>
+</div>
+</div>
+
+<script>
+const nodes = [];
+let nodeId = 0;
+let currentNode = null;
+
+const templates = {
+'trigger-manual':{icon:'▶️',name:'Manual Trigger',cfg:()=>`<div class="form-group"><label class="form-label">Workflow Name</label><input class="form-input" name="name" placeholder="My Workflow"></div><div class="form-group"><label class="form-label">Description</label><textarea class="form-textarea" name="desc">Describe what this workflow does...</textarea></div>`},
+'trigger-schedule':{icon:'⏰',name:'Schedule Trigger',cfg:()=>`<div class="form-group"><label class="form-label">Schedule Expression</label><select class="form-select" name="schedule"><option value="rate(1 hour)">Every Hour</option><option value="rate(1 day)">Every Day</option><option value="cron(0 9 * * ? *)">Daily at 9 AM UTC</option><option value="cron(0 18 ? * MON-FRI *)">Weekdays at 6 PM UTC</option><option value="custom">Custom Cron...</option></select><div class="form-help">Choose schedule or write custom cron expression</div></div><div class="form-group"><label class="form-label">Timezone</label><select class="form-select" name="tz"><option>UTC</option><option>America/New_York</option><option>Europe/London</option><option>Asia/Tokyo</option></select></div>`},
+'trigger-webhook':{icon:'🔗',name:'Webhook Trigger',cfg:()=>`<div class="info-box"><strong>Webhook URL:</strong> https://runtime.codewords.ai/webhook/{workflow_id}</div><div class="form-group"><label class="form-label">Payload Schema (JSON)</label><textarea class="form-textarea" name="schema">{
+  "order_id": "string",
+  "amount": "number"
+}</textarea></div><div class="form-group"><label class="form-label">Authentication</label><select class="form-select" name="auth"><option>None</option><option>API Key (Header)</option><option>HMAC Signature</option></select></div>`},
+'trigger-event':{icon:'📨',name:'Event Trigger',cfg:()=>`<div class="form-group"><label class="form-label">Platform</label><select class="form-select" name="platform"><option>Gmail (New Email)</option><option>Slack (New Message)</option><option>Google Calendar (New Event)</option><option>GitHub (New Issue/PR)</option><option>Shopify (New Order)</option></select></div><div class="form-group"><label class="form-label">Event Filter</label><input class="form-input" name="filter" placeholder="subject contains 'urgent'"></div>`},
+'api-request':{icon:'🌐',name:'API Request',cfg:()=>`<div class="tabs"><button class="tab active" data-tab="t1">Basic</button><button class="tab" data-tab="t2">Auth</button><button class="tab" data-tab="t3">Advanced</button></div><div class="tab-content active" id="t1"><div class="form-group"><label class="form-label">URL</label><input class="form-input" name="url" placeholder="https://api.example.com/data"></div><div class="form-group"><label class="form-label">Method</label><select class="form-select" name="method"><option>GET</option><option>POST</option><option>PUT</option><option>DELETE</option></select></div><div class="form-group"><label class="form-label">Body (JSON)</label><textarea class="form-textarea" name="body">{
+  "key": "{{input.value}}"
+}</textarea></div></div><div class="tab-content" id="t2"><div class="form-group"><label class="form-label">Auth Type</label><select class="form-select" name="auth"><option>None</option><option>Bearer Token</option><option>API Key</option><option>Basic Auth</option></select></div><div class="form-group"><label class="form-label">Token/Key</label><input type="password" class="form-input" name="token"></div></div><div class="tab-content" id="t3"><div class="form-group"><label class="form-label">Timeout (sec)</label><input type="number" class="form-input" name="timeout" value="30"></div><div class="form-group"><label class="form-label">Retries</label><input type="number" class="form-input" name="retries" value="3"></div></div>`},
+'loop':{icon:'🔁',name:'Loop',cfg:()=>`<div class="form-group"><label class="form-label">Array Source</label><input class="form-input" name="array" placeholder="{{step1.output.items}}"></div><div class="form-group"><label class="form-label">Loop Variable</label><input class="form-input" name="var" value="item"></div><div class="form-group"><label class="form-label">Execution</label><select class="form-select" name="mode"><option>Sequential</option><option>Parallel</option><option>Concurrent (batch)</option></select></div><div class="form-group"><label class="form-label">Batch Size</label><input type="number" class="form-input" name="batch" value="5"></div>`},
+'condition':{icon:'🔀',name:'Conditional',cfg:()=>`<div class="form-group"><label class="form-label">Condition</label><input class="form-input" name="cond" placeholder="{{step1.output.status}} == 'success'"></div><div class="form-group"><label class="form-label">Operator</label><select class="form-select" name="op"><option>== (equals)</option><option>!= (not equals)</option><option>> (greater)</option><option>< (less)</option><option>in (contains)</option></select></div>`},
+'data-transform':{icon:'🔄',name:'Transform',cfg:()=>`<div class="form-group"><label class="form-label">Operation</label><select class="form-select" name="op"><option>Filter</option><option>Map</option><option>Reduce</option><option>Extract Fields</option><option>Sort</option></select></div><div class="form-group"><label class="form-label">Expression</label><textarea class="form-textarea" name="expr">item.price > 100</textarea></div>`},
+'merge':{icon:'🔗',name:'Merge',cfg:()=>`<div class="form-group"><label class="form-label">Source 1</label><input class="form-input" name="src1" placeholder="{{step1.output}}"></div><div class="form-group"><label class="form-label">Source 2</label><input class="form-input" name="src2" placeholder="{{step2.output}}"></div><div class="form-group"><label class="form-label">Strategy</label><select class="form-select" name="strategy"><option>Shallow Merge</option><option>Deep Merge</option><option>Array Concat</option></select></div>`},
+'delay':{icon:'⏱️',name:'Delay',cfg:()=>`<div class="form-group"><label class="form-label">Duration</label><select class="form-select" name="dur"><option>5 seconds</option><option>30 seconds</option><option>1 minute</option><option>5 minutes</option><option>1 hour</option><option>Custom</option></select></div><div class="form-group"><label class="form-label">Max Wait</label><input type="number" class="form-input" name="max" value="300"></div>`},
+'llm-gpt':{icon:'✨',name:'GPT-4/5',cfg:()=>`<div class="tabs"><button class="tab active" data-tab="t1">Model</button><button class="tab" data-tab="t2">Prompts</button><button class="tab" data-tab="t3">Advanced</button></div><div class="tab-content active" id="t1"><div class="form-group"><label class="form-label">Model</label><select class="form-select" name="model"><optgroup label="GPT-5"><option>gpt-5</option><option selected>gpt-5-mini</option><option>gpt-5-nano</option></optgroup><optgroup label="GPT-4.1"><option>gpt-4.1</option><option>gpt-4.1-mini</option></optgroup><optgroup label="GPT-4o"><option>gpt-4o</option><option>gpt-4o-mini</option></optgroup></select></div><div class="form-group"><label class="form-label">Reasoning Effort</label><select class="form-select" name="reasoning"><option selected>minimal</option><option>low</option><option>high</option></select><div class="form-help">⚠️ Use "minimal" for max_tokens < 2048</div></div><div class="form-group"><label class="form-label">Max Tokens</label><input type="number" class="form-input" name="max_tokens" value="2048"></div></div><div class="tab-content" id="t2"><div class="form-group"><label class="form-label">System Prompt</label><textarea class="form-textarea" name="sys">You are a helpful AI assistant...</textarea></div><div class="form-group"><label class="form-label">User Prompt</label><textarea class="form-textarea" name="user">Analyze: {{input.data}}</textarea></div></div><div class="tab-content" id="t3"><div class="form-group"><label class="form-label">Output Format</label><select class="form-select" name="format"><option>Text</option><option>JSON (Structured)</option></select></div><div class="form-group"><label class="form-label">Fallback Model</label><select class="form-select" name="fallback"><option>None</option><option>gpt-4o-mini</option></select></div></div>`},
+'llm-claude':{icon:'🧠',name:'Claude',cfg:()=>`<div class="tabs"><button class="tab active" data-tab="t1">Model</button><button class="tab" data-tab="t2">Prompts</button><button class="tab" data-tab="t3">Thinking</button></div><div class="tab-content active" id="t1"><div class="form-group"><label class="form-label">Model</label><select class="form-select" name="model"><option>claude-opus-4.5</option><option selected>claude-sonnet-4.5</option><option>claude-haiku-4.5</option></select></div><div class="form-group"><label class="form-label">Max Tokens</label><input type="number" class="form-input" name="max" value="4096"></div></div><div class="tab-content" id="t2"><div class="form-group"><label class="form-label">System Prompt</label><textarea class="form-textarea" name="sys">You are an expert analyst...</textarea></div><div class="form-group"><label class="form-label">User Prompt</label><textarea class="form-textarea" name="user">Analyze: {{input.data}}</textarea></div></div><div class="tab-content" id="t3"><div class="info-box"><strong>Extended Thinking:</strong> Claude can show its reasoning process</div><div class="form-group"><label class="form-label">Thinking Budget (tokens)</label><input type="number" class="form-input" name="thinking" value="10000" min="1000" max="32000"></div></div>`},
+'llm-gemini':{icon:'💎',name:'Gemini',cfg:()=>`<div class="form-group"><label class="form-label">Model</label><select class="form-select" name="model"><option>gemini-2.5-pro</option><option selected>gemini-2.5-flash</option><option>gemini-2.0-flash-thinking</option></select></div><div class="form-group"><label class="form-label">Prompt</label><textarea class="form-textarea" name="prompt">Analyze: {{input.data}}</textarea></div><div class="form-group"><label class="form-label">Temperature</label><input type="number" class="form-input" name="temp" value="0.7" step="0.1" min="0" max="2"></div>`},
+'llm-perplexity':{icon:'🔍',name:'Perplexity',cfg:()=>`<div class="form-group"><label class="form-label">Model</label><select class="form-select" name="model"><option selected>sonar-pro</option><option>sonar-reasoning</option></select></div><div class="form-group"><label class="form-label">Query</label><textarea class="form-textarea" name="query">{{input.question}}</textarea></div><div class="info-box"><strong>Real-time Search:</strong> Perplexity searches the web and provides cited answers</div>`},
+'image-gen':{icon:'🎨',name:'Image Gen',cfg:()=>`<div class="form-group"><label class="form-label">Provider</label><select class="form-select" name="provider"><option>DALL-E 3 (OpenAI)</option><option selected>Imagen 4 (Google)</option><option>Gemini Image</option></select></div><div class="form-group"><label class="form-label">Prompt</label><textarea class="form-textarea" name="prompt">A professional photo of...</textarea></div><div class="form-group"><label class="form-label">Style</label><select class="form-select" name="style"><option>Photorealistic</option><option>Artistic</option><option>Cartoon</option><option>3D Render</option></select></div><div class="form-group"><label class="form-label">Size</label><select class="form-select" name="size"><option>Square (1024x1024)</option><option>Wide (1792x1024)</option><option>Tall (1024x1792)</option></select></div>`},
+'video-gen':{icon:'🎬',name:'Video Gen',cfg:()=>`<div class="form-group"><label class="form-label">Model</label><select class="form-select" name="model"><option>Veo 3.1 Fast</option><option selected>Veo 3.1 Premium</option></select></div><div class="form-group"><label class="form-label">Prompt</label><textarea class="form-textarea" name="prompt">A cinematic shot of...</textarea></div><div class="form-group"><label class="form-label">Duration</label><select class="form-select" name="duration"><option>8 seconds</option><option>22 seconds</option><option>36 seconds</option><option>64 seconds</option></select></div><div class="form-group"><label class="form-label">Aspect Ratio</label><select class="form-select" name="aspect"><option>16:9 (Horizontal)</option><option selected>9:16 (Vertical)</option><option>1:1 (Square)</option></select></div><div class="info-box"><strong>⚠️ Long videos:</strong> Use background execution (in_background=True) for videos >30s</div>`},
+'firecrawl':{icon:'🔥',name:'Firecrawl',cfg:()=>`<div class="form-group"><label class="form-label">URL to Scrape</label><input class="form-input" name="url" placeholder="https://example.com"></div><div class="form-group"><label class="form-label">Output Format</label><select class="form-select" name="format"><option selected>Markdown</option><option>HTML</option><option>Screenshot</option><option>All (Markdown + Screenshot)</option></select></div><div class="form-group"><label class="form-label">Wait Time (ms)</label><input type="number" class="form-input" name="wait" value="2000"><div class="form-help">Time to wait for dynamic content</div></div>`},
+'chrome-ext':{icon:'🌐',name:'Chrome Extension',cfg:()=>`<div class="form-group"><label class="form-label">URL to Visit</label><input class="form-input" name="url" placeholder="https://linkedin.com/..."></div><div class="form-group"><label class="form-label">Wait for Load (sec)</label><input type="number" class="form-input" name="wait" value="5"></div><div class="form-group"><label class="form-label">Scroll Behavior</label><select class="form-select" name="scroll"><option>No scroll</option><option selected>Scroll to bottom</option><option>Infinite scroll (with limit)</option></select></div><div class="info-box"><strong>🔐 Authentication:</strong> Uses your browser cookies automatically</div>`},
+'web-agent':{icon:'🤖',name:'Web Agent',cfg:()=>`<div class="form-group"><label class="form-label">Task Description (Natural Language)</label><textarea class="form-textarea" name="task" placeholder="Go to example.com, click login, enter credentials, submit form">Fill out the contact form at example.com with name and email</textarea><div class="form-help">Describe what to do in plain English</div></div><div class="form-group"><label class="form-label">Max Steps</label><input type="number" class="form-input" name="steps" value="50"></div><div class="info-box"><strong>⚠️ Critical:</strong> ALWAYS use in_background=True and timeout_seconds=300</div>`},
+'searchapi':{icon:'🔍',name:'SearchAPI',cfg:()=>`<div class="form-group"><label class="form-label">Search Engine</label><select class="form-select" name="engine"><option selected>Google Search</option><option>Google News</option><option>Google Maps</option><option>YouTube</option></select></div><div class="form-group"><label class="form-label">Query</label><input class="form-input" name="q" placeholder="{{input.search_term}}"></div><div class="form-group"><label class="form-label">Results</label><input type="number" class="form-input" name="num" value="10" min="1" max="100"></div>`},
+'slack':{icon:'📢',name:'Slack',cfg:()=>`<div class="form-group"><label class="form-label">Channel</label><input class="form-input" name="channel" value="#general"></div><div class="form-group"><label class="form-label">Message</label><textarea class="form-textarea" name="msg">Result: {{step1.output.summary}}</textarea></div><div class="form-group"><label class="form-label">Format</label><select class="form-select" name="fmt"><option>Plain Text</option><option selected>Markdown</option><option>Rich Blocks</option></select></div>`},
+'google-sheets':{icon:'📊',name:'Google Sheets',cfg:()=>`<div class="form-group"><label class="form-label">Operation</label><select class="form-select" name="op"><option>Read Rows</option><option selected>Append Row</option><option>Update Row</option><option>Create Sheet</option></select></div><div class="form-group"><label class="form-label">Spreadsheet ID</label><input class="form-input" name="sheet_id" placeholder="1BxiMVs0XRA..."></div><div class="form-group"><label class="form-label">Range</label><input class="form-input" name="range" value="Sheet1!A:Z"></div><div class="form-group"><label class="form-label">Values (JSON)</label><textarea class="form-textarea" name="values">["{{input.name}}", "{{input.email}}"]</textarea></div>`},
+'gmail':{icon:'📧',name:'Gmail',cfg:()=>`<div class="form-group"><label class="form-label">Action</label><select class="form-select" name="action"><option selected>Send Email</option><option>Create Draft</option><option>Search Emails</option></select></div><div class="form-group"><label class="form-label">To</label><input class="form-input" name="to" placeholder="user@example.com"></div><div class="form-group"><label class="form-label">Subject</label><input class="form-input" name="subject" placeholder="Workflow Result"></div><div class="form-group"><label class="form-label">Body</label><textarea class="form-textarea" name="body">{{step1.output.summary}}</textarea></div>`},
+'airtable':{icon:'📋',name:'Airtable',cfg:()=>`<div class="form-group"><label class="form-label">Base ID</label><input class="form-input" name="base" placeholder="appXXXXXXXXXXXXXX"></div><div class="form-group"><label class="form-label">Table Name</label><input class="form-input" name="table" placeholder="Contacts"></div><div class="form-group"><label class="form-label">Action</label><select class="form-select" name="action"><option selected>Create Record</option><option>Update Record</option><option>Find Records</option></select></div><div class="form-group"><label class="form-label">Fields (JSON)</label><textarea class="form-textarea" name="fields">{
+  "Name": "{{input.name}}",
+  "Email": "{{input.email}}"
+}</textarea></div>`},
+'pipedream':{icon:'⚡',name:'Pipedream',cfg:()=>`<div class="info-box"><strong>⚡ 2000+ Apps:</strong> Gmail, Sheets, Notion, HubSpot, Slack, and more!</div><div class="form-group"><label class="form-label">App</label><input class="form-input" name="app" placeholder="gmail" value="gmail"></div><div class="form-group"><label class="form-label">Action</label><input class="form-input" name="action" placeholder="send-email" value="send-email"></div><div class="form-group"><label class="form-label">Properties (JSON)</label><textarea class="form-textarea" name="props">{
+  "to": "{{input.email}}",
+  "subject": "Hello",
+  "body": "{{step1.output}}"
+}</textarea></div>`},
+'custom-code':{icon:'💻',name:'Custom Code',cfg:()=>`<div class="form-group"><label class="form-label">Language</label><select class="form-select" name="lang"><option selected>Python</option><option>JavaScript</option></select></div><div class="form-group"><label class="form-label">Code</label><textarea class="form-textarea" name="code" style="min-height: 150px;"># Your Python code here
+result = input_data * 2
+return {"output": result}</textarea></div><div class="form-group"><label class="form-label">Dependencies</label><input class="form-input" name="deps" placeholder="requests==2.31.0, pandas==2.0.0"></div>`},
+'reusable':{icon:'📦',name:'Reusable Workflow',cfg:()=>`<div class="form-group"><label class="form-label">Workflow to Call</label><select class="form-select" name="workflow"><option>person_finder</option><option>website_monitor</option><option>lead_enrichment</option><option>(Your deployed workflows...)</option></select></div><div class="form-group"><label class="form-label">Input Mapping (JSON)</label><textarea class="form-textarea" name="inputs">{
+  "full_name": "{{step1.output.name}}",
+  "company": "{{step1.output.company}}"
+}</textarea></div><div class="form-group"><label class="form-label">Execution Mode</label><select class="form-select" name="mode"><option selected>Synchronous (wait for result)</option><option>Asynchronous (background)</option></select></div>`},
+'state-store':{icon:'💾',name:'State Storage',cfg:()=>`<div class="form-group"><label class="form-label">Operation</label><select class="form-select" name="op"><option selected>GET</option><option>SET</option><option>DELETE</option><option>EXISTS</option></select></div><div class="form-group"><label class="form-label">Key</label><input class="form-input" name="key" placeholder="workflow:{{workflow.id}}:data"></div><div class="form-group"><label class="form-label">Value (for SET)</label><textarea class="form-textarea" name="value">{{step1.output}}</textarea></div><div class="form-group"><label class="form-label">TTL (seconds, 0=never)</label><input type="number" class="form-input" name="ttl" value="3600"></div>`}
+};
+
+document.querySelectorAll('.component-item').forEach(item => {
+    item.addEventListener('dragstart', (e) => {
+        e.dataTransfer.setData('type', item.dataset.type);
+    });
+});
+
+const canvas = document.getElementById('canvas');
+canvas.addEventListener('dragover', e => e.preventDefault());
+canvas.addEventListener('drop', e => {
+    e.preventDefault();
+    const type = e.dataTransfer.getData('type');
+    if (!type) return;
+    const rect = canvas.getBoundingClientRect();
+    createNode(type, e.clientX - rect.left - 110, e.clientY - rect.top - 40);
+});
+
+function createNode(type, x, y) {
+    const t = templates[type];
+    const id = 'n' + (nodeId++);
+    const div = document.createElement('div');
+    div.className = 'workflow-node';
+    div.id = id;
+    div.dataset.type = type;
+    div.style.left = x + 'px';
+    div.style.top = y + 'px';
+    div.innerHTML = `<div class="node-header"><div class="node-icon">${t.icon}</div><div class="node-title">${t.name}</div><div class="node-actions"><button class="node-btn" onclick="openCfg('${id}')">⚙️</button><button class="node-btn" onclick="this.closest('.workflow-node').remove()">✕</button></div></div><div class="node-content" id="p${id}">Click ⚙️ to configure</div>`;
+    canvas.appendChild(div);
+    makeDraggable(div);
+    nodes.push({id, type});
+}
+
+function makeDraggable(el) {
+    let p1=0,p2=0,p3=0,p4=0;
+    el.onmousedown = e => {
+        if(e.target.closest('.node-actions')) return;
+        e.preventDefault();
+        p3=e.clientX; p4=e.clientY;
+        document.onmouseup = () => { document.onmouseup=null; document.onmousemove=null; };
+        document.onmousemove = e => {
+            e.preventDefault();
+            p1=p3-e.clientX; p2=p4-e.clientY; p3=e.clientX; p4=e.clientY;
+            el.style.top=(el.offsetTop-p2)+'px'; el.style.left=(el.offsetLeft-p1)+'px';
+        };
+    };
+}
+
+function openCfg(id) {
+    currentNode = id;
+    const node = document.getElementById(id);
+    const t = templates[node.dataset.type];
+    document.getElementById('mIcon').textContent = t.icon;
+    document.getElementById('mTitle').textContent = 'Configure ' + t.name;
+    document.getElementById('mBody').innerHTML = t.cfg();
+    document.getElementById('modal').classList.add('active');
+    document.querySelectorAll('.tab').forEach(tab => {
+        tab.onclick = () => {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            tab.classList.add('active');
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.getElementById(tab.dataset.tab).classList.add('active');
+        };
+    });
+}
+
+function closeModal() {
+    document.getElementById('modal').classList.remove('active');
+}
+
+function saveConfig() {
+    if(!currentNode) return;
+    const inputs = document.getElementById('mBody').querySelectorAll('input,select,textarea');
+    let cfg = {};
+    inputs.forEach(i => {
+        if(i.type==='checkbox') cfg[i.name]=i.checked;
+        else if(i.type==='radio' && i.checked) cfg[i.name]=i.value;
+        else if(i.type!=='radio') cfg[i.name]=i.value;
+    });
+    const preview = document.getElementById('p'+currentNode);
+    if(preview) preview.innerHTML = 'Configured ✓';
+    alert('✅ Configuration saved!\n\n' + Object.keys(cfg).length + ' settings captured');
+    closeModal();
+}
+
+function clearCanvas() {
+    if(confirm('Clear all components?')) {
+        nodes.length = 0;
+        canvas.querySelectorAll('.workflow-node').forEach(n => n.remove());
+    }
+}
+
+function filterComponents(q) {
+    document.querySelectorAll('.component-item').forEach(item => {
+        const text = item.textContent.toLowerCase();
+        item.style.display = text.includes(q.toLowerCase()) ? 'flex' : 'none';
+    });
+}
+
+console.log('✅ Complete Workflow Builder Loaded!');
+console.log('📦 All 28 components with full configuration screens ready');
+</script>
+</body>
+</html>

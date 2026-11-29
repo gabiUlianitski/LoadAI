@@ -1,0 +1,139 @@
+import { Outlet, NavLink, useLocation } from 'react-router-dom';
+import { Box, List, ListItemButton, ListItemIcon, ListItemText, Typography } from '@mui/material';
+import { Schema, AccountTree, ViewModule, Api, Hub, Psychology, Translate, AutoAwesome } from '@mui/icons-material';
+import type { ReactNode } from 'react';
+import { useLabels } from '../contexts/LabelsContext';
+
+const SIDEBAR_WIDTH = 230;
+/** Flow pages size themselves with `calc(100vh - 64px)`, so the header must be exactly 64px. */
+const HEADER_HEIGHT = 64;
+
+// Dark theme tokens
+const dark = {
+  background: '#1a1a2e',
+  sidebarBg: 'linear-gradient(180deg, #1e1e32 0%, #252545 100%)',
+  headerBg: 'linear-gradient(135deg, #2a2a48 0%, #3a3a5a 100%)',
+  itemHover: '#2a2a45',
+  itemSelected: 'linear-gradient(90deg, #6366f1 0%, #8b5cf6 100%)',
+  border: '#3a3a5a',
+  text: '#e0e0f0',
+  textMuted: '#8080a0',
+  accent: '#8b5cf6',
+};
+
+interface NavItem {
+  labelKey: string;
+  path: string;
+  icon: ReactNode;
+}
+
+const NAV_ITEMS: NavItem[] = [
+  { labelKey: 'nav.workflow_builder', path: '/advanced-workflow', icon: <Schema /> },
+  { labelKey: 'nav.state_flows', path: '/state-machine', icon: <AccountTree /> },
+  { labelKey: 'nav.templates', path: '/templates', icon: <ViewModule /> },
+  { labelKey: 'nav.api_registry', path: '/api-builder', icon: <Api /> },
+  { labelKey: 'nav.connectors', path: '/connectors', icon: <Hub /> },
+  { labelKey: 'nav.embedding_models', path: '/models', icon: <Psychology /> },
+  { labelKey: 'AI Playground', path: '/playground', icon: <AutoAwesome /> },
+];
+
+export default function AppLayout() {
+  const location = useLocation();
+  const { t, language, direction, setLanguage } = useLabels();
+  const current = NAV_ITEMS.find((n) => location.pathname.startsWith(n.path));
+
+  return (
+    <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: dark.background }}>
+      {/* Sidebar */}
+      <Box
+        component="nav"
+        sx={{
+          width: SIDEBAR_WIDTH,
+          flexShrink: 0,
+          background: dark.sidebarBg,
+          borderInlineEnd: `1px solid ${dark.border}`,
+          position: 'sticky',
+          top: 0,
+          height: '100vh',
+          display: 'flex',
+          flexDirection: 'column',
+        }}
+      >
+        <Box sx={{ height: HEADER_HEIGHT, px: 2.5, display: 'flex', alignItems: 'center', borderBottom: `1px solid ${dark.border}` }}>
+          <Typography variant="h6" sx={{ color: '#fff', fontWeight: 700, letterSpacing: 0.5 }}>
+            Load<span style={{ color: dark.accent }}>AI</span>
+          </Typography>
+        </Box>
+
+        <List sx={{ px: 1.5, pt: 2, flex: 1 }}>
+          {NAV_ITEMS.map((item) => {
+            const selected = location.pathname.startsWith(item.path);
+            return (
+              <ListItemButton
+                key={item.path}
+                component={NavLink}
+                to={item.path}
+                selected={selected}
+                sx={{
+                  borderRadius: 2,
+                  mb: 0.5,
+                  minHeight: 46,
+                  background: selected ? dark.itemSelected : 'transparent',
+                  '&:hover': { background: selected ? dark.itemSelected : dark.itemHover },
+                  '&.Mui-selected': { background: dark.itemSelected },
+                  '&.Mui-selected:hover': { background: dark.itemSelected },
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: 40, color: selected ? '#fff' : dark.textMuted }}>{item.icon}</ListItemIcon>
+                <ListItemText
+                  primary={item.labelKey.startsWith('nav.') ? t(item.labelKey) : item.labelKey}
+                  slotProps={{ primary: { sx: { color: selected ? '#fff' : dark.text, fontSize: 14, fontWeight: selected ? 600 : 400 } } }}
+                />
+              </ListItemButton>
+            );
+          })}
+        </List>
+
+        {/* Language switch */}
+        <Box sx={{ p: 1.5, borderTop: `1px solid ${dark.border}` }}>
+          <ListItemButton
+            onClick={() => setLanguage(language === 'en' ? 'he' : 'en')}
+            sx={{ borderRadius: 2, minHeight: 44, '&:hover': { bgcolor: dark.itemHover } }}
+          >
+            <ListItemIcon sx={{ minWidth: 40, color: dark.textMuted }}>
+              <Translate />
+            </ListItemIcon>
+            <ListItemText
+              primary={t('app.language_switch')}
+              slotProps={{ primary: { sx: { color: dark.text, fontSize: 14 } } }}
+            />
+          </ListItemButton>
+        </Box>
+      </Box>
+
+      {/* Main column */}
+      <Box sx={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+        <Box
+          component="header"
+          sx={{
+            height: HEADER_HEIGHT,
+            flexShrink: 0,
+            px: 3,
+            display: 'flex',
+            alignItems: 'center',
+            background: dark.headerBg,
+            borderBottom: `1px solid ${dark.border}`,
+          }}
+        >
+          <Typography variant="h6" sx={{ color: dark.text }}>
+            {current ? t(current.labelKey) : t('app.name')}
+          </Typography>
+        </Box>
+
+        <Box component="main" dir={direction} sx={{ flex: 1, minHeight: 0, overflow: 'auto', bgcolor: '#f5f5f5' }}>
+          <Outlet />
+        </Box>
+      </Box>
+    </Box>
+  );
+}

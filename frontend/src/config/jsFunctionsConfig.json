@@ -1,0 +1,118 @@
+{
+  "categories": [
+    {
+      "key": "arrays",
+      "name": "Arrays",
+      "color": "#22c55e",
+      "functions": [
+        { "name": "map()", "desc": "Map array", "tip": "Creates a new array with results of calling a function on every element\nExample: [1,2,3].map(x => x*2) → [2,4,6]" },
+        { "name": "filter()", "desc": "Filter array", "tip": "Creates a new array with elements that pass the test\nExample: [1,2,3,4].filter(x => x>2) → [3,4]" },
+        { "name": "reduce()", "desc": "Reduce array", "tip": "Reduces array to a single value\nExample: [1,2,3].reduce((a,b) => a+b, 0) → 6" },
+        { "name": "find()", "desc": "Find element", "tip": "Returns the first element that passes the test\nExample: [1,2,3].find(x => x>1) → 2" },
+        { "name": "findIndex()", "desc": "Find index", "tip": "Returns the index of first element that passes the test\nExample: [1,2,3].findIndex(x => x>1) → 1" },
+        { "name": "forEach()", "desc": "Iterate array", "tip": "Executes a function on each element\nExample: [1,2,3].forEach(x => console.log(x))" },
+        { "name": "some()", "desc": "Test some", "tip": "Tests if at least one element passes the test\nExample: [1,2,3].some(x => x>2) → true" },
+        { "name": "every()", "desc": "Test all", "tip": "Tests if all elements pass the test\nExample: [1,2,3].every(x => x>0) → true" },
+        { "name": "includes()", "desc": "Check includes", "tip": "Checks if array includes a value\nExample: [1,2,3].includes(2) → true" },
+        { "name": "indexOf()", "desc": "Get index", "tip": "Returns the index of a value in array\nExample: [1,2,3].indexOf(2) → 1" },
+        { "name": "slice()", "desc": "Slice array", "tip": "Returns a portion of the array\nExample: [1,2,3,4].slice(1,3) → [2,3]" },
+        { "name": "concat()", "desc": "Concat arrays", "tip": "Merges arrays together\nExample: [1,2].concat([3,4]) → [1,2,3,4]" },
+        { "name": "sort()", "desc": "Sort array", "tip": "Sorts array elements\nExample: [3,1,2].sort() → [1,2,3]" },
+        { "name": "reverse()", "desc": "Reverse array", "tip": "Reverses the array order\nExample: [1,2,3].reverse() → [3,2,1]" },
+        { "name": "flat()", "desc": "Flatten array", "tip": "Flattens nested arrays\nExample: [[1,2],[3]].flat() → [1,2,3]" }
+      ]
+    },
+    {
+      "key": "strings",
+      "name": "Strings",
+      "color": "#f59e0b",
+      "functions": [
+        { "name": "split()", "desc": "Split string", "tip": "Splits a string into an array\nExample: \"a,b,c\".split(\",\") → [\"a\",\"b\",\"c\"]" },
+        { "name": "join()", "desc": "Join array", "tip": "Joins array elements into a string\nExample: [\"a\",\"b\"].join(\"-\") → \"a-b\"" },
+        { "name": "trim()", "desc": "Trim spaces", "tip": "Removes whitespace from both ends\nExample: \" hello \".trim() → \"hello\"" },
+        { "name": "toLowerCase()", "desc": "To lowercase", "tip": "Converts to lowercase letters\nExample: \"HELLO\".toLowerCase() → \"hello\"" },
+        { "name": "toUpperCase()", "desc": "To uppercase", "tip": "Converts to uppercase letters\nExample: \"hello\".toUpperCase() → \"HELLO\"" },
+        { "name": "replace()", "desc": "Replace text", "tip": "Replaces first occurrence of text\nExample: \"abc\".replace(\"a\",\"x\") → \"xbc\"" },
+        { "name": "replaceAll()", "desc": "Replace all", "tip": "Replaces all occurrences\nExample: \"aaa\".replaceAll(\"a\",\"b\") → \"bbb\"" },
+        { "name": "substring()", "desc": "Get substring", "tip": "Returns part of the string\nExample: \"hello\".substring(0,2) → \"he\"" },
+        { "name": "startsWith()", "desc": "Starts with", "tip": "Checks if string starts with text\nExample: \"hello\".startsWith(\"he\") → true" },
+        { "name": "endsWith()", "desc": "Ends with", "tip": "Checks if string ends with text\nExample: \"hello\".endsWith(\"lo\") → true" },
+        { "name": "match()", "desc": "Regex match", "tip": "Matches against a regular expression\nExample: \"test123\".match(/\\d+/) → [\"123\"]" },
+        { "name": "padStart()", "desc": "Pad start", "tip": "Pads the start of string\nExample: \"5\".padStart(3,\"0\") → \"005\"" },
+        { "name": "padEnd()", "desc": "Pad end", "tip": "Pads the end of string\nExample: \"5\".padEnd(3,\"0\") → \"500\"" }
+      ]
+    },
+    {
+      "key": "math",
+      "name": "Math",
+      "color": "#3b82f6",
+      "functions": [
+        { "name": "parseInt()", "desc": "Parse int", "tip": "Converts string to integer\nExample: parseInt(\"42\") → 42" },
+        { "name": "parseFloat()", "desc": "Parse float", "tip": "Converts string to decimal number\nExample: parseFloat(\"3.14\") → 3.14" },
+        { "name": "Number()", "desc": "To number", "tip": "Converts value to number\nExample: Number(\"123\") → 123" },
+        { "name": "Math.round()", "desc": "Round number", "tip": "Rounds to nearest integer\nExample: Math.round(4.5) → 5" },
+        { "name": "Math.floor()", "desc": "Floor number", "tip": "Rounds down to integer\nExample: Math.floor(4.9) → 4" },
+        { "name": "Math.ceil()", "desc": "Ceil number", "tip": "Rounds up to integer\nExample: Math.ceil(4.1) → 5" },
+        { "name": "Math.abs()", "desc": "Absolute value", "tip": "Returns absolute value\nExample: Math.abs(-5) → 5" },
+        { "name": "Math.max()", "desc": "Maximum", "tip": "Returns the largest value\nExample: Math.max(1,5,3) → 5" },
+        { "name": "Math.min()", "desc": "Minimum", "tip": "Returns the smallest value\nExample: Math.min(1,5,3) → 1" },
+        { "name": "Math.random()", "desc": "Random 0-1", "tip": "Returns random number between 0 and 1\nExample: Math.random() → 0.7234..." },
+        { "name": "Math.pow()", "desc": "Power", "tip": "Returns base to the power of exponent\nExample: Math.pow(2,3) → 8" },
+        { "name": "Math.sqrt()", "desc": "Square root", "tip": "Returns square root\nExample: Math.sqrt(16) → 4" }
+      ]
+    },
+    {
+      "key": "dates",
+      "name": "Dates",
+      "color": "#ec4899",
+      "functions": [
+        { "name": "new Date()", "desc": "Create date", "tip": "Creates a Date object\nExample: new Date() → current date/time" },
+        { "name": "Date.now()", "desc": "Current time", "tip": "Returns current timestamp in milliseconds\nExample: Date.now() → 1703500000000" },
+        { "name": "toISOString()", "desc": "ISO format", "tip": "Converts to ISO format string\nExample: date.toISOString() → \"2024-01-01T00:00:00.000Z\"" },
+        { "name": "getTime()", "desc": "Get timestamp", "tip": "Returns timestamp in milliseconds\nExample: date.getTime() → 1703500000000" },
+        { "name": "getFullYear()", "desc": "Get year", "tip": "Returns the year\nExample: date.getFullYear() → 2024" },
+        { "name": "getMonth()", "desc": "Get month", "tip": "Returns month (0-11)\nExample: date.getMonth() → 0 (January)" },
+        { "name": "getDate()", "desc": "Get day", "tip": "Returns day of month\nExample: date.getDate() → 25" },
+        { "name": "getHours()", "desc": "Get hours", "tip": "Returns hours\nExample: date.getHours() → 14" },
+        { "name": "getMinutes()", "desc": "Get minutes", "tip": "Returns minutes\nExample: date.getMinutes() → 30" },
+        { "name": "toLocaleDateString()", "desc": "Local date", "tip": "Converts to local date string\nExample: date.toLocaleDateString(\"en-US\") → \"12/25/2024\"" }
+      ]
+    },
+    {
+      "key": "objects",
+      "name": "Objects/JSON",
+      "color": "#8b5cf6",
+      "functions": [
+        { "name": "JSON.parse()", "desc": "Parse JSON", "tip": "Converts JSON string to object\nExample: JSON.parse('{\"a\":1}') → {a:1}" },
+        { "name": "JSON.stringify()", "desc": "To JSON", "tip": "Converts object to JSON string\nExample: JSON.stringify({a:1}) → '{\"a\":1}'" },
+        { "name": "Object.keys()", "desc": "Get keys", "tip": "Returns array of object keys\nExample: Object.keys({a:1,b:2}) → [\"a\",\"b\"]" },
+        { "name": "Object.values()", "desc": "Get values", "tip": "Returns array of object values\nExample: Object.values({a:1,b:2}) → [1,2]" },
+        { "name": "Object.entries()", "desc": "Get entries", "tip": "Returns array of [key,value] pairs\nExample: Object.entries({a:1}) → [[\"a\",1]]" },
+        { "name": "Object.assign()", "desc": "Merge objects", "tip": "Merges objects together\nExample: Object.assign({a:1},{b:2}) → {a:1,b:2}" },
+        { "name": "Object.hasOwn()", "desc": "Has property", "tip": "Checks if object has a property\nExample: Object.hasOwn({a:1},\"a\") → true" }
+      ]
+    },
+    {
+      "key": "logic",
+      "name": "Logic/Conditions",
+      "color": "#ef4444",
+      "functions": [
+        { "name": "Boolean()", "desc": "To boolean", "tip": "Converts value to boolean\nExample: Boolean(1) → true, Boolean(0) → false" },
+        { "name": "String()", "desc": "To string", "tip": "Converts value to string\nExample: String(123) → \"123\"" },
+        { "name": "? :", "desc": "Ternary operator", "tip": "Short conditional expression\nExample: age >= 18 ? \"adult\" : \"minor\"" },
+        { "name": "&&", "desc": "AND operator", "tip": "Returns true if both are true\nExample: a > 0 && b > 0" },
+        { "name": "||", "desc": "OR operator", "tip": "Returns true if either is true\nExample: a > 0 || b > 0" },
+        { "name": "??", "desc": "Nullish coalescing", "tip": "Returns default if null/undefined\nExample: value ?? \"default\"" },
+        { "name": "===", "desc": "Strict equal", "tip": "Strict equality comparison\nExample: 1 === 1 → true, \"1\" === 1 → false" },
+        { "name": "!==", "desc": "Strict not equal", "tip": "Strict inequality comparison\nExample: 1 !== \"1\" → true" },
+        { "name": "typeof", "desc": "Get type", "tip": "Returns the type of value\nExample: typeof 123 → \"number\"" },
+        { "name": "Array.isArray()", "desc": "Is array", "tip": "Checks if value is an array\nExample: Array.isArray([1,2]) → true" }
+      ]
+    }
+  ]
+}
+
+
+
+
+

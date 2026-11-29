@@ -1,0 +1,636 @@
+"""
+Custom API Registry Routes
+"""
+from typing import Optional, Dict, Any
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+from database import get_connection
+from config import API_BASE_URL
+import json
+import inspect
+import importlib
+import os
+
+router = APIRouter()
+
+
+class ApiCreate(BaseModel):
+    api_key: str
+    display_name: str
+    method: str = "GET"
+    endpoint: str
+    description: Optional[str] = None
+    api_group: Optional[str] = None
+    request_params: Optional[Dict[str, Any]] = None
+    response_example: Optional[str] = None
+    is_active: bool = True
+
+
+class ApiUpdate(BaseModel):
+    display_name: Optional[str] = None
+    method: Optional[str] = None
+    endpoint: Optional[str] = None
+    description: Optional[str] = None
+    api_group: Optional[str] = None
+    request_params: Optional[Dict[str, Any]] = None
+    response_example: Optional[str] = None
+    is_active: Optional[bool] = None
+
+
+@router.get("")
+async def get_apis():
+    """Get all APIs in the registry"""
+    conn = await get_connection()
+    try:
+        apis = await conn.fetch("""
+            SELECT api_key, name as display_name, method, api_group, endpoint
+            FROM flw_api_registry
+            WHERE is_active = true
+            ORDER BY api_group, name
+        """)
+        
+        # Get unique groups
+        groups = await conn.fetch("""
+            SELECT DISTINCT api_group 
+            FROM flw_api_registry 
+            WHERE api_group IS NOT NULL AND api_group != ''
+            ORDER BY api_group
+        """)
+        
+        return {
+            "apis": [dict(a) for a in apis],
+            "groups": [g["api_group"] for g in groups]
+        }
+    finally:
+        await conn.close()
+
+
+@router.get("/{api_key}")
+async def get_api(api_key: str):
+    """Get a single API by key"""
+    conn = await get_connection()
+    try:
+        api = await conn.fetchrow("""
+            SELECT id, api_key, name as display_name, method, endpoint, description,
+                   api_group, params as request_params, response_example, is_active,
+                   created_at, updated_at
+            FROM flw_api_registry
+            WHERE api_key = $1
+        """, api_key)
+        
+        if not api:
+            raise HTTPException(status_code=404, detail="API not found")
+        
+        return dict(api)
+    finally:
+        await conn.close()
+
+
+@router.get("/{api_key}/fields")
+async def get_api_response_fields(api_key: str):
+    """Get response fields by calling the API and extracting field paths"""
+    import httpx
+    
+    conn = await get_connection()
+    try:
+        api = await conn.fetchrow("""
+            SELECT endpoint, method, params
+            FROM flw_api_registry
+            WHERE api_key = $1 AND is_active = true
+        """, api_key)
+        
+        if not api:
+            raise HTTPException(status_code=404, detail="API not found")
+        
+        endpoint = api['endpoint']
+        method = api['method'] or 'GET'
+        
+        # Replace path parameters with sample values for testing
+        import re
+        test_endpoint = endpoint
+        # Replace {param} with sample value (101 for IDs - more likely to exist)
+        test_endpoint = re.sub(r'\{[^}]+\}', '101', test_endpoint)
+        
+        # Build the full URL (assuming local API)
+        if not test_endpoint.startswith('http'):
+            base_url = API_BASE_URL
+            full_url = f"{base_url}{test_endpoint}"
+        else:
+            full_url = test_endpoint
+        
+        
+        # Call the API
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            try:
+                if method.upper() == 'GET':
+                    response = await client.get(full_url)
+                else:
+                    response = await client.request(method.upper(), full_url)
+                
+                if response.status_code == 200:
+                    data = response.json()
+                    
+                    # Extract field paths from response
+                    def extract_fields(obj, prefix='', max_depth=3, current_depth=0):
+                        fields = []
+                        if current_depth >= max_depth:
+                            return fields
+                        
+                        if isinstance(obj, dict):
+                            for key, value in obj.items():
+                                path = f"{prefix}.{key}" if prefix else key
+                                fields.append(path)
+                                if isinstance(value, (dict, list)) and current_depth < max_depth - 1:
+                                    fields.extend(extract_fields(value, path, max_depth, current_depth + 1))
+                        elif isinstance(obj, list) and len(obj) > 0:
+                            # Use first item as sample
+                            sample = obj[0]
+                            if isinstance(sample, dict):
+                                for key, value in sample.items():
+                                    path = f"{prefix}[].{key}" if prefix else f"[].{key}"
+                                    fields.append(path)
+                                    if isinstance(value, (dict, list)) and current_depth < max_depth - 1:
+                                        fields.extend(extract_fields(value, path, max_depth, current_depth + 1))
+                        
+                        return fields
+                    
+                    fields = extract_fields(data)
+                    # Remove duplicates and sort
+                    fields = sorted(list(set(fields)))
+                    
+                    return {"api_key": api_key, "fields": fields}
+                else:
+                    return {"api_key": api_key, "fields": [], "error": f"API returned status {response.status_code}"}
+            except Exception as e:
+                return {"api_key": api_key, "fields": [], "error": str(e)}
+    finally:
+        await conn.close()
+
+
+@router.post("")
+async def create_api(api: ApiCreate):
+    """Create a new API entry"""
+    conn = await get_connection()
+    try:
+        # Check if api_key already exists
+        existing = await conn.fetchrow(
+            "SELECT id FROM flw_api_registry WHERE api_key = $1",
+            api.api_key
+        )
+        if existing:
+            raise HTTPException(status_code=400, detail="API key already exists")
+        
+        result = await conn.fetchrow("""
+            INSERT INTO flw_api_registry (
+                api_key, name, method, endpoint, description,
+                api_group, params, response_example, is_active, file_path
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'custom')
+            RETURNING id
+        """,
+            api.api_key,
+            api.display_name,
+            api.method,
+            api.endpoint,
+            api.description,
+            api.api_group,
+            json.dumps(api.request_params) if api.request_params else None,
+            api.response_example,
+            api.is_active
+        )
+        
+        return {"id": result["id"], "api_key": api.api_key}
+    finally:
+        await conn.close()
+
+
+@router.put("/{api_key}")
+async def update_api(api_key: str, api: ApiUpdate):
+    """Update an existing API"""
+    conn = await get_connection()
+    try:
+        updates = []
+        params = []
+        param_idx = 1
+        
+        if api.display_name is not None:
+            updates.append(f"name = ${param_idx}")
+            params.append(api.display_name)
+            param_idx += 1
+        
+        if api.method is not None:
+            updates.append(f"method = ${param_idx}")
+            params.append(api.method)
+            param_idx += 1
+        
+        if api.endpoint is not None:
+            updates.append(f"endpoint = ${param_idx}")
+            params.append(api.endpoint)
+            param_idx += 1
+        
+        if api.description is not None:
+            updates.append(f"description = ${param_idx}")
+            params.append(api.description)
+            param_idx += 1
+        
+        if api.api_group is not None:
+            updates.append(f"api_group = ${param_idx}")
+            params.append(api.api_group)
+            param_idx += 1
+        
+        if api.request_params is not None:
+            updates.append(f"params = ${param_idx}")
+            params.append(json.dumps(api.request_params))
+            param_idx += 1
+        
+        if api.response_example is not None:
+            updates.append(f"response_example = ${param_idx}")
+            params.append(api.response_example)
+            param_idx += 1
+        
+        if api.is_active is not None:
+            updates.append(f"is_active = ${param_idx}")
+            params.append(api.is_active)
+            param_idx += 1
+        
+        if not updates:
+            return {"updated": False}
+        
+        updates.append("updated_at = CURRENT_TIMESTAMP")
+        params.append(api_key)
+        
+        query = f"""
+            UPDATE flw_api_registry
+            SET {', '.join(updates)}
+            WHERE api_key = ${param_idx}
+            RETURNING id
+        """
+        
+        result = await conn.fetchrow(query, *params)
+        
+        if not result:
+            raise HTTPException(status_code=404, detail="API not found")
+        
+        return {"updated": True, "id": result["id"]}
+    finally:
+        await conn.close()
+
+
+@router.delete("/{api_key}")
+async def delete_api(api_key: str):
+    """Delete an API"""
+    conn = await get_connection()
+    try:
+        result = await conn.fetchrow(
+            "DELETE FROM flw_api_registry WHERE api_key = $1 RETURNING id",
+            api_key
+        )
+        
+        if not result:
+            raise HTTPException(status_code=404, detail="API not found")
+        
+        return {"deleted": True, "id": result["id"]}
+    finally:
+        await conn.close()
+
+
+@router.get("/{api_key}/source")
+async def get_api_source(api_key: str):
+    """Get the source code of an API endpoint"""
+    conn = await get_connection()
+    try:
+        api = await conn.fetchrow("""
+            SELECT endpoint, method
+            FROM flw_api_registry
+            WHERE api_key = $1 AND is_active = true
+        """, api_key)
+        
+        if not api:
+            raise HTTPException(status_code=404, detail="API not found")
+        
+        endpoint = api['endpoint']
+        method = api['method'].lower()
+        
+        source_code = None
+        file_path = None
+        
+        # Define route file mappings (prefix -> route file)
+        route_mappings = {
+            '/state-flows': ('routes/flows.py', ''),
+            '/state-templates': ('routes/templates.py', ''),
+            '/custom-apis': ('routes/custom_apis.py', ''),
+            '/workflow-components': ('routes/workflow_components.py', ''),
+        }
+        
+        def find_function_in_file(full_path: str, relative_path: str, decorator_pattern: str, route_suffix: str = None) -> tuple:
+            """Helper to find function source in a file"""
+            try:
+                with open(full_path, 'r', encoding='utf-8') as f:
+                    content = f.read()
+                
+                lines = content.split('\n')
+                
+                # Determine what to search for in the decorator
+                search_patterns = []
+                if route_suffix is not None:
+                    # For routed files, look for the suffix (e.g., "" or "/{id}")
+                    search_patterns.append(f'("{route_suffix}")')
+                    search_patterns.append(f"('{route_suffix}')")
+                    if route_suffix == '':
+                        search_patterns.append('("")')
+                        search_patterns.append("('')")
+                # Also try full endpoint
+                search_patterns.append(f'("{endpoint}")')
+                search_patterns.append(f"('{endpoint}')")
+                search_patterns.append(endpoint)
+                
+                for i, line in enumerate(lines):
+                    # Look for route decorator
+                    line_lower = line.lower()
+                    if not (decorator_pattern in line_lower or '@app.' in line_lower or '@router.' in line_lower):
+                        continue
+                    
+                    # Check if any of our patterns match
+                    matches = any(pattern in line for pattern in search_patterns)
+                    if not matches:
+                        continue
+                    
+                    function_lines = [line]
+                    k = i + 1
+                    
+                    # Collect additional decorators until we hit 'def' or 'async def'
+                    while k < len(lines):
+                        ln = lines[k]
+                        if ln.strip().startswith('def ') or ln.strip().startswith('async def '):
+                            break
+                        elif ln.strip().startswith('@'):
+                            function_lines.append(ln)
+                        k += 1
+                    
+                    if k >= len(lines):
+                        continue
+                    
+                    # Now we're at the function definition line
+                    # Collect the entire function signature (may span multiple lines)
+                    signature_complete = False
+                    paren_count = 0
+                    
+                    while k < len(lines) and not signature_complete:
+                        ln = lines[k]
+                        function_lines.append(ln)
+                        
+                        # Count parentheses to handle multi-line signatures
+                        paren_count += ln.count('(') - ln.count(')')
+                        
+                        # Signature is complete when we see ):
+                        if '):' in ln or (paren_count <= 0 and ':' in ln):
+                            signature_complete = True
+                        
+                        k += 1
+                    
+                    if not signature_complete:
+                        continue
+                    
+                    # Now capture the function body
+                    # Skip empty lines and find base indentation
+                    while k < len(lines) and lines[k].strip() == '':
+                        k += 1
+                    
+                    if k >= len(lines):
+                        return '\n'.join(function_lines), relative_path
+                    
+                    base_indent = len(lines[k]) - len(lines[k].lstrip())
+                    if base_indent == 0:
+                        base_indent = 4  # Default
+                    
+                    while k < len(lines):
+                        ln = lines[k]
+                        
+                        # Empty lines are OK (part of the function)
+                        if ln.strip() == '':
+                            function_lines.append(ln)
+                            k += 1
+                            continue
+                        
+                        current_indent = len(ln) - len(ln.lstrip())
+                        
+                        # Stop if we hit a line at column 0 that starts a new definition
+                        if current_indent == 0:
+                            stripped = ln.strip()
+                            if stripped.startswith('@') or stripped.startswith('def ') or \
+                               stripped.startswith('async def ') or stripped.startswith('class ') or \
+                               stripped.startswith('from ') or stripped.startswith('import '):
+                                break
+                        
+                        # Stop if indentation is less than base (back to module level)
+                        if current_indent < base_indent and ln.strip():
+                            break
+                        
+                        function_lines.append(ln)
+                        k += 1
+                    
+                    # Remove trailing empty lines
+                    while function_lines and function_lines[-1].strip() == '':
+                        function_lines.pop()
+                    
+                    return '\n'.join(function_lines), relative_path
+                
+                return None, None
+            except Exception as e:
+                return None, None
+        
+        # First, try to find using route mappings
+        routes_dir = os.path.dirname(__file__)
+        base_dir = os.path.dirname(routes_dir)  # Parent of routes folder
+        
+        for prefix, (route_file, _) in route_mappings.items():
+            if endpoint.startswith(prefix):
+                # Calculate the suffix after the prefix
+                route_suffix = endpoint[len(prefix):]
+                
+                # Normalize suffix for decorator matching
+                if route_suffix == '':
+                    route_suffix = ''  # Will match ("")
+                elif not route_suffix.startswith('/'):
+                    route_suffix = '/' + route_suffix
+                
+                full_path = os.path.join(base_dir, route_file)
+                if os.path.exists(full_path):
+                    source_code, file_path = find_function_in_file(
+                        full_path, route_file, f'@router.{method}', route_suffix
+                    )
+                    if source_code:
+                        break
+        
+        # If not found via mapping, try scanning all route files
+        if not source_code:
+            for filename in os.listdir(routes_dir):
+                if not filename.endswith('.py') or filename.startswith('__'):
+                    continue
+                
+                full_path = os.path.join(routes_dir, filename)
+                source_code, file_path = find_function_in_file(full_path, f"routes/{filename}", f'@router.{method}')
+                if source_code:
+                    break
+        
+        # If still not found, try main.py
+        if not source_code:
+            main_path = os.path.join(os.path.dirname(__file__), '..', 'main.py')
+            if os.path.exists(main_path):
+                source_code, file_path = find_function_in_file(main_path, "main.py", f'@app.{method}')
+        
+        if not source_code:
+            # Return a placeholder
+            source_code = f"""# API: {api_key}
+# Endpoint: {endpoint}
+# Method: {method.upper()}
+
+# Source code not found - this might be a dynamically registered API
+# or the endpoint pattern doesn't match the registry entry."""
+            file_path = "unknown"
+        
+        return {
+            "api_key": api_key,
+            "source": source_code,
+            "file_path": file_path,
+            "endpoint": endpoint,
+            "method": method.upper()
+        }
+    finally:
+        await conn.close()
+
+
+@router.post("/{api_key}/generate-request")
+async def generate_api_request(api_key: str):
+    """Generate a sample request body for an API"""
+    conn = await get_connection()
+    try:
+        api = await conn.fetchrow("""
+            SELECT endpoint, method, params, description
+            FROM flw_api_registry
+            WHERE api_key = $1 AND is_active = true
+        """, api_key)
+        
+        if not api:
+            raise HTTPException(status_code=404, detail="API not found")
+        
+        endpoint = api['endpoint']
+        method = api['method']
+        params = json.loads(api['params']) if api['params'] else {}
+        
+        # Generate sample request based on method and params
+        sample_request = {}
+        
+        if method in ['POST', 'PUT', 'PATCH']:
+            # Generate body from params or smart defaults
+            if params:
+                # Handle both dict and list formats for params
+                if isinstance(params, dict):
+                    for key, value in params.items():
+                        if isinstance(value, dict):
+                            if 'type' in value:
+                                if value['type'] == 'string':
+                                    sample_request[key] = f"example_{key}"
+                                elif value['type'] == 'integer':
+                                    sample_request[key] = 1
+                                elif value['type'] == 'boolean':
+                                    sample_request[key] = True
+                                elif value['type'] == 'array':
+                                    sample_request[key] = []
+                                elif value['type'] == 'object':
+                                    sample_request[key] = {}
+                            else:
+                                sample_request[key] = value
+                        else:
+                            sample_request[key] = value
+                elif isinstance(params, list):
+                    for param in params:
+                        if isinstance(param, dict) and 'name' in param:
+                            param_name = param['name']
+                            param_type = param.get('type', 'string')
+                            if param_type == 'string':
+                                sample_request[param_name] = f"example_{param_name}"
+                            elif param_type in ['integer', 'number']:
+                                sample_request[param_name] = 1
+                            elif param_type == 'boolean':
+                                sample_request[param_name] = True
+                            elif param_type == 'array':
+                                sample_request[param_name] = []
+                            elif param_type == 'object':
+                                sample_request[param_name] = {}
+        
+        # Generate path parameters
+        path_params = {}
+        import re
+        path_param_matches = re.findall(r'\{(\w+)\}', endpoint)
+        for param in path_param_matches:
+            if 'id' in param.lower():
+                path_params[param] = 1
+            else:
+                path_params[param] = f"example_{param}"
+        
+        # Generate query parameters for GET (exclude path params)
+        # Only include required params, skip optional ones so API returns all results
+        query_params = {}
+        if method == 'GET' and params:
+            if isinstance(params, dict):
+                for key, value in params.items():
+                    if key in path_params:
+                        continue
+                    # Only add if required
+                    if isinstance(value, dict) and value.get('required', False):
+                        if value.get('type') == 'string':
+                            query_params[key] = f"example_{key}"
+                        elif value.get('type') in ['integer', 'number']:
+                            query_params[key] = 1
+            elif isinstance(params, list):
+                for param in params:
+                    if isinstance(param, dict) and 'name' in param:
+                        param_name = param['name']
+                        param_in = param.get('in', 'query')
+                        if param_in == 'path' or param_name in path_params:
+                            continue
+                        # Only add required params
+                        if param.get('required', False):
+                            param_type = param.get('type', 'string')
+                            if param_type == 'string':
+                                query_params[param_name] = f"example_{param_name}"
+                            elif param_type in ['integer', 'number']:
+                                query_params[param_name] = 1
+        
+        # Build full URL
+        sample_url = endpoint
+        for param, value in path_params.items():
+            sample_url = sample_url.replace(f"{{{param}}}", str(value))
+        
+        if query_params:
+            query_string = "&".join([f"{k}={v}" for k, v in query_params.items()])
+            sample_url = f"{sample_url}?{query_string}"
+        
+        # Generate cURL command
+        curl_command = f"curl -X {method} '{API_BASE_URL}{sample_url}'"
+        if method in ['POST', 'PUT', 'PATCH'] and sample_request:
+            curl_command += f" \\\n  -H 'Content-Type: application/json' \\\n  -d '{json.dumps(sample_request, ensure_ascii=False)}'"
+        
+        # Generate fetch code
+        fetch_code = f"""fetch('{API_BASE_URL}{sample_url}', {{
+  method: '{method}',
+  headers: {{ 'Content-Type': 'application/json' }}"""
+        if method in ['POST', 'PUT', 'PATCH'] and sample_request:
+            fetch_code += f""",
+  body: JSON.stringify({json.dumps(sample_request, ensure_ascii=False, indent=2)})"""
+        fetch_code += "\n})"
+        
+        return {
+                "api_key": api_key,
+            "method": method,
+            "endpoint": endpoint,
+            "sample_url": sample_url,
+            "path_params": path_params,
+            "query_params": query_params,
+            "body": sample_request if method in ['POST', 'PUT', 'PATCH'] else None,
+            "curl": curl_command,
+            "fetch": fetch_code
+        }
+    finally:
+        await conn.close()

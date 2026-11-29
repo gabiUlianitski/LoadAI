@@ -1,0 +1,697 @@
+/**
+ * Dynamic Component Configuration Panel
+ * Renders configuration form based on component schema
+ */
+import React, { useState, useEffect } from 'react';
+import {
+  Box,
+  Typography,
+  TextField,
+  Select,
+  MenuItem,
+  FormControl,
+  FormControlLabel,
+  InputLabel,
+  Switch,
+  Tabs,
+  Tab,
+  Button,
+  IconButton,
+  Paper,
+  Alert,
+  Chip,
+  CircularProgress,
+  Divider,
+} from '@mui/material';
+import { Close as CloseIcon, Save as SaveIcon, Refresh, Delete } from '@mui/icons-material';
+import { ComponentConfig, ConfigField } from './types';
+import { getComponent } from './index';
+
+interface ComponentConfigPanelProps {
+  componentType: string;
+  initialConfig?: Record<string, any>;
+  onSave: (config: Record<string, any>) => void;
+  onClose: () => void;
+}
+
+// Common input styles - brighter and more visible
+const inputSx = {
+  mb: 2.5,
+  '& .MuiOutlinedInput-root': {
+    bgcolor: '#2a2a42',
+    color: '#ffffff',
+    '& fieldset': {
+      borderColor: '#4a4a6a',
+    },
+    '&:hover fieldset': {
+      borderColor: '#6366f1',
+    },
+    '&.Mui-focused fieldset': {
+      borderColor: '#8b5cf6',
+    },
+  },
+  '& .MuiInputLabel-root': {
+    color: '#a0a0c0',
+    '&.Mui-focused': {
+      color: '#8b5cf6',
+    },
+  },
+  '& .MuiFormHelperText-root': {
+    color: '#8080a0',
+    mt: 0.5,
+  },
+};
+
+const selectMenuProps = {
+  PaperProps: {
+    sx: {
+      bgcolor: '#2a2a42',
+      border: '1px solid #4a4a6a',
+      '& .MuiMenuItem-root': {
+        color: '#e0e0e0',
+        '&:hover': { bgcolor: '#3a3a5a' },
+        '&.Mui-selected': {
+          bgcolor: '#4a4a6a',
+          '&:hover': { bgcolor: '#5a5a7a' },
+        },
+      },
+    },
+  },
+};
+
+export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
+  componentType,
+  initialConfig = {},
+  onSave,
+  onClose,
+}) => {
+  const [activeTab, setActiveTab] = useState(0);
+  const [config, setConfig] = useState<Record<string, any>>({});
+  const [availableApis, setAvailableApis] = useState<any[]>([]);
+  const [loadingApis, setLoadingApis] = useState(false);
+  const [apiFields, setApiFields] = useState<string[]>([]);
+  const [loadingFields, setLoadingFields] = useState(false);
+  
+  const componentSchema = getComponent(componentType);
+  
+  // Load available APIs for api-request component
+  useEffect(() => {
+    if (componentType === 'api-request') {
+      fetchAvailableApis();
+    }
+  }, [componentType]);
+  
+  const fetchAvailableApis = async () => {
+    setLoadingApis(true);
+    try {
+      const response = await fetch('http://localhost:8000/custom-apis');
+      if (response.ok) {
+        const data = await response.json();
+        setAvailableApis(data);
+      }
+    } catch (err) {
+      console.error('Failed to fetch APIs:', err);
+    } finally {
+      setLoadingApis(false);
+    }
+  };
+  
+  const fetchApiFields = async (apiKey: string) => {
+    setLoadingFields(true);
+    try {
+      const response = await fetch(`http://localhost:8000/custom-apis/${apiKey}/fields`);
+      if (response.ok) {
+        const data = await response.json();
+        setApiFields(data.fields || []);
+      }
+    } catch (err) {
+      console.error('Failed to fetch API fields:', err);
+      setApiFields(['data', 'result', 'id', 'name', 'status', 'message']);
+    } finally {
+      setLoadingFields(false);
+    }
+  };
+  
+  useEffect(() => {
+    if (componentSchema) {
+      // Initialize with defaults and initial config
+      const defaults: Record<string, any> = {};
+      componentSchema.fields.forEach(field => {
+        if (field.default !== undefined) {
+          defaults[field.name] = field.default;
+        }
+      });
+      setConfig({ ...defaults, ...initialConfig });
+    }
+  }, [componentType, initialConfig, componentSchema]);
+  
+  if (!componentSchema) {
+    return (
+      <Box sx={{ p: 3 }}>
+        <Alert severity="error">Component type "{componentType}" not found</Alert>
+      </Box>
+    );
+  }
+  
+  const handleFieldChange = (fieldName: string, value: any) => {
+    setConfig(prev => ({ ...prev, [fieldName]: value }));
+    
+    // When internal API is selected, load its fields
+    if (fieldName === 'internal_api_key' && value) {
+      fetchApiFields(value);
+    }
+  };
+  
+  const handleSave = () => {
+    onSave(config);
+    onClose();
+  };
+  
+  // Special handling for API Request component with Internal/External modes
+  const isApiRequest = componentType === 'api-request';
+  const apiMode = config.api_mode || 'Internal API';
+  
+  // Filter tabs based on api_mode for api-request component
+  let visibleTabs = componentSchema.tabs || [{ id: 'basic', label: 'Basic' }];
+  
+  if (isApiRequest) {
+    if (apiMode === 'Internal API') {
+      visibleTabs = [
+        { id: 'type', label: 'סוג API' },
+        { id: 'internal', label: 'הגדרות API פנימי' },
+      ];
+    } else {
+      visibleTabs = [
+        { id: 'type', label: 'סוג API' },
+        { id: 'external_basic', label: 'בסיסי' },
+        { id: 'external_auth', label: 'אימות' },
+        { id: 'external_advanced', label: 'מתקדם' },
+      ];
+    }
+  }
+  
+  // Group fields by tab
+  const fieldsByTab: Record<string, ConfigField[]> = {};
+  componentSchema.fields.forEach(field => {
+    const tab = field.tab || 'basic';
+    if (!fieldsByTab[tab]) {
+      fieldsByTab[tab] = [];
+    }
+    fieldsByTab[tab].push(field);
+  });
+  
+  const renderInternalApiSelector = () => {
+    if (!isApiRequest || apiMode !== 'Internal API') return null;
+    
+    return (
+      <Box>
+        {/* API Selection */}
+        <Box sx={{ mb: 3 }}>
+          <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>
+            בחר API מהמערכת
+          </Typography>
+          <FormControl fullWidth size="small">
+            <Select
+              value={config.internal_api_key || ''}
+              onChange={(e) => handleFieldChange('internal_api_key', e.target.value)}
+              displayEmpty
+              sx={{
+                bgcolor: '#2a2a42',
+                color: '#ffffff',
+                '& .MuiOutlinedInput-notchedOutline': { borderColor: '#4a4a6a' },
+                '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#6366f1' },
+                '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#8b5cf6' },
+                '& .MuiSelect-icon': { color: '#a0a0c0' },
+              }}
+              MenuProps={selectMenuProps}
+            >
+              <MenuItem value="" disabled>
+                {loadingApis ? 'טוען APIs...' : 'בחר API'}
+              </MenuItem>
+              {availableApis.map((api) => (
+                <MenuItem key={api.api_key} value={api.api_key}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, width: '100%' }}>
+                    <Chip 
+                      label={api.method} 
+                      size="small" 
+                      sx={{ 
+                        bgcolor: api.method === 'GET' ? '#22c55e' : 
+                                 api.method === 'POST' ? '#3b82f6' : 
+                                 api.method === 'PUT' ? '#f59e0b' : '#ef4444',
+                        color: 'white',
+                        fontSize: 10,
+                        height: 20,
+                      }} 
+                    />
+                    <span>{api.display_name}</span>
+                  </Box>
+                </MenuItem>
+              ))}
+            </Select>
+          </FormControl>
+        </Box>
+        
+        {/* Load Fields Button */}
+        {config.internal_api_key && (
+          <Box sx={{ mb: 3 }}>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={() => fetchApiFields(config.internal_api_key)}
+              disabled={loadingFields}
+              startIcon={loadingFields ? <CircularProgress size={16} /> : <Refresh />}
+              sx={{
+                color: '#8b5cf6',
+                borderColor: '#6366f1',
+                '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139, 92, 246, 0.1)' },
+              }}
+            >
+              {loadingFields ? 'טוען שדות...' : 'טען שדות מה-API'}
+            </Button>
+            {apiFields.length > 0 && (
+              <Chip 
+                label={`${apiFields.length} שדות נטענו`} 
+                size="small" 
+                color="success"
+                sx={{ ml: 1 }}
+              />
+            )}
+          </Box>
+        )}
+        
+        {/* Output Variable */}
+        <Box sx={{ mb: 3 }}>
+          <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>
+            שמור תוצאות במשתנה
+          </Typography>
+          <TextField
+            fullWidth
+            size="small"
+            value={config.output_variable || ''}
+            onChange={(e) => handleFieldChange('output_variable', e.target.value)}
+            placeholder="api_result"
+            sx={inputSx}
+          />
+        </Box>
+        
+        {/* Field Mappings */}
+        <Box sx={{ mb: 2 }}>
+          <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 1, fontWeight: 500 }}>
+            מיפוי תוצאות למשתנים
+          </Typography>
+          
+          {(config.output_mappings || []).map((mapping: any, index: number) => (
+            <Box key={index} sx={{ display: 'flex', gap: 1, mb: 1.5, alignItems: 'center' }}>
+              <FormControl size="small" sx={{ flex: 1 }}>
+                <Select
+                  value={mapping.apiField || ''}
+                  displayEmpty
+                  onChange={(e) => {
+                    const updated = [...(config.output_mappings || [])];
+                    updated[index] = { ...updated[index], apiField: e.target.value };
+                    handleFieldChange('output_mappings', updated);
+                  }}
+                  sx={{
+                    bgcolor: '#2a2a42',
+                    color: '#ffffff',
+                    '& .MuiOutlinedInput-notchedOutline': { borderColor: '#4a4a6a' },
+                  }}
+                  MenuProps={selectMenuProps}
+                >
+                  <MenuItem value="" disabled>שדה מה-API</MenuItem>
+                  {apiFields.map(field => (
+                    <MenuItem key={field} value={field}>{field}</MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+              
+              <Typography sx={{ color: '#6366f1', fontSize: 18 }}>←</Typography>
+              
+              <TextField
+                size="small"
+                value={mapping.variable || ''}
+                placeholder="משתנה"
+                onChange={(e) => {
+                  const updated = [...(config.output_mappings || [])];
+                  updated[index] = { ...updated[index], variable: e.target.value };
+                  handleFieldChange('output_mappings', updated);
+                }}
+                sx={{ ...inputSx, flex: 1, mb: 0 }}
+              />
+              
+              <IconButton
+                size="small"
+                onClick={() => {
+                  const updated = (config.output_mappings || []).filter((_: any, i: number) => i !== index);
+                  handleFieldChange('output_mappings', updated);
+                }}
+                sx={{ color: '#ef4444' }}
+              >
+                <Delete fontSize="small" />
+              </IconButton>
+            </Box>
+          ))}
+          
+          <Button
+            size="small"
+            startIcon={<span>+</span>}
+            onClick={() => {
+              const updated = [...(config.output_mappings || []), { apiField: '', variable: '' }];
+              handleFieldChange('output_mappings', updated);
+            }}
+            sx={{ color: '#6366f1', textTransform: 'none' }}
+          >
+            הוסף מיפוי
+          </Button>
+        </Box>
+      </Box>
+    );
+  };
+  
+  const renderField = (field: ConfigField) => {
+    // Skip internal fields if in external mode and vice versa
+    if (isApiRequest) {
+      if (apiMode === 'Internal API' && field.tab?.startsWith('external')) return null;
+      if (apiMode === 'External API' && field.tab === 'internal') return null;
+    }
+    
+    const value = config[field.name] ?? field.default ?? '';
+    
+    // Special handling for internal_api_key - render custom UI
+    if (field.name === 'internal_api_key' || field.name === 'output_mappings') {
+      return null; // Handled by renderInternalApiSelector
+    }
+    
+    switch (field.type) {
+      case 'text':
+      case 'password':
+        return (
+          <Box key={field.name} sx={{ mb: 2.5 }}>
+            <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>
+              {field.label} {field.required && <span style={{ color: '#ef4444' }}>*</span>}
+            </Typography>
+            <TextField
+              fullWidth
+              type={field.type}
+              value={value}
+              onChange={(e) => handleFieldChange(field.name, e.target.value)}
+              placeholder={field.placeholder}
+              size="small"
+              sx={inputSx}
+            />
+            {field.helpText && (
+              <Typography sx={{ fontSize: 11, color: '#7070a0', mt: -1.5 }}>
+                {field.helpText}
+              </Typography>
+            )}
+          </Box>
+        );
+        
+      case 'number':
+        return (
+          <Box key={field.name} sx={{ mb: 2.5 }}>
+            <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>
+              {field.label}
+            </Typography>
+            <TextField
+              fullWidth
+              type="number"
+              value={value}
+              onChange={(e) => handleFieldChange(field.name, parseFloat(e.target.value) || 0)}
+              placeholder={field.placeholder}
+              size="small"
+              sx={inputSx}
+            />
+            {field.helpText && (
+              <Typography sx={{ fontSize: 11, color: '#7070a0', mt: -1.5 }}>
+                {field.helpText}
+              </Typography>
+            )}
+          </Box>
+        );
+        
+      case 'textarea':
+      case 'json':
+      case 'code':
+        return (
+          <Box key={field.name} sx={{ mb: 2.5 }}>
+            <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>
+              {field.label}
+            </Typography>
+            <TextField
+              fullWidth
+              multiline
+              rows={field.type === 'code' ? 8 : 4}
+              value={value}
+              onChange={(e) => handleFieldChange(field.name, e.target.value)}
+              placeholder={field.placeholder}
+              sx={{ 
+                ...inputSx,
+                '& .MuiInputBase-input': {
+                  fontFamily: field.type === 'code' || field.type === 'json' 
+                    ? "'Fira Code', 'Consolas', monospace" 
+                    : 'inherit',
+                  fontSize: '13px',
+                  lineHeight: 1.6,
+                }
+              }}
+            />
+            {field.helpText && (
+              <Typography sx={{ fontSize: 11, color: '#7070a0', mt: -1.5 }}>
+                {field.helpText}
+              </Typography>
+            )}
+          </Box>
+        );
+        
+      case 'select':
+        return (
+          <Box key={field.name} sx={{ mb: 2.5 }}>
+            <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>
+              {field.label}
+            </Typography>
+            <FormControl fullWidth size="small">
+              <Select
+                value={value}
+                onChange={(e) => handleFieldChange(field.name, e.target.value)}
+                sx={{
+                  bgcolor: '#2a2a42',
+                  color: '#ffffff',
+                  '& .MuiOutlinedInput-notchedOutline': { borderColor: '#4a4a6a' },
+                  '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#6366f1' },
+                  '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#8b5cf6' },
+                  '& .MuiSelect-icon': { color: '#a0a0c0' },
+                }}
+                MenuProps={selectMenuProps}
+              >
+                {field.options?.map(option => (
+                  <MenuItem key={option} value={option}>{option}</MenuItem>
+                ))}
+              </Select>
+            </FormControl>
+            {field.helpText && (
+              <Typography sx={{ fontSize: 11, color: '#7070a0', mt: 0.75 }}>
+                {field.helpText}
+              </Typography>
+            )}
+          </Box>
+        );
+        
+      case 'boolean':
+        return (
+          <Box key={field.name} sx={{ mb: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+            <Box>
+              <Typography sx={{ fontSize: 12, color: '#b0b0d0', fontWeight: 500 }}>
+                {field.label}
+              </Typography>
+              {field.helpText && (
+                <Typography sx={{ fontSize: 11, color: '#7070a0' }}>
+                  {field.helpText}
+                </Typography>
+              )}
+            </Box>
+            <Switch
+              checked={Boolean(value)}
+              onChange={(e) => handleFieldChange(field.name, e.target.checked)}
+              sx={{
+                '& .MuiSwitch-switchBase.Mui-checked': {
+                  color: '#8b5cf6',
+                  '&:hover': { backgroundColor: 'rgba(139, 92, 246, 0.08)' },
+                },
+                '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': {
+                  backgroundColor: '#6366f1',
+                },
+              }}
+            />
+          </Box>
+        );
+        
+      default:
+        return null;
+    }
+  };
+  
+  // Adjust active tab when mode changes
+  useEffect(() => {
+    if (isApiRequest) {
+      setActiveTab(0); // Reset to first tab when mode changes
+    }
+  }, [apiMode, isApiRequest]);
+  
+  return (
+    <Paper
+      elevation={24}
+      sx={{
+        width: '100%',
+        maxWidth: 700,
+        maxHeight: '85vh',
+        display: 'flex',
+        flexDirection: 'column',
+        bgcolor: '#1e1e32',
+        border: '1px solid #4a4a6a',
+        borderRadius: 3,
+        overflow: 'hidden',
+        boxShadow: '0 25px 50px -12px rgba(0, 0, 0, 0.5)',
+      }}
+    >
+      {/* Header */}
+      <Box
+        sx={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          p: 2.5,
+          borderBottom: '1px solid #3a3a5a',
+          background: 'linear-gradient(135deg, #2a2a48 0%, #3a3a5a 100%)',
+        }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <Box
+            sx={{
+              width: 44,
+              height: 44,
+              borderRadius: 2,
+              background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '22px',
+              boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)',
+            }}
+          >
+            {componentSchema.icon}
+          </Box>
+          <Box>
+            <Typography sx={{ fontSize: 18, fontWeight: 600, color: '#ffffff' }}>
+              Configure {componentSchema.name}
+            </Typography>
+            <Typography sx={{ fontSize: 13, color: '#9090b0' }}>
+              {componentSchema.description}
+            </Typography>
+          </Box>
+        </Box>
+        <IconButton 
+          onClick={onClose} 
+          sx={{ 
+            color: '#9090b0',
+            '&:hover': { color: '#ef4444', bgcolor: 'rgba(239, 68, 68, 0.1)' },
+          }}
+        >
+          <CloseIcon />
+        </IconButton>
+      </Box>
+      
+      {/* Tabs */}
+      {visibleTabs.length > 1 && (
+        <Tabs
+          value={activeTab}
+          onChange={(_, v) => setActiveTab(v)}
+          sx={{
+            px: 2,
+            pt: 1,
+            bgcolor: '#252540',
+            borderBottom: '1px solid #3a3a5a',
+            '& .MuiTab-root': {
+              color: '#8080a0',
+              fontWeight: 500,
+              fontSize: 13,
+              textTransform: 'none',
+              minHeight: 44,
+              '&.Mui-selected': { color: '#ffffff' },
+            },
+            '& .MuiTabs-indicator': {
+              backgroundColor: '#8b5cf6',
+              height: 3,
+              borderRadius: '3px 3px 0 0',
+            },
+          }}
+        >
+          {visibleTabs.map((tab) => (
+            <Tab key={tab.id} label={tab.label} />
+          ))}
+        </Tabs>
+      )}
+      
+      {/* Body */}
+      <Box sx={{ flex: 1, overflow: 'auto', p: 3, bgcolor: '#1e1e32' }}>
+        {visibleTabs.map((tab, index) => (
+          <Box
+            key={tab.id}
+            sx={{ display: activeTab === index ? 'block' : 'none' }}
+          >
+            {/* Render standard fields for this tab */}
+            {fieldsByTab[tab.id]?.map(renderField)}
+            
+            {/* Special rendering for internal API tab */}
+            {tab.id === 'internal' && renderInternalApiSelector()}
+          </Box>
+        ))}
+      </Box>
+      
+      {/* Footer */}
+      <Box
+        sx={{
+          display: 'flex',
+          justifyContent: 'flex-start',
+          gap: 1.5,
+          p: 2.5,
+          borderTop: '1px solid #3a3a5a',
+          bgcolor: '#252540',
+        }}
+      >
+        <Button 
+          variant="contained"
+          startIcon={<SaveIcon />}
+          onClick={handleSave}
+          sx={{
+            px: 3,
+            py: 1,
+            background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
+            fontWeight: 600,
+            textTransform: 'none',
+            boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)',
+            '&:hover': { background: 'linear-gradient(135deg, #5558e8, #7c4fe0)' },
+          }}
+        >
+          שמור
+        </Button>
+        <Button 
+          variant="outlined" 
+          onClick={onClose}
+          sx={{
+            px: 3,
+            py: 1,
+            color: '#a0a0c0',
+            borderColor: '#4a4a6a',
+            textTransform: 'none',
+            '&:hover': { borderColor: '#6a6a8a', bgcolor: 'rgba(100, 100, 140, 0.1)' },
+          }}
+        >
+          ביטול
+        </Button>
+      </Box>
+    </Paper>
+  );
+};
+
+export default ComponentConfigPanel;

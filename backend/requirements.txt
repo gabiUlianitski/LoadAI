@@ -1,0 +1,26 @@
+# LoadAI backend
+fastapi>=0.109.0
+uvicorn[standard]>=0.27.0
+pydantic>=2.5.0
+python-dotenv>=1.0.0
+asyncpg>=0.29.0
+httpx>=0.26.0
+numpy>=2.1
+
+# Trust the operating-system certificate store (corporate SSL proxies, antivirus root certs) like Chrome / Edge
+truststore>=0.9; python_version >= "3.10"
+# Optional - needed for VectorVault's automatic projection calibration of Hugging Face models (pulls in PyTorch).
+# OpenAI models only need OPENAI_API_KEY in the environment.
+# sentence-transformers>=3.0
+
+# Relational database connectors (SQL Server / Oracle / MySQL & MariaDB; PostgreSQL uses asyncpg)
+pymssql>=2.3
+oracledb>=2.0
+pymysql>=1.1
+
+# Optional connector extras:
+# boto3        # S3 file connectors
+# sqlite-vec   # sqlite-vec virtual tables (plain JSON / BLOB columns work without it)
+sentence-transformers>=3.0.0
+datasets>=2.18.0
+accelerate>=1.1.0

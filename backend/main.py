@@ -1,0 +1,94 @@
+"""
+LoadAI - Flow builder API (state flows + workflow components)
+
+Run:  uvicorn main:app --reload --port 8000
+Docs: http://localhost:8000/docs
+"""
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from config import APP_CONFIG
+from database import init_pool, close_pool, get_connection
+
+from routes.flows import router as flows_router
+from routes.templates import router as templates_router
+from routes.custom_apis import router as custom_apis_router
+from routes.workflow_components import router as workflow_components_router
+from routes.connectors import router as connectors_router
+from routes.models import router as models_router
+from routes.filesystem import router as filesystem_router
+from routes.playground import router as playground_router
+from vector_pipeline.embedding_models import import_legacy_model_connectors
+
+SQL_DIR = Path(__file__).resolve().parent / "sql"
+# Idempotent schema files applied on every startup (scripts/init_db.py applies all of sql/*.sql)
+STARTUP_SQL_FILES = (
+    "004_connectors_schema.sql",
+    "005_connectors_more_categories.sql",
+    "006_embedding_models_schema.sql",
+)
+
+
+async def apply_startup_schema() -> None:
+    conn = await get_connection()
+    try:
+        for name in STARTUP_SQL_FILES:
+            await conn.execute((SQL_DIR / name).read_text(encoding="utf-8-sig"))
+    finally:
+        await conn.close()
+    await import_legacy_model_connectors()
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await init_pool()
+    await apply_startup_schema()
+    yield
+    await close_pool()
+
+
+app = FastAPI(
+    title="LoadAI",
+    description="Flow builder API: state flows, state templates, API registry and workflow components",
+    version="0.1.0",
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=APP_CONFIG["cors_origins"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Flow APIs (same URL prefixes the original frontend expects)
+app.include_router(flows_router, prefix="/state-flows", tags=["State Flows"])
+app.include_router(templates_router, prefix="/state-templates", tags=["State Templates"])
+app.include_router(custom_apis_router, prefix="/custom-apis", tags=["API Registry"])
+app.include_router(workflow_components_router, prefix="/workflow-components", tags=["Workflow Components"])
+app.include_router(connectors_router, prefix="/api/connectors", tags=["Connectors"])
+app.include_router(models_router, prefix="/api/models", tags=["Embedding Models"])
+app.include_router(filesystem_router, prefix="/api/filesystem", tags=["Filesystem"])
+app.include_router(playground_router, prefix="/api/playground", tags=["Playground"])
+
+
+@app.get("/")
+async def root():
+    return {"status": "ok", "message": "LoadAI is running"}
+
+
+@app.get("/health")
+async def health():
+    """Liveness + DB check."""
+    from database import get_connection
+
+    conn = await get_connection()
+    try:
+        await conn.fetchval("SELECT 1")
+        return {"status": "ok", "database": "up"}
+    finally:
+        await conn.close()
