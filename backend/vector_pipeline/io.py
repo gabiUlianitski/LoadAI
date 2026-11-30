@@ -486,8 +486,10 @@ class PgvectorWriter(VectorWriter):
         if self.create_if_missing:
             await self.conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             await self.conn.execute(
-                f"CREATE TABLE IF NOT EXISTS {self.table} ({self.id_column} TEXT PRIMARY KEY, {self.column} vector({int(dimensions)}))"
+                f"CREATE TABLE IF NOT EXISTS {self.table} ({self.id_column} TEXT PRIMARY KEY, {self.column} vector({int(dimensions)}), text TEXT, metadata JSONB)"
             )
+            await self.conn.execute(f"ALTER TABLE {self.table} ADD COLUMN IF NOT EXISTS text TEXT")
+            await self.conn.execute(f"ALTER TABLE {self.table} ADD COLUMN IF NOT EXISTS metadata JSONB")
         id_type = await self.conn.fetchval(
             "SELECT format_type(atttypid, atttypmod) FROM pg_attribute "
             "WHERE attrelid = to_regclass($1) AND attname = $2 AND NOT attisdropped",
@@ -496,14 +498,35 @@ class PgvectorWriter(VectorWriter):
         )
         if not id_type:
             raise ConnectorIOError(f"Table {self.table_name} (or its id column) does not exist")
-        self.sql = (
-            f"INSERT INTO {self.table} ({self.id_column}, {self.column}) "
-            f"VALUES (($1::text)::{id_type}, ($2::text)::vector) "
-            f"ON CONFLICT ({self.id_column}) DO UPDATE SET {self.column} = EXCLUDED.{self.column}"
+        has_text = await self.conn.fetchval(
+            "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'text' AND NOT attisdropped",
+            self.table_name,
         )
+        self._store_payload = bool(has_text)
+        if self._store_payload:
+            self.sql = (
+                f"INSERT INTO {self.table} ({self.id_column}, {self.column}, text, metadata) "
+                f"VALUES (($1::text)::{id_type}, ($2::text)::vector, $3, ($4::text)::jsonb) "
+                f"ON CONFLICT ({self.id_column}) DO UPDATE SET {self.column} = EXCLUDED.{self.column}, text = EXCLUDED.text, metadata = EXCLUDED.metadata"
+            )
+        else:
+            self.sql = (
+                f"INSERT INTO {self.table} ({self.id_column}, {self.column}) "
+                f"VALUES (($1::text)::{id_type}, ($2::text)::vector) "
+                f"ON CONFLICT ({self.id_column}) DO UPDATE SET {self.column} = EXCLUDED.{self.column}"
+            )
 
     async def write(self, batch: VectorBatch) -> None:
-        await self.conn.executemany(self.sql, [(i, vector_literal(v)) for i, v in zip(batch.ids, batch.vectors)])
+        if getattr(self, "_store_payload", False):
+            payloads = batch.payloads or [{} for _ in batch.ids]
+            rows = []
+            for i, v, p in zip(batch.ids, batch.vectors, payloads):
+                p_dict = p if isinstance(p, dict) else {}
+                txt = str(p_dict.get("text") or p_dict.get("content") or "")
+                rows.append((i, vector_literal(v), txt, json.dumps(p_dict, default=str)))
+            await self.conn.executemany(self.sql, rows)
+        else:
+            await self.conn.executemany(self.sql, [(i, vector_literal(v)) for i, v in zip(batch.ids, batch.vectors)])
 
     async def close(self) -> None:
         if getattr(self, "conn", None) is not None:

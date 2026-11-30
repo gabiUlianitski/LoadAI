@@ -27,7 +27,7 @@ export default function PlaygroundPage() {
     ]).then(([mRes, cRes]) => {
       const mList = Array.isArray(mRes) ? mRes : (mRes.models || mRes.items || []);
       const cList = Array.isArray(cRes) ? cRes : (cRes.connectors || cRes.items || []);
-      const vList = cList.filter((c: any) => c.category === 'db');
+      const vList = cList.filter((c: any) => ['db', 'vector'].includes(c.category) || ['pgvector', 'qdrant', 'pinecone', 'weaviate', 'milvus', 'chroma'].includes(c.provider));
       const fList = cList.filter((c: any) => c.category === 'file' || c.category === 'storage');
       setModels(mList);
       setVectorDbs(vList);

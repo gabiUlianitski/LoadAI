@@ -16,8 +16,8 @@ export const ModelTargetConfig: ComponentConfig = {
       type: 'select',
       default: 'catalog',
       options: [
-        { value: 'catalog', label: 'LoadAI Embedding Models Catalog' },
-        { value: 'local_folder', label: 'Local Folder Path' },
+        'catalog',
+        'local_folder',
       ],
       helpText: 'Where the newly trained model weights and metadata will be stored',
       tab: 'output',

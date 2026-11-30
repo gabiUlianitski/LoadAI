@@ -147,6 +147,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
   
   if (!componentSchema) {
     return (
+
       <Box sx={{ p: 3 }}>
         <Alert severity="error">Component type "{componentType}" not found</Alert>
       </Box>
@@ -649,6 +650,23 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
       </Box>
       
       {/* Footer */}
+      <Box sx={{ px: 3, py: 1.5, bgcolor: '#1e1e32', borderTop: '1px solid #2e2e4a' }}>
+        <Typography sx={{ fontSize: 11, color: '#94a3b8', mb: 0.75, fontWeight: 600 }}>
+          Debug / Log Level
+        </Typography>
+        <FormControl fullWidth size="small">
+          <Select
+            value={config.log_level || 'normal'}
+            onChange={(e) => setConfig((prev: Record<string, any>) => ({ ...prev, log_level: e.target.value }))}
+            sx={{ bgcolor: '#2a2a42', color: '#fff', fontSize: 12, '& fieldset': { borderColor: '#4a4a6a' } }}
+            MenuProps={selectMenuProps}
+          >
+            <MenuItem value="normal">Normal (Summary only)</MenuItem>
+            <MenuItem value="verbose">Verbose (Write all actions & data to log window)</MenuItem>
+          </Select>
+        </FormControl>
+      </Box>
+
       <Box
         sx={{
           display: 'flex',

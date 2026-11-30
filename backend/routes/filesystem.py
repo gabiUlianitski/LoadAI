@@ -68,7 +68,11 @@ async def create_folder(body: MkdirRequest):
 
 
 @router.get("/connector-preview/{connector_id}")
-async def preview_connector_schema(connector_id: str, limit: int = Query(default=5, ge=1, le=20)):
+async def preview_connector_schema(
+    connector_id: str,
+    limit: int = Query(default=5, ge=1, le=20),
+    file_name: Optional[str] = Query(default=None),
+):
     import csv
     import json
     from vector_pipeline.connectors import load_connector
@@ -78,27 +82,85 @@ async def preview_connector_schema(connector_id: str, limit: int = Query(default
         raise HTTPException(status_code=404, detail="Connector not found")
 
     cfg = connector.get("config") or {}
-    file_path_str = (
+    base_root = Path(__file__).resolve().parents[2]
+    supported_exts = {".csv", ".json", ".jsonl", ".pdf"}
+
+    folder_str = (
+        cfg.get("folder_path")
+        or cfg.get("directory")
+        or cfg.get("base_path")
+        or cfg.get("dir")
+        or cfg.get("folder")
+        or ""
+    )
+    pattern_str = (
+        cfg.get("file_pattern")
+        or cfg.get("pattern")
+        or cfg.get("glob")
+        or cfg.get("filename")
+        or ""
+    )
+    direct_file_str = (
         cfg.get("file_path")
         or cfg.get("path")
         or cfg.get("file")
         or cfg.get("location")
         or cfg.get("source_path")
         or cfg.get("uri")
-        or (str(Path(cfg["directory"]) / (cfg.get("filename") or cfg.get("file_pattern"))) if cfg.get("directory") and (cfg.get("filename") or cfg.get("file_pattern")) else "")
-        or next((str(v) for k, v in cfg.items() if isinstance(v, str) and v.lower().endswith((".csv", ".json", ".jsonl", ".pdf"))), "")
+        or next((str(v) for v in cfg.values() if isinstance(v, str) and v.lower().endswith(tuple(supported_exts))), "")
     )
-    if not file_path_str:
-        raise HTTPException(status_code=400, detail="Connector has no file path configured")
 
-    file_path = Path(file_path_str)
-    if not file_path.exists() and not file_path.is_absolute():
-        base_root = Path(__file__).resolve().parents[2]
-        found = next((p for p in base_root.rglob(file_path.name) if ".venv" not in p.parts and "node_modules" not in p.parts), None)
-        if found:
-            file_path = found
-    if not file_path.exists():
-        raise HTTPException(status_code=404, detail=f"File not found: {file_path}")
+    matched_files: list[Path] = []
+    search_folder: Optional[Path] = None
+
+    if folder_str:
+        cand_dir = Path(folder_str)
+        if not cand_dir.exists() and not cand_dir.is_absolute():
+            cand_dir = (base_root / cand_dir).resolve()
+        if cand_dir.exists() and cand_dir.is_dir():
+            search_folder = cand_dir
+            glob_pat = pattern_str.strip() or "*"
+            matched_files = sorted(
+                f for f in cand_dir.glob(glob_pat)
+                if f.is_file() and f.suffix.lower() in supported_exts
+            )
+
+    if not matched_files and direct_file_str:
+        cand = Path(direct_file_str)
+        if not cand.exists() and not cand.is_absolute():
+            found = next(
+                (f for f in base_root.rglob(cand.name) if ".venv" not in f.parts and "node_modules" not in f.parts),
+                None,
+            )
+            if found:
+                cand = found
+        if cand.is_dir():
+            search_folder = cand
+            glob_pat = pattern_str.strip() or "*"
+            matched_files = sorted(
+                f for f in cand.glob(glob_pat)
+                if f.is_file() and f.suffix.lower() in supported_exts
+            )
+        elif cand.exists() and cand.is_file():
+            search_folder = cand.parent
+            matched_files = [cand]
+        elif cand.parent.exists() and cand.parent.is_dir():
+            search_folder = cand.parent
+            glob_pat = cand.name if any(ch in cand.name for ch in "*?[]") else (pattern_str.strip() or "*")
+            matched_files = sorted(
+                f for f in cand.parent.glob(glob_pat)
+                if f.is_file() and f.suffix.lower() in supported_exts
+            )
+
+    if not matched_files:
+        detail_loc = str(search_folder or folder_str or direct_file_str or "connector folder")
+        raise HTTPException(status_code=404, detail=f"No matching sample files found in {detail_loc}")
+
+    file_path = matched_files[0]
+    if file_name:
+        picked = next((f for f in matched_files if f.name == file_name), None)
+        if picked:
+            file_path = picked
 
     suffix = file_path.suffix.lower()
     rows = []
@@ -160,6 +222,8 @@ async def preview_connector_schema(connector_id: str, limit: int = Query(default
 
     return {
         "connector_name": connector.get("name"),
+        "folder_path": str(search_folder) if search_folder else str(file_path.parent),
+        "matched_files": [f.name for f in matched_files],
         "file_name": file_path.name,
         "columns": columns,
         "rows": rows,

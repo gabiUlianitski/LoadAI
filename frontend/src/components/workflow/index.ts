@@ -39,6 +39,13 @@ import { VectorVaultProjectorConfig } from './configs/VectorVaultProjectorConfig
 import { VectorTargetConfig } from './configs/VectorTargetConfig';
 import { VectorVaultTrainerConfig } from './configs/VectorVaultTrainerConfig';
 import { ModelTargetConfig } from './configs/ModelTargetConfig';
+import { DocumentEmbedderConfig } from './configs/DocumentEmbedderConfig';
+import { VectorFieldMapperConfig } from './configs/VectorFieldMapperConfig';
+import { RawDataSourceConfig } from './configs/RawDataSourceConfig';
+import { RdbSourceConfig } from './configs/RdbSourceConfig';
+import { RdbTargetConfig } from './configs/RdbTargetConfig';
+import { FileSourceConfig } from './configs/FileSourceConfig';
+import { FileTargetConfig } from './configs/FileTargetConfig';
 
 
 // Component Registry
@@ -83,6 +90,13 @@ export const componentRegistry: Record<string, ComponentConfig> = {
   'vector-target': VectorTargetConfig,
   'vectorvault-trainer': VectorVaultTrainerConfig,
   'vectorvault-model-target': ModelTargetConfig,
+  'document-embedder': DocumentEmbedderConfig,
+  'raw-data-source': RawDataSourceConfig,
+  'rdb-source': RdbSourceConfig,
+  'rdb-target': RdbTargetConfig,
+  'file-source': FileSourceConfig,
+  'file-target': FileTargetConfig,
+  'vector-field-mapper': VectorFieldMapperConfig,
 };
 
 // Get component by type
@@ -103,7 +117,7 @@ export function getComponentsByCategory(category: ComponentCategory): ComponentC
 // Categories
 export const categories: { id: ComponentCategory; label: string; icon: string }[] = [
   { id: 'trigger', label: 'Triggers', icon: '🚀' },
-  { id: 'standard', label: 'Standard', icon: '⭐' },
+  { id: 'standard', label: 'Standard', icon: '⚙️' },
   { id: 'ai', label: 'AI/LLM', icon: '🤖' },
   { id: 'ai_transformation', label: 'AI Transformation', icon: '🧠' },
   { id: 'scraping', label: 'Web Scraping', icon: '🕷️' },
@@ -114,11 +128,3 @@ export const categories: { id: ComponentCategory; label: string; icon: string }[
 
 // Export types
 export * from './types';
-
-
-
-
-
-
-
-

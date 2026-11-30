@@ -1,6 +1,8 @@
+import { FieldMapperEditor } from '../components/workflow/FieldMapperEditor';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Box, Typography, TextField, Button, Paper, IconButton, Dialog, Tabs, Tab, Select, MenuItem, FormControl, Chip, CircularProgress, Switch, Divider, Tooltip, InputLabel, Radio, RadioGroup, FormControlLabel } from '@mui/material';
 import { Delete, Save, Download, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronRight, Functions, Input, Output } from '@mui/icons-material';
+import { Home as HomeIcon, Language as LanguageIcon } from '@mui/icons-material';
 import { componentRegistry, categories, getComponent } from '../components/workflow';
 import TransformDataDialog from '../components/workflow/TransformDataDialog';
 import ConnectorSelect from '../components/workflow/ConnectorSelect';
@@ -136,6 +138,7 @@ function ApiRequestDialog({
   const [availableApis, setAvailableApis] = useState<any[]>([]);
   const [apiFields, setApiFields] = useState<string[]>([]);
   const [externalApiFields, setExternalApiFields] = useState<string[]>(node.config.external_api_fields || []);
+  const [externalApiRawData, setExternalApiRawData] = useState<any>(node.config?.external_api_sample ?? null);
   const [loadingApis, setLoadingApis] = useState(false);
   const [loadingFields, setLoadingFields] = useState(false);
   const [loadingExternalFields, setLoadingExternalFields] = useState(false);
@@ -283,8 +286,10 @@ function ApiRequestDialog({
       };
       
       const fields = extractFields(data);
+      const sampleSlice = Array.isArray(data) ? data.slice(0, 50) : data;
       setExternalApiFields(fields);
-      setConfig({ ...config, external_api_fields: fields });
+      setExternalApiRawData(sampleSlice);
+      setConfig({ ...config, external_api_fields: fields, external_api_sample: sampleSlice });
       
     } catch (err: any) {
       console.error('Failed to test external API:', err);
@@ -355,9 +360,28 @@ function ApiRequestDialog({
             </Typography>
           </Box>
         </Box>
-        <IconButton onClick={onClose} sx={{ color: '#9090b0', '&:hover': { color: '#ef4444' } }}>
-          <Close />
-        </IconButton>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+          <Button
+            size="small"
+            onClick={() => setConfig({ ...config, log_level: (config.log_level || 'normal') === 'verbose' ? 'normal' : 'verbose' })}
+            sx={{
+              fontSize: 11,
+              textTransform: 'none',
+              py: 0.4,
+              px: 1.25,
+              borderRadius: 1.5,
+              bgcolor: (config.log_level || 'normal') === 'verbose' ? 'rgba(34, 197, 94, 0.2)' : '#1e1e32',
+              color: (config.log_level || 'normal') === 'verbose' ? '#4ade80' : '#cbd5e1',
+              border: '1px solid',
+              borderColor: (config.log_level || 'normal') === 'verbose' ? '#22c55e' : '#4a4a6a',
+            }}
+          >
+            Log: {(config.log_level || 'normal') === 'verbose' ? 'Verbose' : 'Normal'}
+          </Button>
+          <IconButton onClick={onClose} sx={{ color: '#9090b0', '&:hover': { color: '#ef4444' } }}>
+            <Close />
+          </IconButton>
+        </Box>
       </Box>
 
       {/* API Mode Selection (only for api-request) */}
@@ -373,9 +397,7 @@ function ApiRequestDialog({
               '&:hover': { bgcolor: '#3a3a5a' },
             }}
           >
-            <Typography sx={{ fontSize: 14, fontWeight: 600, color: mode === 'internal' ? '#fff' : '#8080a0' }}>
-              ðŸ  Internal API
-            </Typography>
+            <Typography sx={{ fontSize: 14, fontWeight: 600, color: mode === 'internal' ? '#fff' : '#8080a0', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 0.75 }}><HomeIcon sx={{ fontSize: 17 }} /> Internal API</Typography>
             <Typography sx={{ fontSize: 11, color: '#7070a0' }}>System registered APIs</Typography>
           </Box>
           <Box
@@ -388,9 +410,7 @@ function ApiRequestDialog({
               '&:hover': { bgcolor: '#3a3a5a' },
             }}
           >
-            <Typography sx={{ fontSize: 14, fontWeight: 600, color: mode === 'external' ? '#fff' : '#8080a0' }}>
-              ðŸŒ External API
-            </Typography>
+            <Typography sx={{ fontSize: 14, fontWeight: 600, color: mode === 'external' ? '#fff' : '#8080a0', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 0.75 }}><LanguageIcon sx={{ fontSize: 17 }} /> External API</Typography>
             <Typography sx={{ fontSize: 11, color: '#7070a0' }}>Custom HTTP requests</Typography>
           </Box>
         </Box>
@@ -803,98 +823,83 @@ function ApiRequestDialog({
                   </Box>
                 )}
 
-                {externalApiFields.length > 0 && (
-                  <>
-                    {/* Output Variable Info */}
-                    <Box sx={{ p: 1.5, bgcolor: '#252540', borderRadius: 1, border: '1px solid #3a3a5a', mb: 2 }}>
-                      <Typography sx={{ fontSize: 11, color: '#22c55e', display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                        ✓ תוצאות ה-API יישמרו במשתנה <strong style={{ color: '#f59e0b' }}>{config.external_output_variable || 'ExternalApiResult'}</strong>
-                      </Typography>
-                    </Box>
+                {(externalApiRawData !== null || externalApiFields.length > 0) && (() => {
+                  const topLimit = Math.max(1, Number(config.preview_limit ?? 5) || 5);
+                  const recordsList = Array.isArray(externalApiRawData)
+                    ? externalApiRawData
+                    : (externalApiRawData && typeof externalApiRawData === 'object'
+                        ? (externalApiRawData.records || externalApiRawData.items || externalApiRawData.data || externalApiRawData.results || null)
+                        : null);
+                  const slicedPreview = Array.isArray(recordsList)
+                    ? recordsList.slice(0, topLimit)
+                    : externalApiRawData;
+                  const totalCount = Array.isArray(recordsList) ? recordsList.length : (externalApiRawData ? 1 : 0);
 
-                    {/* Output Mappings */}
-                    <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 1.5, fontWeight: 500 }}>
-                      מיפוי תוצאות למשתנים
-                    </Typography>
-                    
-                    <Box sx={{ flex: 1, overflowY: 'auto', maxHeight: 200 }}>
-                      {externalOutputMappings.map((mapping, index) => (
-                        <Box key={index} sx={{ display: 'flex', gap: 1.5, mb: 1.5, alignItems: 'center' }}>
-                          <IconButton 
-                            size="small" 
-                            onClick={() => handleRemoveExternalMapping(index)}
-                            sx={{ color: '#ef4444', p: 0.5 }}
-                          >
-                            <Delete fontSize="small" />
-                          </IconButton>
-                          
-                          <FormControl size="small" sx={{ flex: 1 }}>
-                            <Select
-                              value={mapping.variable}
-                              onChange={(e) => handleExternalMappingChange(index, 'variable', e.target.value)}
-                              displayEmpty
-                              sx={{
-                                bgcolor: '#2a2a42',
-                                color: '#ffffff',
-                                '& .MuiOutlinedInput-notchedOutline': { borderColor: '#4a4a6a' },
-                              }}
-                              MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', maxHeight: 200, '& .MuiMenuItem-root': { color: '#e0e0e0', fontSize: 12 } } } }}
-                            >
-                              <MenuItem value="" disabled><em style={{ color: '#8080a0' }}>בחר משתנה</em></MenuItem>
-                              {(flowVariables || []).map((v) => (
-                                <MenuItem key={v.name} value={v.name}>
-                                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                                    {v.name}
-                                    <Chip label={v.type} size="small" sx={{ fontSize: 9, height: 16, bgcolor: '#4a4a6a' }} />
-                                  </Box>
-                                </MenuItem>
-                              ))}
-                            </Select>
-                          </FormControl>
-
-                          <Typography sx={{ color: '#6366f1', fontSize: 14 }}>â†</Typography>
-
-                          <FormControl size="small" sx={{ flex: 1 }}>
-                            <Select
-                              value={mapping.field}
-                              onChange={(e) => handleExternalMappingChange(index, 'field', e.target.value)}
-                              displayEmpty
-                              sx={{
-                                bgcolor: '#2a2a42',
-                                color: '#ffffff',
-                                '& .MuiOutlinedInput-notchedOutline': { borderColor: '#4a4a6a' },
-                              }}
-                              MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', maxHeight: 200, '& .MuiMenuItem-root': { color: '#e0e0e0', fontSize: 12 } } } }}
-                            >
-                              <MenuItem value="" disabled><em style={{ color: '#8080a0' }}>בחר שדה</em></MenuItem>
-                              {externalApiFields.map((field) => (
-                                <MenuItem key={field} value={field}>
-                                  <Typography sx={{ fontFamily: 'monospace', fontSize: 11 }}>{field}</Typography>
-                                </MenuItem>
-                              ))}
-                            </Select>
-                          </FormControl>
+                  return (
+                    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', p: 1.5, bgcolor: '#252540', borderRadius: 1, border: '1px solid #3a3a5a', mb: 1.5, gap: 2 }}>
+                        <Typography sx={{ fontSize: 12, color: '#22c55e', fontWeight: 500 }}>
+                          {Array.isArray(recordsList)
+                            ? `Showing top ${Math.min(topLimit, totalCount)} of ${totalCount} JSON records`
+                            : 'JSON Response Preview'}
+                        </Typography>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                          <Typography sx={{ fontSize: 12, color: '#b0b0d0' }}>Top</Typography>
+                          <TextField
+                            type="number"
+                            size="small"
+                            inputProps={{ min: 1, max: 100 }}
+                            value={config.preview_limit ?? 5}
+                            onChange={(e) => setConfig({ ...config, preview_limit: Math.max(1, parseInt(e.target.value || '5', 10) || 5) })}
+                            sx={{
+                              width: 72,
+                              '& .MuiOutlinedInput-root': {
+                                bgcolor: '#1e1e32',
+                                color: '#fff',
+                                fontSize: 12,
+                                '& fieldset': { borderColor: '#4a4a6a' },
+                              },
+                              '& input': { py: 0.6, px: 1, textAlign: 'center' },
+                            }}
+                          />
+                          <Typography sx={{ fontSize: 12, color: '#b0b0d0' }}>results</Typography>
                         </Box>
-                      ))}
+                      </Box>
+
+                      <Box
+                        component="pre"
+                        sx={{
+                          m: 0,
+                          p: 1.5,
+                          flex: 1,
+                          minHeight: 220,
+                          maxHeight: 340,
+                          overflow: 'auto',
+                          bgcolor: '#161628',
+                          color: '#e2e8f0',
+                          border: '1px solid #3a3a5a',
+                          borderRadius: 1.5,
+                          fontFamily: 'monospace',
+                          fontSize: 12,
+                          lineHeight: 1.5,
+                          whiteSpace: 'pre-wrap',
+                          wordBreak: 'break-word',
+                        }}
+                      >
+                        {slicedPreview !== null && slicedPreview !== undefined
+                          ? JSON.stringify(slicedPreview, null, 2)
+                          : 'Click "Load fields from API" to preview JSON results.'}
+                      </Box>
                     </Box>
-                    
-                    <Button
-                      variant="text"
-                      size="small"
-                      startIcon={<Add />}
-                      onClick={handleAddExternalMapping}
-                      sx={{ color: '#8b5cf6', alignSelf: 'flex-end', mt: 1 }}
-                    >
-                      הוסף מיפוי
-                    </Button>
-                  </>
-                )}
+                  );
+                })()}
               </Box>
             )}
           </Box>
         ) : (
           /* Generic component fields */
           <Box>
+            {node.type === 'vector-field-mapper' ? <FieldMapperEditor config={config} setConfig={setConfig} inputNode={inputNode} outputNode={outputNode} apiBaseUrl={API_BASE_URL} /> : (<>
             {/* Template node - show output variable selector for value_based */}
             {node.type === 'template' && node.config?.template_type === 'value_based' && (
               <Box sx={{ mb: 3, p: 2, bgcolor: '#252540', borderRadius: 2, border: '1px solid #3d3d54' }}>
@@ -1266,6 +1271,7 @@ function ApiRequestDialog({
                 )}
               </Box>
             ))}
+            </>)}
           </Box>
         )}
       </Box>
@@ -1345,14 +1351,14 @@ interface WorkflowEdge {
   conditionValue?: string;
 }
 
-const VECTOR_NODE_TYPES = new Set(['vector-source', 'vectorvault-projector', 'vector-target', 'vectorvault-trainer', 'vectorvault-model-target']);
+const VECTOR_NODE_TYPES = new Set(['file-source', 'file-target', 'rdb-source', 'rdb-target', 'data-transform', 'vector-source', 'document-embedder', 'vector-field-mapper', 'vectorvault-projector', 'vector-target', 'vectorvault-trainer', 'vectorvault-model-target']);
 
 /**
  * The Vector Source feeding `nodeId` (side `input`, follows edges backwards) or the Vector Target it feeds
  * (side `output`, follows edges forwards). Stops at another projector, which changes the model space.
  */
 function findLinkedVectorNode(nodeId: string, nodes: WorkflowNode[], edges: WorkflowEdge[], side: LinkedNodeSide): WorkflowNode | null {
-  const wanted = side === 'input' ? 'vector-source' : 'vector-target';
+  const isMatch = (n: WorkflowNode) => side === 'input' ? (n.type === 'vector-source' || n.type === 'document-embedder') : n.type === 'vector-target';
   const seen = new Set<string>([nodeId]);
   const queue = [nodeId];
   while (queue.length) {
@@ -1363,7 +1369,7 @@ function findLinkedVectorNode(nodeId: string, nodes: WorkflowNode[], edges: Work
       seen.add(to);
       const linked = nodes.find((n) => n.id === to);
       if (!linked || linked.type === 'vectorvault-projector') continue;
-      if (linked.type === wanted) return linked;
+      if (isMatch(linked)) return linked;
       queue.push(linked.id);
     }
   }
@@ -2007,10 +2013,14 @@ export default function AdvancedWorkflowPage() {
             inherited_target_model_id: findLinkedVectorNode(node.id, nodes, edges, 'output')?.config.embedding_model_id || '',
           }
         : node.config || {};
+    const controller = new AbortController();
+    const timeoutMs = node.type === 'vectorvault-trainer' ? 300000 : 25000;
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(`${API_BASE_URL}/workflow-components/${node.type}/execute`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           component_type: node.type,
           inputs: lastNodeOutputRef.current || {},
@@ -2022,7 +2032,15 @@ export default function AdvancedWorkflowPage() {
         return;
       }
       const result = await response.json();
-      const logs: string[] = Array.isArray(result.logs) ? result.logs : [];
+      const isVerbose = String(node.config?.log_level || 'normal').toLowerCase() === 'verbose';
+      const rawLogs: string[] = Array.isArray(result.logs) ? result.logs : [];
+      const logs: string[] = isVerbose
+        ? [
+            `[DEBUG] Node type: ${node.type} | Log level: verbose`,
+            `[DEBUG] Config: ${JSON.stringify(config)}`,
+            ...rawLogs,
+          ]
+        : rawLogs.filter((l) => !String(l).startsWith('[DEBUG]'));
       if (!result.success) {
         if (logs.length) addChatMessage('bot', logs.join('\n'));
         abortRun(result.error || 'Unknown error');
@@ -2037,8 +2055,14 @@ export default function AdvancedWorkflowPage() {
         lines.push(`📊 Cosine Fidelity ${metrics.cosine_fidelity.toFixed(4)} | Recall@10 ${recall}`);
       }
       addChatMessage('bot', `✅ ${componentName}${lines.length ? `\n${lines.join('\n')}` : ''}`);
-    } catch (error) {
-      abortRun(String(error));
+    } catch (error: any) {
+      if (error?.name === 'AbortError') {
+        abortRun(`Request timed out after ${Math.round(timeoutMs / 1000)}s`);
+      } else {
+        abortRun(String(error));
+      }
+    } finally {
+      window.clearTimeout(timer);
     }
   };
 
@@ -2165,8 +2189,25 @@ export default function AdvancedWorkflowPage() {
         
         const data = await response.json();
         
-        // Store in ExternalApiResult or custom variable
+        // Store in ExternalApiResult or custom variable AND pass records to downstream nodes
         const outputVarName = config.external_output_variable || 'ExternalApiResult';
+        const normalizedRecords = Array.isArray(data)
+          ? data.map((r: any) => (r && typeof r === 'object' ? r : { value: r }))
+          : (data && typeof data === 'object'
+              ? (Array.isArray(data.records) ? data.records
+                : Array.isArray(data.rows) ? data.rows
+                : Array.isArray(data.items) ? data.items
+                : Array.isArray(data.results) ? data.results
+                : Array.isArray(data.data) ? data.data
+                : [data])
+              : (data != null ? [{ value: data }] : []));
+        lastNodeOutputRef.current = {
+          records: normalizedRecords,
+          records_read: normalizedRecords.length,
+          data,
+          [outputVarName]: data,
+          sample: normalizedRecords.slice(0, 3),
+        };
         setFlowVariables(prev => {
           // Add variable if doesn't exist
           const exists = prev.some(v => v.name === outputVarName);
@@ -2264,9 +2305,21 @@ export default function AdvancedWorkflowPage() {
   // Get all components from registry
   const allComponents = Object.values(componentRegistry);
 
-  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>(() => {
+    const defaults = Object.fromEntries(categories.map(c => [c.id, true]));
+    try {
+      const saved = localStorage.getItem('loadai_collapsed_categories');
+      return saved ? { ...defaults, ...JSON.parse(saved) } : defaults;
+    } catch {
+      return defaults;
+    }
+  });
+  const saveCollapsed = (next: Record<string, boolean>) => {
+    try { localStorage.setItem('loadai_collapsed_categories', JSON.stringify(next)); } catch {}
+    return next;
+  };
   const toggleCategory = (catId: string) => {
-    setCollapsedCategories(prev => ({ ...prev, [catId]: !prev[catId] }));
+    setCollapsedCategories(prev => saveCollapsed({ ...prev, [catId]: !prev[catId] }));
   };
 
   // Group components by category
@@ -2463,13 +2516,33 @@ export default function AdvancedWorkflowPage() {
     };
     setChatMessages(prev => [...prev, systemMessage]);
     
-    // Find start node (first node without incoming edges, or first trigger)
-    const nodesWithIncoming = new Set(edges.map(e => e.target));
-    let startNode = nodes.find(n => !nodesWithIncoming.has(n.id));
-    if (!startNode) startNode = nodes[0];
-    
-    // Execute flow
-    await executeFlowFromNode(startNode.id);
+    // Enforce Manual Trigger as the sole execution entry point
+    const manualTrigger = nodes.find(n => n.type === 'trigger-manual');
+    if (!manualTrigger) {
+      isRunningRef.current = false;
+      setIsRunning(false);
+      setChatMessages(prev => [...prev, {
+        id: `msg-${Date.now()}`,
+        sender: 'system',
+        text: '\u26a0\ufe0f Cannot execute workflow: Add a Manual Trigger node and connect it to the start of your flow.',
+        timestamp: new Date(),
+      }]);
+      return;
+    }
+    if (!edges.some(e => e.source === manualTrigger.id)) {
+      isRunningRef.current = false;
+      setIsRunning(false);
+      setChatMessages(prev => [...prev, {
+        id: `msg-${Date.now()}`,
+        sender: 'system',
+        text: '\u26a0\ufe0f Cannot execute workflow: Connect the Manual Trigger node to your first step.',
+        timestamp: new Date(),
+      }]);
+      return;
+    }
+
+    // Execute flow starting strictly from Manual Trigger
+    await executeFlowFromNode(manualTrigger.id);
   };
 
   const executeFlowFromNode = async (nodeId: string): Promise<void> => {
@@ -2826,14 +2899,14 @@ export default function AdvancedWorkflowPage() {
 
               <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1, mb: 1.5 }}>
                 <Typography
-                  onClick={() => setCollapsedCategories({})}
+                  onClick={() => setCollapsedCategories(saveCollapsed(Object.fromEntries(componentCategories.map(c => [c.id, false]))))}
                   sx={{ fontSize: 10, color: '#8b5cf6', cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
                 >
                   Expand all
                 </Typography>
                 <Typography sx={{ fontSize: 10, color: '#4b4b6b' }}>|</Typography>
                 <Typography
-                  onClick={() => setCollapsedCategories(Object.fromEntries(componentCategories.map(c => [c.id, true])))}
+                  onClick={() => setCollapsedCategories(saveCollapsed(Object.fromEntries(componentCategories.map(c => [c.id, true]))))}
                   sx={{ fontSize: 10, color: '#8b5cf6', cursor: 'pointer', '&:hover': { textDecoration: 'underline' } }}
                 >
                   Collapse all
@@ -3834,6 +3907,10 @@ export default function AdvancedWorkflowPage() {
           configNode.type === 'data-transform' ? (
             <TransformDataDialog
               node={configNode}
+              upstreamNode={(() => {
+                const inEdge = edges.find(e => e.target === configNode.id);
+                return inEdge ? nodes.find(n => n.id === inEdge.source) : undefined;
+              })()}
               component={configComponent}
               flowVariables={flowVariables}
               isMaximized={isDialogMaximized}

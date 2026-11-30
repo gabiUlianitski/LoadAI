@@ -1,3 +1,4 @@
+import numpy as np
 from typing import Any, Dict, List, Optional
 import json, os, urllib.request
 from pathlib import Path
@@ -139,22 +140,81 @@ async def playground_chat(req: PlaygroundChatRequest):
         q_emb = embedder.encode(query, convert_to_tensor=True)
 
         if req.mode == "vectordb" and req.connector_id:
-            crow = await conn.fetchrow("SELECT name, config_json FROM connectors WHERE id = $1", req.connector_id)
-            if not crow:
+            from vector_pipeline.connectors import load_connector
+            from vector_pipeline.io import cfg as vcfg, http_base, quote_ident
+            from vector_pipeline.pgconn import close_connection, connect as pg_connect
+
+            vconn = await load_connector(req.connector_id)
+            if not vconn:
                 raise HTTPException(status_code=404, detail="Vector DB connector not found")
-            cfg = json.loads(crow["config_json"] or "{}")
-            table = cfg.get("collection") or "documents"
-            vec_col = cfg.get("vector_column") or "embedding"
-            vec_str = "[" + ",".join(f"{float(x):.6f}" for x in q_emb.tolist()) + "]"
-            sql = f"SELECT *, 1 - ({vec_col} <=> $1::vector) AS score FROM {table} ORDER BY {vec_col} <=> $1::vector LIMIT $2"
-            hits = await conn.fetch(sql, vec_str, req.top_k)
-            results = []
-            for h in hits:
-                d = {k: v for k, v in dict(h).items() if k != vec_col and not isinstance(v, (bytes, memoryview))}
-                score = float(d.pop("score", 0.0))
-                text_val = d.get("text") or d.get("content") or d.get("support_passage") or json.dumps(d, default=str)
-                results.append({"score": round(score, 4), "text": str(text_val), "metadata": d})
-            return {"model": model_label, "source": crow["name"], "matches": results}
+
+            q_vec = [float(x) for x in q_emb.tolist()]
+            matches = []
+            if vconn["provider"] == "pgvector":
+                from vector_pipeline.supabase_rest import uses_https, _table_url, rest_headers, _client, _request, DATA_TIMEOUT, raise_for_rest
+                from vector_pipeline.io import parse_vector
+                if uses_https(vconn):
+                    url, schema, tbl_name = _table_url(vconn)
+                    raw_vec_col = vcfg(vconn, "vector_column", "embedding")
+                    async with _client(DATA_TIMEOUT) as client:
+                        resp = await _request(client, "GET", url, params={"select": "*", "limit": "500"}, headers=rest_headers(vconn, schema))
+                        raise_for_rest(resp, "Supabase REST search", tbl_name)
+                        rows = resp.json()
+                    q_arr = np.asarray(q_vec, dtype=np.float32)
+                    q_norm = float(np.linalg.norm(q_arr)) or 1.0
+                    scored = []
+                    for r in rows:
+                        if r.get(raw_vec_col) is None:
+                            continue
+                        v_arr = np.asarray(parse_vector(r[raw_vec_col]), dtype=np.float32)
+                        score = float(np.dot(q_arr, v_arr) / (q_norm * (float(np.linalg.norm(v_arr)) or 1.0)))
+                        d = {k: v for k, v in r.items() if k != raw_vec_col}
+                        meta = d.get("metadata") if isinstance(d.get("metadata"), dict) else {}
+                        text_val = d.get("text") or meta.get("text") or d.get("content") or meta.get("content") or json.dumps(d, default=str)
+                        scored.append((score, str(text_val), d))
+                    scored.sort(key=lambda x: x[0], reverse=True)
+                    for idx, (sc, txt, meta_d) in enumerate(scored[:req.top_k], 1):
+                        matches.append({"rank": idx, "score": round(sc, 4), "text": txt, "metadata": meta_d})
+                    ans, eng = _synth(query, matches, req.llm_model) if req.synthesize else (None, None)
+                    return {"model": model_label, "source": vconn["name"], "matches": matches, "synthesized_answer": ans, "synthesis_engine": eng}
+
+                table = quote_ident(vcfg(vconn, "collection", "documents"))
+                vec_col = quote_ident(vcfg(vconn, "vector_column", "embedding"))
+                raw_vec_col = vcfg(vconn, "vector_column", "embedding")
+                vec_str = "[" + ",".join(f"{x:.6f}" for x in q_vec) + "]"
+                sql = f"SELECT *, 1 - ({vec_col} <=> ($1::text)::vector) AS score FROM {table} ORDER BY {vec_col} <=> ($1::text)::vector LIMIT $2"
+                target_pg = await pg_connect(vconn)
+                try:
+                    hits = await target_pg.fetch(sql, vec_str, req.top_k)
+                finally:
+                    await close_connection(target_pg)
+                for h in hits:
+                    d = {k: v for k, v in dict(h).items() if k != raw_vec_col and not isinstance(v, (bytes, memoryview))}
+                    score = float(d.pop("score", 0.0))
+                    text_val = d.get("text") or d.get("content") or d.get("support_passage") or json.dumps(d, default=str)
+                    matches.append({"rank": len(matches) + 1, "score": round(score, 4), "text": str(text_val), "metadata": d})
+            elif vconn["provider"] == "qdrant":
+                import httpx
+                from urllib.parse import quote
+                base = http_base(vconn, 6333)
+                coll = quote(str(vcfg(vconn, "collection", "documents")), safe="")
+                api_key = vconn["credentials"].get("api_key") or vconn["credentials"].get("token")
+                headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+                async with httpx.AsyncClient(timeout=30.0, headers=headers) as client:
+                    resp = await client.post(
+                        f"{base}/collections/{coll}/points/search",
+                        json={"vector": q_vec, "limit": req.top_k, "with_payload": True},
+                    )
+                    resp.raise_for_status()
+                    for pt in resp.json().get("result", []):
+                        pl = pt.get("payload") or {}
+                        text_val = pl.get("text") or pl.get("content") or json.dumps(pl, default=str)
+                        matches.append({"rank": len(matches) + 1, "score": round(float(pt.get("score", 0.0)), 4), "text": str(text_val), "metadata": pl})
+            else:
+                raise HTTPException(status_code=400, detail=f"Vector DB provider '{vconn['provider']}' search is not supported in Playground yet")
+
+            ans, eng = _synth(query, matches, req.llm_model) if req.synthesize else (None, None)
+            return {"model": model_label, "source": vconn["name"], "matches": matches, "synthesized_answer": ans, "synthesis_engine": eng}
 
         # Default: search connected training/corpus file using the selected trained model
         frow = None

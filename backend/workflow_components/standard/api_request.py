@@ -8,6 +8,20 @@ from ..base import BaseComponent, ConfigField, FieldType, ExecutionResult
 from .. import register_component
 
 
+def _normalize_api_records(data: Any) -> list[dict[str, Any]]:
+    if isinstance(data, list):
+        return [r if isinstance(r, dict) else {"value": r} for r in data]
+    if isinstance(data, dict):
+        for key in ("records", "rows", "items", "results", "data"):
+            val = data.get(key)
+            if isinstance(val, list):
+                return [r if isinstance(r, dict) else {"value": r} for r in val]
+        return [data]
+    if data is not None and str(data).strip():
+        return [{"value": data}]
+    return []
+
+
 @register_component
 class ApiRequestComponent(BaseComponent):
     component_type = "api-request"
@@ -235,64 +249,89 @@ class ApiRequestComponent(BaseComponent):
     async def _execute_external_api(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
         """Execute external HTTP API request"""
         import json
-        
-        url = config.get("url", "")
-        method = config.get("method", "GET")
+
+        url = str(config.get("url") or "").strip()
+        if not url:
+            return ExecutionResult(success=False, error="External API URL is empty")
+        method = str(config.get("method") or "GET").upper()
         timeout = config.get("timeout", 30)
-        
-        # Parse headers
-        headers = {}
-        try:
-            headers = json.loads(config.get("headers", "{}"))
-        except:
-            pass
-        
-        # Add auth header
-        auth_type = config.get("auth_type", "None")
-        if auth_type == "Bearer Token":
-            headers["Authorization"] = f"Bearer {config.get('auth_token', '')}"
-        elif auth_type == "API Key":
-            headers[config.get("auth_header", "X-API-Key")] = config.get("auth_token", "")
-        
-        # Parse body
-        body = None
-        if method in ["POST", "PUT", "PATCH"]:
+
+        headers: Dict[str, str] = {
+            "Accept": "application/json",
+            "User-Agent": "LoadAI-Workflow/1.0",
+        }
+        raw_headers = config.get("headers")
+        if isinstance(raw_headers, dict):
+            headers.update({str(k): str(v) for k, v in raw_headers.items()})
+        elif isinstance(raw_headers, str) and raw_headers.strip():
             try:
-                body = json.loads(config.get("external_body", "{}"))
-            except:
-                body = config.get("external_body")
-        
-        # Make request
+                parsed_h = json.loads(raw_headers)
+                if isinstance(parsed_h, dict):
+                    headers.update({str(k): str(v) for k, v in parsed_h.items()})
+            except Exception:
+                pass
+
+        auth_type = config.get("auth_type", "None")
+        if auth_type == "Bearer Token" and config.get("auth_token"):
+            headers["Authorization"] = f"Bearer {config.get('auth_token', '')}"
+        elif auth_type == "API Key" and config.get("auth_token"):
+            headers[config.get("auth_header", "X-API-Key")] = config.get("auth_token", "")
+
+        body = None
+        raw_body = config.get("body") if config.get("body") not in (None, "") else config.get("external_body")
+        if method in ["POST", "PUT", "PATCH"] and raw_body not in (None, ""):
+            if isinstance(raw_body, (dict, list)):
+                body = raw_body
+            else:
+                try:
+                    body = json.loads(str(raw_body))
+                except Exception:
+                    body = str(raw_body)
+
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 response = await client.request(
                     method=method,
                     url=url,
                     headers=headers,
-                    json=body if isinstance(body, dict) else None,
-                    content=body if not isinstance(body, dict) else None,
+                    json=body if isinstance(body, (dict, list)) else None,
+                    content=body if body is not None and not isinstance(body, (dict, list)) else None,
                     follow_redirects=config.get("follow_redirects", True),
                 )
-                
-                # Parse response
+
                 content_type = response.headers.get("content-type", "")
                 if "application/json" in content_type:
                     data = response.json()
                 else:
-                    data = response.text
-                
+                    try:
+                        data = json.loads(response.text)
+                    except Exception:
+                        data = response.text
+
+                if not response.is_success:
+                    return ExecutionResult(
+                        success=False,
+                        error=f"HTTP {response.status_code}: {str(data)[:240]}",
+                        logs=[f"External API failed: {method} {url} -> {response.status_code}"],
+                    )
+
+                records = _normalize_api_records(data)
+                out_var = str(config.get("external_output_variable") or "ExternalApiResult")
                 return ExecutionResult(
-                    success=response.is_success,
+                    success=True,
                     data={
+                        "records": records,
+                        "records_read": len(records),
+                        out_var: data,
                         "status_code": response.status_code,
-                        "headers": dict(response.headers),
                         "data": data,
+                        "sample": records[:3],
                     },
-                    logs=[f"External API: {method} {url} -> {response.status_code}"]
+                    logs=[f"External API: {method} {url} -> {response.status_code} ({len(records)} records)"],
                 )
         except Exception as e:
             return ExecutionResult(
                 success=False,
                 error=str(e),
-                logs=[f"External API request failed: {e}"]
+                logs=[f"External API request failed: {e}"],
             )

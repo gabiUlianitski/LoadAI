@@ -343,10 +343,16 @@ class SupabaseRestWriter(VectorWriter):
     """Upserts rows through PostgREST. Tables cannot be created over this API."""
 
     async def open(self, dimensions: int) -> None:
+        import hashlib
+        self._hashlib = hashlib
         self.url, self.schema, self.table = _table_url(self.c)
         self.column = check_column(cfg(self.c, "vector_column", "embedding"), "vector column")
         self.id_column = check_column(cfg(self.c, "id_column", "id"), "id column")
         self.client = _client(DATA_TIMEOUT)
+        self._int_id = False
+        self._has_text = False
+        self._has_content = False
+        self._has_metadata = False
         try:
             response = await _request(
                 self.client,
@@ -360,11 +366,30 @@ class SupabaseRestWriter(VectorWriter):
             except ConnectorIOError as exc:
                 raise ConnectorIOError(
                     f"{exc} Tables cannot be created over the HTTPS API - create it once in the Supabase SQL editor: "
-                    f"CREATE TABLE {self.table} ({self.id_column} text PRIMARY KEY, {self.column} vector({int(dimensions)}));"
+                    f"CREATE TABLE {self.table} ({self.id_column} text PRIMARY KEY, {self.column} vector({int(dimensions)}), text text, metadata jsonb);"
                 ) from exc
+            try:
+                spec = await _openapi(self.client, self.c)
+                props = (_definitions(spec).get(self.table) or {}).get("properties") or {}
+                id_fmt = str((props.get(self.id_column) or {}).get("format") or (props.get(self.id_column) or {}).get("type") or "").lower()
+                self._int_id = any(k in id_fmt for k in ("int", "serial", "numeric", "bigint", "smallint"))
+                self._has_text = "text" in props
+                self._has_content = "content" in props
+                self._has_metadata = "metadata" in props
+            except Exception:
+                pass
         except BaseException:
             await self.close()
             raise
+
+    def _coerce_id(self, raw_id: Any) -> Any:
+        if not self._int_id:
+            return str(raw_id)
+        try:
+            return int(raw_id)
+        except (TypeError, ValueError):
+            digest = self._hashlib.sha256(str(raw_id).encode("utf-8")).digest()
+            return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF
 
     async def write(self, batch: VectorBatch) -> None:
         headers = {
@@ -372,11 +397,30 @@ class SupabaseRestWriter(VectorWriter):
             "Content-Type": "application/json",
             "Prefer": "resolution=merge-duplicates,return=minimal",
         }
+        payloads = batch.payloads or [{} for _ in batch.ids]
         for start in range(0, len(batch.ids), WRITE_CHUNK):
-            rows = [
-                {self.id_column: i, self.column: vector_literal(v)}
-                for i, v in zip(batch.ids[start:start + WRITE_CHUNK], batch.vectors[start:start + WRITE_CHUNK])
-            ]
+            rows = []
+            for i, v, pl in zip(
+                batch.ids[start:start + WRITE_CHUNK],
+                batch.vectors[start:start + WRITE_CHUNK],
+                payloads[start:start + WRITE_CHUNK],
+            ):
+                p_dict = pl if isinstance(pl, dict) else {}
+                row: Dict[str, Any] = {self.id_column: self._coerce_id(i), self.column: vector_literal(v)}
+                if p_dict.get("_mapped_explicit"):
+                    for mk, mv in p_dict.items():
+                        if not mk.startswith("_") and mk not in (self.id_column, self.column):
+                            row[mk] = mv
+                    rows.append(row)
+                    continue
+                text_body = str(p_dict.get("text") or p_dict.get("content") or "")
+                if self._has_text:
+                    row["text"] = text_body
+                if self._has_content:
+                    row["content"] = text_body
+                if self._has_metadata:
+                    row["metadata"] = {**p_dict, "chunk_id": str(i)}
+                rows.append(row)
             response = await _request(self.client, "POST", self.url, params={"on_conflict": self.id_column}, json=rows, headers=headers)
             raise_for_rest(response, "Supabase REST write", self.table)
 

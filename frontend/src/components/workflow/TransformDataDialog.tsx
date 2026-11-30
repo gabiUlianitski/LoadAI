@@ -1,4 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { connectorsApi } from '../../lib/connectors';
+import { API_BASE_URL } from '../../config';
 import { 
   Box, Typography, TextField, Button, IconButton, Tabs, Tab, 
   Select, MenuItem, FormControl, Chip, CircularProgress, Tooltip 
@@ -40,6 +42,7 @@ interface TransformBlock {
 
 interface TransformDataDialogProps {
   node: WorkflowNode;
+  upstreamNode?: WorkflowNode;
   component: any;
   flowVariables?: FlowVariable[];
   onSave: (config: Record<string, any>) => void;
@@ -49,7 +52,8 @@ interface TransformDataDialogProps {
 }
 
 export default function TransformDataDialog({ 
-  node, 
+  node,
+  upstreamNode, 
   component, 
   flowVariables = [],
   onSave, 
@@ -60,27 +64,27 @@ export default function TransformDataDialog({
   const [activeTab, setActiveTab] = useState(0);
   const [locationSubTab, setLocationSubTab] = useState(0); // 0 = Input Location, 1 = Output Location
   const [config, setConfig] = useState<Record<string, any>>({
-    input_source: node.config.input_source || 'message',
-    input_format: node.config.input_format || 'json',
-    input_delimiter: node.config.input_delimiter || ',',
-    input_sample: node.config.input_sample || '',
-    input_file_path: node.config.input_file_path || '',
-    input_path_prefix: node.config.input_path_prefix || 'C:\\',
-    sample_records: node.config.sample_records || 10,
-    has_header: node.config.has_header !== false,
-    parsed_fields: node.config.parsed_fields || [],
-    selected_fields: node.config.selected_fields || [],
-    transformation_mode: node.config.transformation_mode || 'blocks',
-    transformation_blocks: node.config.transformation_blocks || [],
-    transformation_code: node.config.transformation_code || '',
-    output_format: node.config.output_format || 'json',
-    output_delimiter: node.config.output_delimiter || ',',
-    output_destination: node.config.output_destination || 'variable',
-    output_file_path: node.config.output_file_path || '',
-    output_path_prefix: node.config.output_path_prefix || 'C:\\',
-    output_variable_name: node.config.output_variable_name || 'TransformResult',
-    output_mappings: node.config.output_mappings || [],
-    output_fields: node.config.output_fields || [],
+    input_source: (node.config || {}).input_source || 'message',
+    input_format: (node.config || {}).input_format || 'json',
+    input_delimiter: (node.config || {}).input_delimiter || ',',
+    input_sample: (node.config || {}).input_sample || '',
+    input_file_path: (node.config || {}).input_file_path || '',
+    input_path_prefix: (node.config || {}).input_path_prefix || 'C:\\',
+    sample_records: (node.config || {}).sample_records || 10,
+    has_header: (node.config || {}).has_header !== false,
+    parsed_fields: (node.config || {}).parsed_fields || [],
+    selected_fields: (node.config || {}).selected_fields || [],
+    transformation_mode: (node.config || {}).transformation_mode || 'blocks',
+    transformation_blocks: (node.config || {}).transformation_blocks || [],
+    transformation_code: (node.config || {}).transformation_code || '',
+    output_format: (node.config || {}).output_format || 'json',
+    output_delimiter: (node.config || {}).output_delimiter || ',',
+    output_destination: (node.config || {}).output_destination || 'variable',
+    output_file_path: (node.config || {}).output_file_path || '',
+    output_path_prefix: (node.config || {}).output_path_prefix || 'C:\\',
+    output_variable_name: (node.config || {}).output_variable_name || 'TransformResult',
+    output_mappings: (node.config || {}).output_mappings || [],
+    output_fields: (node.config || {}).output_fields || [],
     ...node.config,
   });
 
@@ -89,6 +93,184 @@ export default function TransformDataDialog({
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({});
   const [sampleViewMode, setSampleViewMode] = useState<'raw' | 'tree'>('tree');
   const [expandedJsonNodes, setExpandedJsonNodes] = useState<Set<string>>(new Set());
+  const [matchedFiles, setMatchedFiles] = useState<string[]>([]);
+  const [selectedSampleFile, setSelectedSampleFile] = useState<string>('');
+  const [resolvedFolder, setResolvedFolder] = useState<string>('');
+
+  const loadSampleFromConnector = async (connId: string, chosenFile?: string) => {
+    setIsLoadingFile(true);
+    setParseError(null);
+    try {
+      const conn = (await connectorsApi.list()).find((c) => c.id === connId);
+      if (!conn) return;
+      const qs = new URLSearchParams({ limit: String(config.sample_records || 10) });
+      if (chosenFile) qs.set('file_name', chosenFile);
+      const res = await fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(connId)}?${qs.toString()}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setParseError(err.detail || 'No matching sample files found in source folder');
+        return;
+      }
+      const preview = await res.json();
+      const rows = preview?.rows || preview?.records || preview?.sample || [];
+      const folderStr = String(preview?.folder_path || conn.config?.folder_path || conn.config?.directory || '');
+      const filesList: string[] = Array.isArray(preview?.matched_files) ? preview.matched_files : [];
+      const activeFile = String(preview?.file_name || filesList[0] || '');
+      const fullPath = folderStr && activeFile ? `${folderStr.replace(/[\\/]+$/, '')}\\${activeFile}` : String(conn.config?.file_path || folderStr);
+      const lowerPath = (fullPath + ' ' + String(conn.config?.file_pattern || '')).toLowerCase();
+      const isDb = conn.category === 'rdb' || conn.category === 'db';
+      const detectedSource = isDb ? 'db' : 'file';
+      const detectedFormat = lowerPath.includes('.csv') ? 'delimited' : 'json';
+      const sampleText = Array.isArray(rows) && rows.length > 0 ? JSON.stringify(rows, null, 2) : config.input_sample;
+
+      setResolvedFolder(folderStr);
+      setMatchedFiles(filesList);
+      setSelectedSampleFile(activeFile);
+
+      const flattenFields = (obj: any, prefix = ''): ParsedField[] => {
+        const out: ParsedField[] = [];
+        if (Array.isArray(obj)) {
+          if (obj.length > 0) out.push(...flattenFields(obj[0], prefix));
+        } else if (obj && typeof obj === 'object') {
+          for (const key of Object.keys(obj)) {
+            const path = prefix ? `${prefix}.${key}` : key;
+            const val = obj[key];
+            const ftype = Array.isArray(val) ? 'array' : (typeof val as ParsedField['type']);
+            out.push({ name: path, type: ftype, sample: String(val ?? '').substring(0, 50) });
+            if (val && typeof val === 'object') out.push(...flattenFields(val, path));
+          }
+        }
+        return out;
+      };
+
+      const seen = new Set<string>();
+      const autoFields: ParsedField[] = [];
+      for (const f of flattenFields(rows)) {
+        if (!seen.has(f.name)) {
+          seen.add(f.name);
+          autoFields.push(f);
+        }
+      }
+
+      setConfig(prev => {
+        const nextParsed = autoFields.length > 0 ? autoFields : prev.parsed_fields;
+        const validSet = new Set(nextParsed.map((f: ParsedField) => f.name));
+        const pruned = (prev.selected_fields || []).filter((n: string) => validSet.has(n));
+        return {
+          ...prev,
+          input_source: (node.config || {}).input_source || detectedSource,
+          input_format: (node.config || {}).input_format || detectedFormat,
+          input_file_path: fullPath || prev.input_file_path,
+          input_sample: sampleText || prev.input_sample,
+          parsed_fields: nextParsed,
+          selected_fields: pruned.length > 0 ? pruned : nextParsed.map((f: ParsedField) => f.name),
+        };
+      });
+    } catch (err: any) {
+      setParseError(err?.message || 'Failed to check source folder for sample files');
+    } finally {
+      setIsLoadingFile(false);
+    }
+  };
+
+  const buildTransformFromMappings = (mappings: Array<{ source: string; target: string }>, prevConfig: Record<string, any>) => {
+    const valid = (mappings || []).filter((m) => m?.source?.trim() && m?.target?.trim());
+    const manualBlocks = (prevConfig.transformation_blocks || []).filter(
+      (b: TransformBlock) => !String(b.id || '').startsWith('map-block-')
+    );
+    const mappedBlocks: TransformBlock[] = valid.map((m, idx) => ({
+      id: `map-block-${idx}-${m.source}-${m.target}`,
+      type: 'set_value',
+      config: { source: m.source.trim(), target: m.target.trim(), autoMapped: true },
+    }));
+    const generatedCode = valid.length > 0
+      ? valid.map((m) => `output.${m.target.trim()} = input.${m.source.trim()};`).join('\n')
+      : '';
+    const prevAutoCode = prevConfig._auto_mapping_code || '';
+    const currentCode = (prevConfig.transformation_code || '').trim();
+    const shouldReplaceCode = !currentCode || currentCode === prevAutoCode.trim();
+    return {
+      transformation_blocks: [...mappedBlocks, ...manualBlocks],
+      transformation_code: shouldReplaceCode ? generatedCode : prevConfig.transformation_code,
+      _auto_mapping_code: generatedCode,
+    };
+  };
+
+  useEffect(() => {
+    if (Array.isArray(config.output_mappings) && config.output_mappings.some((m: any) => m?.source && m?.target)) {
+      setConfig((prev) => ({
+        ...prev,
+        ...buildTransformFromMappings(prev.output_mappings, prev),
+      }));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (upstreamNode?.type === 'api-request') {
+      const apiCfg = upstreamNode.config || {};
+      const sampleData = apiCfg.external_api_sample;
+      const apiFieldsList: string[] = Array.isArray(apiCfg.external_api_fields) ? apiCfg.external_api_fields : [];
+
+      const flattenApi = (obj: any, prefix = ''): ParsedField[] => {
+        const out: ParsedField[] = [];
+        if (Array.isArray(obj)) {
+          if (obj.length > 0) out.push(...flattenApi(obj[0], prefix));
+        } else if (obj && typeof obj === 'object') {
+          for (const key of Object.keys(obj)) {
+            const path = prefix ? `${prefix}.${key}` : key;
+            const val = obj[key];
+            const ftype = Array.isArray(val) ? 'array' : (typeof val as ParsedField['type']);
+            out.push({ name: path, type: ftype, sample: String(val ?? '').substring(0, 50) });
+            if (val && typeof val === 'object') out.push(...flattenApi(val, path));
+          }
+        }
+        return out;
+      };
+
+      const seen = new Set<string>();
+      const parsedFromSample: ParsedField[] = [];
+      if (sampleData !== undefined && sampleData !== null) {
+        for (const f of flattenApi(sampleData)) {
+          if (!seen.has(f.name)) {
+            seen.add(f.name);
+            parsedFromSample.push(f);
+          }
+        }
+      }
+
+      const fallbackFields: ParsedField[] = apiFieldsList
+        .map((raw) => raw.replace(/^\[\]\.?/, '').replace(/\[\]/g, ''))
+        .filter((name, i, arr) => name && arr.indexOf(name) === i)
+        .map((name) => ({ name, type: 'string' as ParsedField['type'], sample: '' }));
+
+      const nextParsed = parsedFromSample.length > 0 ? parsedFromSample : fallbackFields;
+      const sampleText = sampleData !== undefined && sampleData !== null
+        ? JSON.stringify(Array.isArray(sampleData) ? sampleData.slice(0, 5) : sampleData, null, 2)
+        : (fallbackFields.length > 0
+            ? JSON.stringify([Object.fromEntries(fallbackFields.filter((f) => !f.name.includes('.')).map((f) => [f.name, '']))], null, 2)
+            : '');
+
+      if (nextParsed.length > 0 || sampleText) {
+        setConfig((prev) => {
+          const validSet = new Set(nextParsed.map((f) => f.name));
+          const pruned = (prev.selected_fields || []).filter((n: string) => validSet.has(n));
+          return {
+            ...prev,
+            input_source: 'message',
+            input_format: 'json',
+            input_sample: sampleText || prev.input_sample,
+            parsed_fields: nextParsed.length > 0 ? nextParsed : prev.parsed_fields,
+            selected_fields: pruned.length > 0 ? pruned : nextParsed.map((f) => f.name),
+          };
+        });
+      }
+      return;
+    }
+
+    const connId = upstreamNode?.config?.connector_id;
+    if (!connId) return;
+    loadSampleFromConnector(connId);
+  }, [upstreamNode?.id, upstreamNode?.type, upstreamNode?.config?.connector_id, upstreamNode?.config?.external_api_sample, upstreamNode?.config?.external_api_fields]);
 
   const toggleNode = (path: string) => {
     setExpandedNodes(prev => ({ ...prev, [path]: !prev[path] }));
@@ -124,9 +306,22 @@ export default function TransformDataDialog({
     });
   };
 
+  const parseJsonOrJsonl = (raw: string): any => {
+    const trimmed = raw.trim();
+    try {
+      return JSON.parse(trimmed);
+    } catch (firstErr) {
+      const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (lines.length > 1) {
+        return lines.map((line) => JSON.parse(line));
+      }
+      throw firstErr;
+    }
+  };
+
   const expandAllJson = () => {
     try {
-      const parsed = JSON.parse(config.input_sample);
+      const parsed = parseJsonOrJsonl(config.input_sample);
       const allPaths = new Set<string>();
       const collectPaths = (obj: any, prefix = '') => {
         if (Array.isArray(obj)) {
@@ -258,12 +453,12 @@ export default function TransformDataDialog({
 
     try {
       if (config.input_format === 'json') {
-        const parsed = JSON.parse(sample);
+        const parsed = parseJsonOrJsonl(sample);
         const extractFields = (obj: any, prefix = ''): ParsedField[] => {
           const result: ParsedField[] = [];
           if (Array.isArray(obj)) {
             if (obj.length > 0) {
-              result.push(...extractFields(obj[0], prefix ? `${prefix}[]` : '[]'));
+              result.push(...extractFields(obj[0], prefix));
             }
           } else if (obj && typeof obj === 'object') {
             for (const key of Object.keys(obj)) {
@@ -312,7 +507,13 @@ export default function TransformDataDialog({
         }
       }
 
-      setConfig({ ...config, parsed_fields: fields });
+      const validNames = new Set(fields.map((f) => f.name));
+      const keptSelected = (config.selected_fields || []).filter((n: string) => validNames.has(n));
+      setConfig({
+        ...config,
+        parsed_fields: fields,
+        selected_fields: keptSelected.length > 0 ? keptSelected : fields.map((f) => f.name),
+      });
     } catch (err: any) {
       setParseError(`Parse error: ${err.message}`);
     }
@@ -326,16 +527,14 @@ export default function TransformDataDialog({
   };
 
   const removeOutputMapping = (index: number) => {
-    setConfig({
-      ...config,
-      output_mappings: config.output_mappings.filter((_: any, i: number) => i !== index),
-    });
+    const updated = config.output_mappings.filter((_: any, i: number) => i !== index);
+    setConfig({ ...config, output_mappings: updated, ...buildTransformFromMappings(updated, config) });
   };
 
   const updateOutputMapping = (index: number, key: string, value: string) => {
     const updated = [...config.output_mappings];
     updated[index] = { ...updated[index], [key]: value };
-    setConfig({ ...config, output_mappings: updated });
+    setConfig({ ...config, output_mappings: updated, ...buildTransformFromMappings(updated, config) });
   };
 
   const addBlock = (type: TransformBlock['type']) => {
@@ -418,11 +617,23 @@ export default function TransformDataDialog({
             }}
             onClick={() => {
               if (field) {
-                const selected = config.selected_fields || [];
+                const selected: string[] = config.selected_fields || [];
+                const prefix1 = `${field.name}.`;
+                const prefix2 = `${fullPath}.`;
+                const isTargetOrDescendant = (name: string) =>
+                  name === field.name || name.startsWith(prefix1) || name.startsWith(prefix2);
+
                 if (isSelected) {
-                  setConfig({ ...config, selected_fields: selected.filter((n: string) => n !== field.name) });
+                  setConfig({
+                    ...config,
+                    selected_fields: selected.filter((n: string) => !isTargetOrDescendant(n)),
+                  });
                 } else {
-                  setConfig({ ...config, selected_fields: [...selected, field.name] });
+                  const descendants = (config.parsed_fields || [])
+                    .map((f: ParsedField) => f.name)
+                    .filter((n: string) => isTargetOrDescendant(n));
+                  const merged = Array.from(new Set([...selected, field.name, ...descendants]));
+                  setConfig({ ...config, selected_fields: merged });
                 }
               }
             }}
@@ -521,7 +732,24 @@ export default function TransformDataDialog({
             <Typography sx={{ fontSize: 10, color: '#9090b0' }}>Input → Transform → Output</Typography>
           </Box>
         </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25 }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+          <Button
+            size="small"
+            onClick={() => setConfig({ ...config, log_level: (config.log_level || 'normal') === 'verbose' ? 'normal' : 'verbose' })}
+            sx={{
+              fontSize: 10,
+              textTransform: 'none',
+              py: 0.25,
+              px: 1,
+              borderRadius: 1,
+              bgcolor: (config.log_level || 'normal') === 'verbose' ? 'rgba(34, 197, 94, 0.2)' : '#252540',
+              color: (config.log_level || 'normal') === 'verbose' ? '#4ade80' : '#94a3b8',
+              border: '1px solid',
+              borderColor: (config.log_level || 'normal') === 'verbose' ? '#22c55e' : '#3a3a5a',
+            }}
+          >
+            Log: {(config.log_level || 'normal') === 'verbose' ? 'Verbose' : 'Normal'}
+          </Button>
           <IconButton size="small" onClick={onToggleMaximize} sx={{ color: '#9090b0', '&:hover': { color: '#6366f1' } }} title={isMaximized ? 'Minimize' : 'Maximize'}>
             {isMaximized ? <Box sx={{ fontSize: 14, fontWeight: 'bold' }}>⊟</Box> : <Box sx={{ fontSize: 14, fontWeight: 'bold' }}>⊞</Box>}
           </IconButton>
@@ -535,7 +763,15 @@ export default function TransformDataDialog({
       <Box sx={{ borderBottom: '1px solid #3a3a5a', bgcolor: '#252540', px: 1 }}>
         <Tabs 
           value={activeTab} 
-          onChange={(_, v) => setActiveTab(v)}
+          onChange={(_, v) => {
+            if (v === 2) {
+              setConfig((prev) => ({
+                ...prev,
+                ...buildTransformFromMappings(prev.output_mappings || [], prev),
+              }));
+            }
+            setActiveTab(v);
+          }}
           variant="fullWidth"
           sx={{
             minHeight: 32,
@@ -546,7 +782,6 @@ export default function TransformDataDialog({
           <Tab icon={<Message sx={{ fontSize: 14 }} />} iconPosition="start" label="Input" sx={{ gap: 0.5 }} />
           <Tab icon={<DataObject sx={{ fontSize: 14 }} />} iconPosition="start" label="Output Fields" sx={{ gap: 0.5 }} />
           <Tab icon={<Code sx={{ fontSize: 14 }} />} iconPosition="start" label="Transformation" sx={{ gap: 0.5 }} />
-          <Tab icon={<LocationOn sx={{ fontSize: 14 }} />} iconPosition="start" label="Location" sx={{ gap: 0.5 }} />
         </Tabs>
       </Box>
 
@@ -579,7 +814,7 @@ export default function TransformDataDialog({
               ))}
             </Box>
 
-            {config.input_source === 'message' && (
+            {(config.input_source === 'message' || config.input_source === 'file') && (
               <>
                 {/* Settings Row */}
                 <Box sx={{ display: 'flex', gap: 1, mb: 2, p: 1.5, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #3a3a5a' }}>
@@ -667,7 +902,7 @@ export default function TransformDataDialog({
                     startIcon={isLoadingFile ? <CircularProgress size={12} sx={{ color: '#8b5cf6' }} /> : <FolderOpen sx={{ fontSize: 14 }} />}
                     sx={{ color: '#8b5cf6', fontSize: 10, textTransform: 'none' }}>
                     {isLoadingFile ? 'Loading...' : 'Import from file'}
-                    <input type="file" hidden accept=".json,.csv,.txt,.tsv"
+                    <input type="file" hidden accept=".json,.jsonl,.csv,.txt,.tsv"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (file) {
@@ -697,7 +932,7 @@ export default function TransformDataDialog({
                               const content = event.target?.result as string;
                               setTimeout(() => {
                                 try {
-                                  const parsed = JSON.parse(content);
+                                  const parsed = parseJsonOrJsonl(content);
                                   let result = content;
                                   if (Array.isArray(parsed)) {
                                     result = JSON.stringify(parsed.slice(0, maxRecords), null, 2);
@@ -739,7 +974,7 @@ export default function TransformDataDialog({
                         const sample = config.input_sample?.trim();
                         if (!sample) return <Typography sx={{ color: '#7070a0', fontSize: 11 }}>No data to display</Typography>;
                         try {
-                          return renderJsonTree(JSON.parse(sample));
+                          return renderJsonTree(parseJsonOrJsonl(sample));
                         } catch (err: any) {
                           return <Typography sx={{ color: '#ef4444', fontSize: 11 }}>Invalid JSON: {err.message}</Typography>;
                         }
@@ -757,6 +992,45 @@ export default function TransformDataDialog({
                 {parseError && (
                   <Box sx={{ p: 1.5, bgcolor: 'rgba(239, 68, 68, 0.1)', borderRadius: 1, border: '1px solid #ef4444', mb: 2 }}>
                     <Typography sx={{ fontSize: 12, color: '#ef4444' }}>⚠️ {parseError}</Typography>
+                  </Box>
+                )}
+
+                {/* Source Folder & Matched File Banner */}
+                {matchedFiles.length > 0 && (
+                  <Box sx={{ p: 1.5, mb: 1.5, bgcolor: '#1a1a2e', borderRadius: 1.5, border: '1px solid #3a3a5a' }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
+                      <Typography sx={{ fontSize: 10, color: '#94a3b8' }}>
+                        Source Folder: <strong style={{ color: '#e2e8f0' }}>{resolvedFolder}</strong> ({matchedFiles.length} matching {matchedFiles.length === 1 ? 'file' : 'files'})
+                      </Typography>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                        <FormControl size="small" sx={{ minWidth: 180 }}>
+                          <Select
+                            value={selectedSampleFile}
+                            onChange={(e) => {
+                              const nextFile = String(e.target.value);
+                              setSelectedSampleFile(nextFile);
+                              if (upstreamNode?.config?.connector_id) {
+                                loadSampleFromConnector(upstreamNode.config.connector_id, nextFile);
+                              }
+                            }}
+                            sx={{ bgcolor: '#252540', '& .MuiSelect-select': { py: 0.4, px: 1, fontSize: 10, color: '#fff' }, '& fieldset': { borderColor: '#3a3a5a' } }}
+                            MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0', fontSize: 10 } } } }}
+                          >
+                            {matchedFiles.map((fn) => (
+                              <MenuItem key={fn} value={fn}>{fn}</MenuItem>
+                            ))}
+                          </Select>
+                        </FormControl>
+                        <Button
+                          size="small"
+                          disabled={isLoadingFile || !upstreamNode?.config?.connector_id}
+                          onClick={() => upstreamNode?.config?.connector_id && loadSampleFromConnector(upstreamNode.config.connector_id, selectedSampleFile)}
+                          sx={{ fontSize: 10, color: '#8b5cf6', textTransform: 'none', py: 0.3, minWidth: 'auto' }}
+                        >
+                          Refresh
+                        </Button>
+                      </Box>
+                    </Box>
                   </Box>
                 )}
 
@@ -845,7 +1119,7 @@ export default function TransformDataDialog({
                       <Box key={block.id} sx={{ p: 1.5, borderRadius: 2, bgcolor: '#252540', border: '1px solid #3a3a5a', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                           <Typography sx={{ fontSize: 16 }}>{block.type === 'condition' ? '🔀' : block.type === 'set_value' ? '✏️' : block.type === 'transform' ? '🔄' : '🔁'}</Typography>
-                          <Typography sx={{ fontSize: 12, color: '#e0e0e0' }}>{block.type === 'condition' ? 'Condition' : block.type === 'set_value' ? 'Set Value' : block.type === 'transform' ? 'Transform' : 'Loop'}</Typography>
+                          <Typography sx={{ fontSize: 12, color: '#e0e0e0' }}>{block.type === 'condition' ? 'Condition' : block.type === 'set_value' ? (block.config?.source && block.config?.target ? `Set Value: output.${block.config.target} = input.${block.config.source}` : 'Set Value') : block.type === 'transform' ? 'Transform' : 'Loop'}</Typography>
                         </Box>
                         <IconButton size="small" onClick={() => removeBlock(block.id)} sx={{ color: '#ef4444' }}><Delete fontSize="small" /></IconButton>
                       </Box>
@@ -913,9 +1187,14 @@ export default function TransformDataDialog({
                       </Box>
                       {expandedNodes.inputFields && (
                         <Box sx={{ p: 0.5, maxHeight: 120, overflowY: 'auto', '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: '#4a4a6a', borderRadius: 2 } }}>
-                          {(config.selected_fields || []).length === 0 ? (
-                            <Typography sx={{ fontSize: 8, color: '#6060a0', p: 1 }}>No fields selected</Typography>
-                          ) : config.selected_fields.map((fieldName: string, idx: number) => (
+                          {(() => {
+                            const activeInputFields = (config.selected_fields && config.selected_fields.length > 0)
+                              ? config.selected_fields
+                              : (config.parsed_fields || []).map((f: ParsedField) => f.name);
+                            if (activeInputFields.length === 0) {
+                              return <Typography sx={{ fontSize: 8, color: '#6060a0', p: 1 }}>No fields available</Typography>;
+                            }
+                            return activeInputFields.map((fieldName: string, idx: number) => (
                             <Box key={idx} onDoubleClick={() => {
                               const textarea = document.querySelector('textarea[placeholder*="input"]') as HTMLTextAreaElement;
                               if (textarea) {
@@ -927,7 +1206,8 @@ export default function TransformDataDialog({
                             }} sx={{ px: 1, py: 0.25, cursor: 'pointer', borderRadius: 0.5, '&:hover': { bgcolor: '#3a3a5a' } }}>
                               <Typography sx={{ fontSize: 9, color: '#4ade80', fontFamily: 'monospace' }}>input.{fieldName}</Typography>
                             </Box>
-                          ))}
+                          ));
+                          })()}
                         </Box>
                       )}
                     </Box>
@@ -1006,7 +1286,7 @@ export default function TransformDataDialog({
                   <Select value={mapping.source} onChange={(e) => updateOutputMapping(index, 'source', e.target.value)} displayEmpty sx={inputSx}
                     MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}>
                     <MenuItem value="" disabled><em>Select source field</em></MenuItem>
-                    {config.parsed_fields.map((f: ParsedField) => <MenuItem key={f.name} value={f.name}>{f.name}</MenuItem>)}
+                    {(config.selected_fields?.length ? config.parsed_fields.filter((f: ParsedField) => config.selected_fields.includes(f.name)) : config.parsed_fields).map((f: ParsedField) => <MenuItem key={f.name} value={f.name}>{f.name}</MenuItem>)}
                   </Select>
                 </FormControl>
                 <Typography sx={{ color: '#6366f1' }}>→</Typography>
@@ -1018,315 +1298,6 @@ export default function TransformDataDialog({
           </Box>
         )}
 
-        {/* LOCATION TAB */}
-        {activeTab === 3 && (
-          <Box>
-            {/* Location Sub-Tabs */}
-            <Box sx={{ display: 'flex', bgcolor: '#1a1a2e', borderRadius: 2, p: 0.5, mb: 2, border: '1px solid #3a3a5a' }}>
-              {[
-                { value: 0, label: 'Input', icon: <Download sx={{ fontSize: 14 }} /> },
-                { value: 1, label: 'Output', icon: <Upload sx={{ fontSize: 14 }} /> },
-              ].map((opt) => (
-                <Box key={opt.value} onClick={() => setLocationSubTab(opt.value)}
-                  sx={{
-                    flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5,
-                    py: 0.75, px: 1, borderRadius: 1.5, cursor: 'pointer', transition: 'all 0.2s',
-                    bgcolor: locationSubTab === opt.value ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : 'transparent',
-                    background: locationSubTab === opt.value ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : 'transparent',
-                  }}>
-                  <Box sx={{ color: locationSubTab === opt.value ? '#fff' : '#7070a0', display: 'flex', alignItems: 'center' }}>{opt.icon}</Box>
-                  <Typography sx={{ fontSize: 11, fontWeight: locationSubTab === opt.value ? 600 : 400, color: locationSubTab === opt.value ? '#fff' : '#8080a0' }}>{opt.label}</Typography>
-                </Box>
-              ))}
-            </Box>
-
-            {/* INPUT LOCATION SUB-TAB */}
-            {locationSubTab === 0 && (
-              <Box>
-                <Typography sx={{ fontSize: 11, color: '#7070a0', mb: 0.5 }}>
-                  Input File Path (Landing Zone)
-                </Typography>
-                <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 1 }}>
-                  <TextField
-                    size="small"
-                    fullWidth
-                    value={config.input_file_path || ''}
-                    onChange={(e) => setConfig({ ...config, input_file_path: e.target.value })}
-                    placeholder={config.input_format === 'json' ? 'C:\\input\\data.json' : 'C:\\input\\data.csv'}
-                    sx={{ ...inputSx, '& .MuiOutlinedInput-input': { py: 1, fontSize: 13, fontFamily: 'monospace' } }}
-                  />
-                  <FormControl size="small" sx={{ minWidth: 70 }}>
-                    <Select
-                      value={config.input_path_prefix || 'C:\\'}
-                      onChange={(e) => setConfig({ ...config, input_path_prefix: e.target.value })}
-                      sx={{ 
-                        bgcolor: '#252540', 
-                        '& .MuiSelect-select': { py: 0.75, px: 1, fontSize: 11, color: '#22c55e', fontFamily: 'monospace' },
-                        '& fieldset': { borderColor: '#4a4a6a' },
-                        '& .MuiSelect-icon': { color: '#7070a0' },
-                      }}
-                      MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0', fontSize: 11 } } } }}
-                    >
-                      <MenuItem value="C:\">C:\</MenuItem>
-                      <MenuItem value="D:\">D:\</MenuItem>
-                      <MenuItem value="/">/ (Linux)</MenuItem>
-                      <MenuItem value="./">./ (Relative)</MenuItem>
-                    </Select>
-                  </FormControl>
-                  <Button
-                    size="small"
-                    variant="outlined"
-                    startIcon={<FolderOpen sx={{ fontSize: 16 }} />}
-                    onClick={async () => {
-                      try {
-                        // @ts-ignore
-                        if (window.showDirectoryPicker) {
-                          // @ts-ignore
-                          const handle = await window.showDirectoryPicker();
-                          const prefix = config.input_path_prefix || 'C:\\';
-                          const ext = config.input_format === 'json' ? '.json' : '.csv';
-                          setConfig({ ...config, input_file_path: prefix + handle.name + '/input' + ext });
-                        } else {
-                          alert('Browser does not support folder picker');
-                        }
-                      } catch (err: any) {
-                        if (err.name !== 'AbortError') {
-                          alert('Cannot select this folder. Try selecting a different folder.');
-                        }
-                      }
-                    }}
-                    sx={{ 
-                      minWidth: 80, px: 1, py: 0.8, color: '#8b5cf6', borderColor: '#4a4a6a', fontSize: 11, whiteSpace: 'nowrap',
-                      '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139, 92, 246, 0.1)' }
-                    }}
-                  >
-                    Select
-                  </Button>
-                </Box>
-                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 1 }}>
-                  <Typography sx={{ fontSize: 9, color: '#7070a0', mr: 1 }}>Quick paths:</Typography>
-                  {[
-                    { label: 'C:\\input\\', path: 'C:\\input\\' },
-                    { label: '/var/input/', path: '/var/input/' },
-                    { label: './input/', path: './input/' },
-                  ].map(p => (
-                    <Chip 
-                      key={p.label}
-                      label={p.label} 
-                      size="small"
-                      onClick={() => {
-                        const ext = config.input_format === 'json' ? 'data.json' : 'data.csv';
-                        setConfig({ ...config, input_file_path: p.path + ext });
-                      }}
-                      sx={{ height: 18, fontSize: 9, bgcolor: '#252540', color: '#22c55e', cursor: 'pointer', '&:hover': { bgcolor: '#3a3a5a' }, '& .MuiChip-label': { px: 0.75 } }} 
-                    />
-                  ))}
-                </Box>
-                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                  <Typography sx={{ fontSize: 9, color: '#7070a0', mr: 1 }}>Wildcards:</Typography>
-                  {[
-                    { label: '*.json', desc: 'All JSON files' },
-                    { label: '*.csv', desc: 'All CSV files' },
-                    { label: '{{date}}', desc: 'Current date YYYY-MM-DD' },
-                  ].map(p => (
-                    <Tooltip key={p.label} title={p.desc} arrow>
-                      <Chip 
-                        label={p.label} 
-                        size="small"
-                        onClick={() => setConfig({ ...config, input_file_path: (config.input_file_path || '') + p.label })}
-                        sx={{ height: 18, fontSize: 9, bgcolor: '#252540', color: '#a78bfa', cursor: 'pointer', '&:hover': { bgcolor: '#3a3a5a' }, '& .MuiChip-label': { px: 0.75 } }} 
-                      />
-                    </Tooltip>
-                  ))}
-                </Box>
-              </Box>
-            )}
-
-            {/* OUTPUT LOCATION SUB-TAB */}
-            {locationSubTab === 1 && (
-              <Box>
-                {/* Output Destination */}
-                <Typography sx={{ fontSize: 11, color: '#7070a0', mb: 0.75 }}>Output Destination</Typography>
-                <Box sx={{ display: 'flex', bgcolor: '#1a1a2e', borderRadius: 2, p: 0.5, mb: 2, border: '1px solid #3a3a5a' }}>
-                  {[
-                    { value: 'variable', label: 'Variable', icon: <Code sx={{ fontSize: 14 }} /> },
-                    { value: 'file', label: 'File', icon: <InsertDriveFile sx={{ fontSize: 14 }} /> },
-                  ].map((opt) => (
-                    <Box key={opt.value} onClick={() => setConfig({ ...config, output_destination: opt.value })}
-                      sx={{
-                        flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5,
-                        py: 0.75, px: 1, borderRadius: 1.5, cursor: 'pointer', transition: 'all 0.2s',
-                        bgcolor: config.output_destination === opt.value ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : 'transparent',
-                        background: config.output_destination === opt.value ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : 'transparent',
-                      }}>
-                      <Box sx={{ color: config.output_destination === opt.value ? '#fff' : '#7070a0', display: 'flex', alignItems: 'center' }}>{opt.icon}</Box>
-                      <Typography sx={{ fontSize: 11, fontWeight: config.output_destination === opt.value ? 600 : 400, color: config.output_destination === opt.value ? '#fff' : '#8080a0' }}>{opt.label}</Typography>
-                    </Box>
-                  ))}
-                </Box>
-
-                {/* Variable Name (when output to variable) */}
-                {config.output_destination === 'variable' && (
-                  <Box sx={{ mb: 2 }}>
-                    <Typography sx={{ fontSize: 11, color: '#7070a0', mb: 0.5 }}>Variable Name</Typography>
-                    <TextField
-                      size="small"
-                      value={config.output_variable_name || 'TransformResult'}
-                      onChange={(e) => setConfig({ ...config, output_variable_name: e.target.value })}
-                      placeholder="TransformResult"
-                      sx={{ ...inputSx, width: 200, '& .MuiOutlinedInput-input': { py: 0.75, fontSize: 12 } }}
-                    />
-                  </Box>
-                )}
-
-                {/* File Path (when output to file) */}
-                {config.output_destination === 'file' && (
-                  <Box sx={{ mb: 2 }}>
-                    <Typography sx={{ fontSize: 11, color: '#7070a0', mb: 0.5 }}>
-                      Server File Path
-                    </Typography>
-                    <Box sx={{ display: 'flex', gap: 1, alignItems: 'center', mb: 1 }}>
-                      <TextField
-                        size="small"
-                        fullWidth
-                        value={config.output_file_path || ''}
-                        onChange={(e) => setConfig({ ...config, output_file_path: e.target.value })}
-                        placeholder={config.output_format === 'json' ? 'C:\\output\\data.json' : 'C:\\output\\data.csv'}
-                        sx={{ ...inputSx, '& .MuiOutlinedInput-input': { py: 1, fontSize: 13, fontFamily: 'monospace' } }}
-                      />
-                      <FormControl size="small" sx={{ minWidth: 70 }}>
-                        <Select
-                          value={config.output_path_prefix || 'C:\\'}
-                          onChange={(e) => setConfig({ ...config, output_path_prefix: e.target.value })}
-                          sx={{ 
-                            bgcolor: '#252540', 
-                            '& .MuiSelect-select': { py: 0.75, px: 1, fontSize: 11, color: '#22c55e', fontFamily: 'monospace' },
-                            '& fieldset': { borderColor: '#4a4a6a' },
-                            '& .MuiSelect-icon': { color: '#7070a0' },
-                          }}
-                          MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0', fontSize: 11 } } } }}
-                        >
-                          <MenuItem value="C:\">C:\</MenuItem>
-                          <MenuItem value="D:\">D:\</MenuItem>
-                          <MenuItem value="/">/ (Linux)</MenuItem>
-                          <MenuItem value="./">./ (Relative)</MenuItem>
-                        </Select>
-                      </FormControl>
-                      <Button
-                        size="small"
-                        variant="outlined"
-                        startIcon={<FolderOpen sx={{ fontSize: 16 }} />}
-                        onClick={async () => {
-                          try {
-                            // @ts-ignore
-                            if (window.showDirectoryPicker) {
-                              // @ts-ignore
-                              const handle = await window.showDirectoryPicker();
-                              const prefix = config.output_path_prefix || 'C:\\';
-                              const ext = config.output_format === 'json' ? '.json' : '.csv';
-                              setConfig({ ...config, output_file_path: prefix + handle.name + '/output' + ext });
-                            } else {
-                              alert('Browser does not support folder picker');
-                            }
-                          } catch (err: any) {
-                            if (err.name !== 'AbortError') {
-                              alert('Cannot select this folder. Try selecting a different folder.');
-                            }
-                          }
-                        }}
-                        sx={{ 
-                          minWidth: 80, px: 1, py: 0.8, color: '#8b5cf6', borderColor: '#4a4a6a', fontSize: 11, whiteSpace: 'nowrap',
-                          '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139, 92, 246, 0.1)' }
-                        }}
-                      >
-                        Select
-                      </Button>
-                    </Box>
-                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 1 }}>
-                      <Typography sx={{ fontSize: 9, color: '#7070a0', mr: 1 }}>Quick paths:</Typography>
-                      {[
-                        { label: 'C:\\output\\', path: 'C:\\output\\' },
-                        { label: '/var/output/', path: '/var/output/' },
-                        { label: './output/', path: './output/' },
-                      ].map(p => (
-                        <Chip 
-                          key={p.label}
-                          label={p.label} 
-                          size="small"
-                          onClick={() => {
-                            const ext = config.output_format === 'json' ? 'data.json' : 'data.csv';
-                            setConfig({ ...config, output_file_path: p.path + ext });
-                          }}
-                          sx={{ height: 18, fontSize: 9, bgcolor: '#252540', color: '#22c55e', cursor: 'pointer', '&:hover': { bgcolor: '#3a3a5a' }, '& .MuiChip-label': { px: 0.75 } }} 
-                        />
-                      ))}
-                    </Box>
-                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                      <Typography sx={{ fontSize: 9, color: '#7070a0', mr: 1 }}>Add to name:</Typography>
-                      {[
-                        { label: '{{date}}', desc: 'YYYY-MM-DD' },
-                        { label: '{{time}}', desc: 'HH-MM-SS' },
-                      ].map(p => (
-                        <Tooltip key={p.label} title={p.desc} arrow>
-                          <Chip 
-                            label={p.label} 
-                            size="small"
-                            onClick={() => setConfig({ ...config, output_file_path: (config.output_file_path || '').replace(/\.(json|csv)$/, `_${p.label}.$1`) || p.label })}
-                            sx={{ height: 18, fontSize: 9, bgcolor: '#252540', color: '#a78bfa', cursor: 'pointer', '&:hover': { bgcolor: '#3a3a5a' }, '& .MuiChip-label': { px: 0.75 } }} 
-                          />
-                        </Tooltip>
-                      ))}
-                    </Box>
-                  </Box>
-                )}
-
-                {/* Output Format */}
-                <Typography sx={{ fontSize: 11, color: '#7070a0', mb: 0.75 }}>Output Format</Typography>
-                <Box sx={{ display: 'flex', bgcolor: '#1a1a2e', borderRadius: 2, p: 0.5, mb: 2, border: '1px solid #3a3a5a' }}>
-                  {[{ value: 'json', label: 'JSON', icon: <DataObject sx={{ fontSize: 14 }} /> }, { value: 'delimited', label: 'CSV/TSV', icon: <InsertDriveFile sx={{ fontSize: 14 }} /> }].map((opt) => (
-                    <Box key={opt.value} onClick={() => setConfig({ ...config, output_format: opt.value })}
-                      sx={{
-                        flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 0.5,
-                        py: 0.75, px: 1, borderRadius: 1.5, cursor: 'pointer', transition: 'all 0.2s',
-                        bgcolor: config.output_format === opt.value ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : 'transparent',
-                        background: config.output_format === opt.value ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : 'transparent',
-                      }}>
-                      <Box sx={{ color: config.output_format === opt.value ? '#fff' : '#7070a0', display: 'flex', alignItems: 'center' }}>{opt.icon}</Box>
-                      <Typography sx={{ fontSize: 11, fontWeight: config.output_format === opt.value ? 600 : 400, color: config.output_format === opt.value ? '#fff' : '#8080a0' }}>{opt.label}</Typography>
-                    </Box>
-                  ))}
-                </Box>
-
-                {config.output_format === 'delimited' && (
-                  <Box sx={{ mb: 3 }}>
-                    <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.5, fontWeight: 500 }}>Output Delimiter</Typography>
-                    <FormControl size="small" sx={{ width: 150 }}>
-                      <Select value={config.output_delimiter} onChange={(e) => setConfig({ ...config, output_delimiter: e.target.value })} sx={inputSx}
-                        MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}>
-                        <MenuItem value=",">, (Comma)</MenuItem>
-                        <MenuItem value=";">; (Semicolon)</MenuItem>
-                        <MenuItem value="\t">Tab</MenuItem>
-                        <MenuItem value="|">| (Pipe)</MenuItem>
-                      </Select>
-                    </FormControl>
-                  </Box>
-                )}
-
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 1, fontWeight: 500 }}>Output Preview</Typography>
-                <Box sx={{ p: 2, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #3a3a5a', fontFamily: 'monospace', fontSize: 11, color: '#c0c0e0', maxHeight: 200, overflowY: 'auto', '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: '#4a4a6a', borderRadius: 2 } }}>
-                  {config.output_format === 'json' ? (
-                    <pre style={{ margin: 0 }}>{JSON.stringify(Object.fromEntries((config.output_mappings || []).map((m: any) => [m.target || 'field', `<${m.source || 'value'}>`])), null, 2)}</pre>
-                  ) : (
-                    <>
-                      <Box sx={{ color: '#8b5cf6', mb: 0.5 }}>{(config.output_mappings || []).map((m: any) => m.target || 'field').join(config.output_delimiter || ',')}</Box>
-                      <Box sx={{ color: '#7070a0' }}>{(config.output_mappings || []).map((m: any) => `<${m.source || 'value'}>`).join(config.output_delimiter || ',')}</Box>
-                    </>
-                  )}
-                </Box>
-              </Box>
-            )}
-          </Box>
-        )}
       </Box>
 
       {/* Footer - Compact */}

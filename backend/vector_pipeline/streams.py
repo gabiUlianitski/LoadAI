@@ -78,13 +78,24 @@ def get_stream(stream_id: Optional[str]) -> Optional[VectorStream]:
     return _streams.get(stream_id) if stream_id else None
 
 
-def resolve_stream_id(inputs: Dict[str, Any]) -> Optional[str]:
-    """Find `stream_id` in the previous node's output (top level or under `data`)."""
-    if not isinstance(inputs, dict):
-        return None
-    if isinstance(inputs.get("stream_id"), str):
-        return inputs["stream_id"]
-    for value in inputs.values():
-        if isinstance(value, dict) and isinstance(value.get("stream_id"), str):
-            return value["stream_id"]
+def _find_stream_id(obj):
+    if isinstance(obj, dict):
+        if isinstance(obj.get('stream_id'), str) and obj['stream_id']:
+            return obj['stream_id']
+        for v in obj.values():
+            f = _find_stream_id(v)
+            if f: return f
+    elif isinstance(obj, list):
+        for item in obj:
+            f = _find_stream_id(item)
+            if f: return f
+    return None
+
+def resolve_stream_id(inputs):
+    f = _find_stream_id(inputs)
+    if f: return f
+    if _streams:
+        latest = max(_streams.values(), key=lambda s: s.created_at)
+        if time.time() - latest.created_at <= STREAM_TTL_SECONDS:
+            return latest.id
     return None
