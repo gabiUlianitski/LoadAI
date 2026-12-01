@@ -150,44 +150,133 @@ class FileSourceComponent(BaseComponent):
                 logs.append(f"[DEBUG] Sample record: {records[0]}")
         return ExecutionResult(success=True, data={"records": records, "records_read": len(records), **connector_summary(connector), "sample": records[:3]}, logs=logs)
 
+def _sanitize_filename_part(val: Any) -> str:
+    s = str(val if val is not None else "unknown").strip()
+    for ch in '<>:"/\\|?*':
+        s = s.replace(ch, "_")
+    return s or "unknown"
+
+
+def _lookup_template_token(token: str, flow_vars: Dict[str, Any], row: Dict[str, Any] | None) -> Any:
+    parts = [p for p in token.strip().split(".") if p]
+    if not parts:
+        return None
+    if parts[0] in flow_vars:
+        cur = flow_vars[parts[0]]
+        if isinstance(cur, str):
+            try:
+                cur = json.loads(cur)
+            except Exception:
+                pass
+        for p in parts[1:]:
+            if isinstance(cur, dict) and p in cur:
+                cur = cur[p]
+            else:
+                return None
+        return cur
+    if isinstance(row, dict):
+        cur = row
+        for p in parts:
+            if isinstance(cur, dict) and p in cur:
+                cur = cur[p]
+            else:
+                cur = None
+                break
+        if cur is not None:
+            return cur
+    return None
+
+
+def _render_dynamic_filename(template: str, flow_vars: Dict[str, Any], row: Dict[str, Any] | None) -> str:
+    import re
+    def repl(match: re.Match) -> str:
+        val = _lookup_template_token(match.group(1), flow_vars, row)
+        return _sanitize_filename_part(val) if val is not None else match.group(0)
+    return re.sub(r"\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}", repl, template.strip()) or "output.jsonl"
+
+
+def _write_rows_to_file(out_path: Path, rows: List[Dict[str, Any]], write_mode: str = "overwrite") -> None:
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    suffix = out_path.suffix.lower()
+    append = write_mode == "append" and out_path.exists()
+    if suffix == ".csv":
+        keys = list(rows[0].keys())
+        with open(out_path, "a" if append else "w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=keys, extrasaction="ignore")
+            if not append:
+                w.writeheader()
+            w.writerows(rows)
+    elif suffix == ".json":
+        existing = json.loads(out_path.read_text(encoding="utf-8")) if append else []
+        if not isinstance(existing, list):
+            existing = []
+        out_path.write_text(json.dumps(existing + rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    else:
+        with open(out_path, "a" if append else "w", encoding="utf-8") as f:
+            f.write("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n")
+
+
 @register_component
 class FileTargetComponent(BaseComponent):
     component_type = "file-target"
     category = "vector"
     name = "File / Storage Target"
-    description = "Write upstream records to a JSON, JSONL, or CSV file connector"
-    icon = "📤"
+    description = "Write upstream records to JSON, JSONL, or CSV files (supports dynamic {{variable}} filenames)"
+    icon = "??"
     config_tabs = [{"id": "basic", "label": "Target"}]
     config_fields = [
         ConfigField(name="connector_id", label="File / Storage Connector", type=FieldType.CONNECTOR, connector_categories=["file", "storage"], required=True, tab="basic"),
-        ConfigField(name="filename", label="Output Filename (if folder connector)", type=FieldType.TEXT, default="output.jsonl", tab="basic"),
+        ConfigField(name="filename", label="Output Filename (supports {{var}} / {{item.id}})", type=FieldType.TEXT, default="output.jsonl", placeholder="e.g. user_{{item.id}}.json", tab="basic"),
+        ConfigField(name="split_by", label="Split Into Separate Files By Field / Variable (optional)", type=FieldType.TEXT, default="", placeholder="e.g. id or category", tab="basic"),
+        ConfigField(name="write_mode", label="Write Mode", type=FieldType.SELECT, options=["overwrite", "append"], default="overwrite", tab="basic"),
     ]
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
         from vector_pipeline.connectors import load_connector
         connector = await load_connector(config.get("connector_id"))
         if not connector:
             return ExecutionResult(success=False, error="Target file connector not found")
-        verbose = str(config.get("log_level") or "normal").lower() == "verbose"
         rows = _extract_upstream_rows(inputs)
         if not rows:
             in_keys = list(inputs.keys()) if isinstance(inputs, dict) else [type(inputs).__name__]
-            return ExecutionResult(success=False, error=f"No upstream records received to write (input keys: {in_keys})", logs=[f"[DEBUG] Received inputs with keys: {in_keys}"])
+            return ExecutionResult(success=False, error=f"No upstream records received to write (input keys: {in_keys})")
         cfg = connector["config"]
-        out_path = Path(cfg["file_path"]) if cfg.get("file_path") else Path(cfg.get("directory") or ".") / (str(config.get("filename") or "output.jsonl").strip())
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        if out_path.suffix.lower() == ".csv":
-            keys = list(rows[0].keys())
-            with open(out_path, "w", encoding="utf-8", newline="") as f:
-                w = csv.DictWriter(f, fieldnames=keys)
-                w.writeheader()
-                w.writerows(rows)
-        elif out_path.suffix.lower() == ".json":
-            out_path.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
+        raw_filename = str(config.get("filename") or "").strip()
+        split_by = str(config.get("split_by") or "").strip().strip("{}")
+        write_mode = str(config.get("write_mode") or "overwrite").lower()
+        flow_vars = inputs.get("_flow_variables") if isinstance(inputs, dict) and isinstance(inputs.get("_flow_variables"), dict) else {}
+        has_dynamic = ("{{" in raw_filename and "}}" in raw_filename) or bool(split_by) or (raw_filename and raw_filename != "output.jsonl")
+        if cfg.get("directory"):
+            base_dir = Path(cfg["directory"])
+        elif cfg.get("file_path"):
+            fixed_path = Path(cfg["file_path"])
+            base_dir = fixed_path.parent
+            if not has_dynamic:
+                raw_filename = fixed_path.name
         else:
-            out_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
-        logs = [f"Wrote {len(rows)} records to '{out_path}'"]
-        if verbose:
-            logs.insert(0, f"[DEBUG] Target connector '{connector['name']}' | Incoming records: {len(rows)} | Target path: {out_path}")
-            if rows and isinstance(rows[0], dict):
-                logs.append(f"[DEBUG] Written row[0]: {rows[0]}")
-        return ExecutionResult(success=True, data={"rows_written": len(rows), "file_path": str(out_path), **connector_summary(connector)}, logs=logs)
+            base_dir = Path(".")
+        filename_tpl = raw_filename or "output.jsonl"
+        written_files: List[str] = []
+        if split_by:
+            groups: Dict[str, List[Dict[str, Any]]] = {}
+            for r in rows:
+                gk = _sanitize_filename_part(_lookup_template_token(split_by, flow_vars, r if isinstance(r, dict) else None))
+                groups.setdefault(gk, []).append(r if isinstance(r, dict) else {"value": r})
+            for gk, group_rows in groups.items():
+                row_vars = {**flow_vars, split_by: gk}
+                if "{{" in filename_tpl and "}}" in filename_tpl:
+                    fname = _render_dynamic_filename(filename_tpl, row_vars, group_rows[0])
+                elif Path(gk).suffix.lower() in {".json", ".jsonl", ".csv", ".txt", ".parquet"}:
+                    fname = gk
+                elif raw_filename and raw_filename != "output.jsonl":
+                    fname = f"{Path(filename_tpl).stem}_{gk}{Path(filename_tpl).suffix or '.jsonl'}"
+                else:
+                    fname = f"{gk}{Path(filename_tpl).suffix or '.jsonl'}" 
+                target_path = base_dir / fname
+                _write_rows_to_file(target_path, group_rows, write_mode=write_mode)
+                written_files.append(str(target_path))
+        else:
+            fname = _render_dynamic_filename(filename_tpl, flow_vars, rows[0] if rows and isinstance(rows[0], dict) else None)
+            target_path = base_dir / fname
+            _write_rows_to_file(target_path, [r if isinstance(r, dict) else {"value": r} for r in rows], write_mode=write_mode)
+            written_files.append(str(target_path))
+        return ExecutionResult(success=True, data={"rows_written": len(rows), "files_written": written_files, "file_path": written_files[0] if written_files else "", **connector_summary(connector)}, logs=[f"Wrote {len(rows)} records across {len(written_files)} file(s): {', '.join(written_files[:5])}"])

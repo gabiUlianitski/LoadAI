@@ -1,7 +1,8 @@
+import { StartScheduleTab } from '../components/workflow/StartScheduleTab';
 import { FieldMapperEditor } from '../components/workflow/FieldMapperEditor';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Box, Typography, TextField, Button, Paper, IconButton, Dialog, Tabs, Tab, Select, MenuItem, FormControl, Chip, CircularProgress, Switch, Divider, Tooltip, InputLabel, Radio, RadioGroup, FormControlLabel } from '@mui/material';
-import { Delete, Save, Download, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronRight, Functions, Input, Output } from '@mui/icons-material';
+import { Delete, Edit, Save, Download, AccountTree, ExpandMore, ExpandLess, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronRight, Functions, Input, Output } from '@mui/icons-material';
 import { Home as HomeIcon, Language as LanguageIcon } from '@mui/icons-material';
 import { componentRegistry, categories, getComponent } from '../components/workflow';
 import TransformDataDialog from '../components/workflow/TransformDataDialog';
@@ -33,6 +34,7 @@ function ApiRequestDialog({
   flowVariables = [],
   inputNode = null,
   outputNode = null,
+  upstreamNode = null,
   onSave, 
   onClose 
 }: { 
@@ -43,6 +45,7 @@ function ApiRequestDialog({
   inputNode?: WorkflowNode | null;
   /** Vector Target wired downstream of this node (if any) */
   outputNode?: WorkflowNode | null;
+  upstreamNode?: WorkflowNode | null;
   onSave: (config: Record<string, any>) => void; 
   onClose: () => void;
 }) {
@@ -95,7 +98,7 @@ function ApiRequestDialog({
   const [showSampleRows, setShowSampleRows] = useState(true);
 
   const columnSourceField = fields.find((f: any) => f.type === 'column')?.sourceConnectorField;
-  const activeSourceConnectorId = columnSourceField ? config[columnSourceField] : null;
+  const activeSourceConnectorId = columnSourceField ? config[columnSourceField] : (node.type === 'file-target' ? upstreamNode?.config?.connector_id : null);
 
   useEffect(() => {
     if (!activeSourceConnectorId) {
@@ -947,7 +950,25 @@ function ApiRequestDialog({
               </Tabs>
             )}
             
-            {(component.fields || []).map((field: any) => (
+            {component.type === 'trigger-manual' && externalTab === 1 ? (
+              <StartScheduleTab
+                config={config}
+                setConfig={setConfig}
+                selectMenuProps={{
+                  PaperProps: {
+                    sx: {
+                      bgcolor: '#2a2a42',
+                      border: '1px solid #4a4a6a',
+                      '& .MuiMenuItem-root': {
+                        color: '#e0e0e0',
+                        '&:hover': { bgcolor: '#3a3a5a' },
+                        '&.Mui-selected': { bgcolor: '#4a4a6a', '&:hover': { bgcolor: '#5a5a7a' } },
+                      },
+                    },
+                  },
+                }}
+              />
+            ) : (component.fields || []).map((field: any) => (
               <Box key={field.name} sx={{ mb: 2.5 }}>
                 <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.5, fontWeight: 500 }}>
                   {field.label} {field.required && <span style={{ color: '#ef4444' }}>*</span>}
@@ -1246,23 +1267,87 @@ function ApiRequestDialog({
                       Browse
                     </Button>
                   </Box>
-                ) : (
-                  <TextField
-                    fullWidth size="small"
-                    autoComplete="off"
-                    type={field.type === 'number' ? 'number' : field.type === 'password' ? 'password' : 'text'}
-                    value={config[field.name] || field.default || ''}
-                    onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })}
-                    placeholder={field.placeholder}
-                    multiline={field.type === 'textarea' || field.type === 'json' || field.type === 'code'}
-                    rows={field.type === 'textarea' || field.type === 'json' ? 3 : field.type === 'code' ? 6 : 1}
-                    sx={{
-                      ...inputSx,
-                      '& .MuiInputBase-input': field.type === 'code' || field.type === 'json' 
-                        ? { fontFamily: 'monospace', fontSize: 12 } 
-                        : {},
-                    }}
-                  />
+                ) : node.type === 'file-target' && field.name === 'filename' ? (() => {
+                  const isSplitMode = Boolean(config.split_by);
+                  const fSet = new Set<string>();
+                  const addKeys = (s: any) => { const first = Array.isArray(s) ? s.at(0) : s?.records?.at?.(0) ?? s; if (first && typeof first === 'object') Object.keys(first).forEach(k => fSet.add(k)); };
+                  [upstreamNode, inputNode].filter(Boolean).forEach((srcNode: any) => {
+                    const ic = srcNode.config || {};
+                    (ic.output_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) fSet.add(String(n)); });
+                    (ic.output_mappings || []).forEach((m: any) => { const c = m?.output || m?.target || m?.to || m?.field; if (c) fSet.add(String(c)); });
+                    (ic.mappings || []).forEach((m: any) => { const c = m?.target || m?.output || m?.to || m?.field; if (c) fSet.add(String(c)); });
+                    (ic.selected_fields || []).forEach((f: any) => f && fSet.add(String(f)));
+                    (ic.parsed_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name; if (n) fSet.add(String(n)); });
+                    (ic.transform_blocks || []).forEach((b: any) => { if (b?.config?.target_field) fSet.add(String(b.config.target_field)); if (b?.config?.field) fSet.add(String(b.config.field)); });
+                    (ic.external_api_fields || []).forEach((f: any) => f && fSet.add(String(f)));
+                    if (ic.external_api_sample) addKeys(ic.external_api_sample);
+                    (ic.external_output_mappings || []).forEach((m: any) => m?.field && fSet.add(String(m.field)));
+                    if (srcNode.type === 'loop') { if (ic.loop_variable) fSet.add(String(ic.loop_variable)); if (ic.index_variable) fSet.add(String(ic.index_variable)); }
+                  });
+                  (schemaPreview?.columns || []).forEach(c => c?.name && fSet.add(c.name));
+                  const fList = Array.from(fSet);
+                  const srcLabel = upstreamNode?.config?.template_name || upstreamNode?.type || inputNode?.type || 'upstream';
+                  return (
+                    <Box sx={{ p: 1.5, bgcolor: '#171728', border: '1px solid #2e2e4a', borderRadius: 1.5 }}>
+                      <Typography sx={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, mb: 1 }}>File Output Mode (Choose One):</Typography>
+                      <Box sx={{ display: 'flex', bgcolor: '#10101e', borderRadius: 1.5, p: 0.4, mb: 1.5, border: '1px solid #2e2e4a' }}>
+                        <Box
+                          onClick={() => setConfig({ ...config, split_by: '', filename: config.filename || 'output.jsonl' })}
+                          sx={{
+                            flex: 1, textAlign: 'center', py: 0.65, px: 1, borderRadius: 1, cursor: 'pointer',
+                            background: !isSplitMode ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : 'transparent',
+                          }}
+                        >
+                          <Typography sx={{ fontSize: 11.5, fontWeight: !isSplitMode ? 600 : 400, color: !isSplitMode ? '#fff' : '#8080a0' }}>
+                            Single File (Output Filename)
+                          </Typography>
+                        </Box>
+                        <Box
+                          onClick={() => setConfig({ ...config, filename: '', split_by: config.split_by || fList[0] || '__split__' })}
+                          sx={{
+                            flex: 1, textAlign: 'center', py: 0.65, px: 1, borderRadius: 1, cursor: 'pointer',
+                            background: isSplitMode ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : 'transparent',
+                          }}
+                        >
+                          <Typography sx={{ fontSize: 11.5, fontWeight: isSplitMode ? 600 : 400, color: isSplitMode ? '#fff' : '#8080a0' }}>
+                            Split Into Separate Files By Field
+                          </Typography>
+                        </Box>
+                      </Box>
+
+                      {!isSplitMode ? (
+                        <Box>
+                          <TextField fullWidth size="small" autoComplete="off" value={config.filename ?? 'output.jsonl'} onChange={(e) => setConfig({ ...config, filename: e.target.value, split_by: '' })} placeholder="output.jsonl" sx={inputSx} />
+                          <Box sx={{ mt: 1, p: 1, bgcolor: '#121222', border: '1px solid #282842', borderRadius: 1 }}>
+                            <Typography sx={{ fontSize: 10.5, color: '#a5b4fc', fontWeight: 600, mb: 0.6 }}>Insert Defined Flow Variable into Filename:</Typography>
+                            {(flowVariables || []).length > 0 ? (
+                              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                                {(flowVariables || []).map((v) => (
+                                  <Chip key={v.name} label={`{{${v.name}}}`} size="small" onClick={() => { const cur = String(config.filename ?? 'output.jsonl'); const dot = cur.lastIndexOf('.'); setConfig({ ...config, split_by: '', filename: dot > 0 ? `${cur.slice(0, dot)}_{{${v.name}}}${cur.slice(dot)}` : `${cur}_{{${v.name}}}` }); }} sx={{ bgcolor: '#252545', color: '#c4b5fd', border: '1px solid rgba(139, 92, 246, 0.4)', fontFamily: 'monospace', fontSize: 11, cursor: 'pointer', '&:hover': { bgcolor: '#7c4dff', color: '#fff' } }} />
+                                ))}
+                              </Box>
+                            ) : <Typography sx={{ fontSize: 11, color: '#8080a0' }}>No Flow Variables defined yet. Add variables in the Variables tab first.</Typography>}
+                          </Box>
+                        </Box>
+                      ) : (
+                        <Box>
+                          <FormControl fullWidth size="small">
+                            <Select value={config.split_by === '__split__' ? '' : (config.split_by ?? '')} displayEmpty onChange={(e) => setConfig({ ...config, split_by: e.target.value, filename: '' })} sx={inputSx} MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}>
+                              <MenuItem value=""><em style={{ color: '#9090b0' }}>-- Select input field to name each file --</em></MenuItem>
+                              {fList.map(fn => <MenuItem key={fn} value={fn}>{fn}</MenuItem>)}
+                              {config.split_by && config.split_by !== '__split__' && !fList.includes(config.split_by) && <MenuItem value={config.split_by}>{config.split_by}</MenuItem>}
+                            </Select>
+                          </FormControl>
+                          <Typography sx={{ fontSize: 11, color: '#7070a0', mt: 0.5 }}>{fList.length ? `Detected ${fList.length} field(s) from connected ${srcLabel} node` : `Connected node (${srcLabel}) has no detected schema fields yet.`}</Typography>
+                        </Box>
+                      )}
+                    </Box>
+                  );
+                })() : (
+                  <Box>
+                    <TextField fullWidth size="small" autoComplete="off" type={field.type === 'number' ? 'number' : field.type === 'password' ? 'password' : 'text'} value={config[field.name] ?? field.default ?? ''} onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })} placeholder={field.placeholder} multiline={field.type === 'textarea' || field.type === 'json' || field.type === 'code'} rows={field.type === 'textarea' || field.type === 'json' ? 3 : field.type === 'code' ? 6 : 1} sx={{ ...inputSx, '& .MuiInputBase-input': field.type === 'code' || field.type === 'json' ? { fontFamily: 'monospace', fontSize: 12 } : {} }} />
+
+                  </Box>
                 )}
                 {field.helpText && field.type !== 'boolean' && (
                   <Typography sx={{ fontSize: 11, color: '#7070a0', mt: 0.5 }}>
@@ -1411,6 +1496,8 @@ export default function AdvancedWorkflowPage() {
   const [nodes, setNodes] = useState<WorkflowNode[]>([]);
   const [edges, setEdges] = useState<WorkflowEdge[]>([]);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
+  const [connectorFieldsCache, setConnectorFieldsCache] = useState<Record<string, string[]>>({});
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
   const [isDraggingConnection, setIsDraggingConnection] = useState(false);
@@ -1424,11 +1511,17 @@ export default function AdvancedWorkflowPage() {
   const [isDialogMaximized, setIsDialogMaximized] = useState(false);
   const [sidebarTab, setSidebarTab] = useState(0); // 0: Flows, 1: Components, 2: Templates, 3: Connectors, 4: Variables
   const [templates, setTemplates] = useState<Template[]>([]);
-  const [flowVariables, setFlowVariables] = useState<FlowVariable[]>([]);
+  const [flowVariables, setFlowVariables] = useState<FlowVariable[]>(() => {
+    try { const s = localStorage.getItem('loadai_flow_vars_draft'); return s ? JSON.parse(s) : []; } catch { return []; }
+  });
   const [newVariableName, setNewVariableName] = useState('');
   const [newVariableType, setNewVariableType] = useState<FlowVariable['type']>('string');
   const [newVariableDefault, setNewVariableDefault] = useState('');
   const [showAddVariableForm, setShowAddVariableForm] = useState(false);
+  const [editingVarIndex, setEditingVarIndex] = useState<number | null>(null);
+  const [editVarName, setEditVarName] = useState('');
+  const [editVarType, setEditVarType] = useState<FlowVariable['type']>('string');
+  const [editVarDefault, setEditVarDefault] = useState('');
   
   // Chat states
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -1524,7 +1617,11 @@ export default function AdvancedWorkflowPage() {
         defaultValue: v.defaultValue || '',
         currentValue: v.currentValue || v.defaultValue || '',
       }));
-      setFlowVariables(normalizedVariables);
+      let finalVars = normalizedVariables;
+      if (finalVars.length === 0) {
+        try { const c = localStorage.getItem(`loadai_flow_vars_${flow.id}`); if (c) finalVars = JSON.parse(c); } catch {}
+      }
+      setFlowVariables(finalVars);
       setSelectedFlow(flow);
       console.log('Loaded flow:', flow.flow_name, 'with', loadedEdges.length, 'edges and', normalizedVariables.length, 'variables');
       
@@ -1537,6 +1634,86 @@ export default function AdvancedWorkflowPage() {
     } catch (err) {
       console.error('Failed to load flow:', err);
     }
+  };
+
+  const arrangeFlow = () => {
+    if (nodes.length === 0) return;
+
+    const outgoing = new Map<string, string[]>();
+    const incoming = new Map<string, string[]>();
+    nodes.forEach((n) => {
+      outgoing.set(n.id, []);
+      incoming.set(n.id, []);
+    });
+    edges.forEach((e) => {
+      if (outgoing.has(e.source) && incoming.has(e.target)) {
+        outgoing.get(e.source)!.push(e.target);
+        incoming.get(e.target)!.push(e.source);
+      }
+    });
+
+    // Compute longest-path column depth (left-to-right stage)
+    const depth = new Map<string, number>();
+    const roots = nodes.filter((n) => (incoming.get(n.id) || []).length === 0);
+    const queue: string[] = (roots.length > 0 ? roots : [nodes[0]]).map((n) => n.id);
+    queue.forEach((id) => depth.set(id, 0));
+
+    let head = 0;
+    while (head < queue.length) {
+      const cur = queue[head++];
+      const curDepth = depth.get(cur) ?? 0;
+      for (const nxt of outgoing.get(cur) || []) {
+        const nextDepth = curDepth + 1;
+        if (!depth.has(nxt) || (depth.get(nxt)! < nextDepth && nextDepth <= nodes.length)) {
+          depth.set(nxt, nextDepth);
+          queue.push(nxt);
+        }
+      }
+    }
+
+    // Any disconnected nodes get placed cleanly in column 0 below connected graph
+    const maxAssignedCol = Array.from(depth.values()).reduce((m, v) => Math.max(m, v), 0);
+    nodes.forEach((n) => {
+      if (!depth.has(n.id)) depth.set(n.id, 0);
+    });
+
+    // Group nodes by column and sort by parent Y (or existing Y) so parallel branches stack cleanly one under the other
+    const columns = new Map<number, WorkflowNode[]>();
+    nodes.forEach((n) => {
+      const col = depth.get(n.id) ?? 0;
+      if (!columns.has(col)) columns.set(col, []);
+      columns.get(col)!.push(n);
+    });
+
+    const newY = new Map<string, number>();
+    const START_X = 80;
+    const COL_GAP = 340;
+    const BASE_Y = 140;
+    const ROW_GAP = 155;
+
+    const sortedCols = Array.from(columns.keys()).sort((a, b) => a - b);
+    for (const col of sortedCols) {
+      const colNodes = columns.get(col)!;
+      colNodes.sort((a, b) => {
+        const aParents = (incoming.get(a.id) || []).map((pid) => newY.get(pid)).filter((v): v is number => v !== undefined);
+        const bParents = (incoming.get(b.id) || []).map((pid) => newY.get(pid)).filter((v): v is number => v !== undefined);
+        const aKey = aParents.length > 0 ? aParents.reduce((s, v) => s + v, 0) / aParents.length : a.y;
+        const bKey = bParents.length > 0 ? bParents.reduce((s, v) => s + v, 0) / bParents.length : b.y;
+        return aKey - bKey;
+      });
+
+      colNodes.forEach((n, rowIdx) => {
+        newY.set(n.id, BASE_Y + rowIdx * ROW_GAP);
+      });
+    }
+
+    setNodes((prev) =>
+      prev.map((n) => ({
+        ...n,
+        x: START_X + (depth.get(n.id) ?? 0) * COL_GAP,
+        y: newY.get(n.id) ?? n.y,
+      }))
+    );
   };
 
   const saveCurrentFlow = async () => {
@@ -1581,6 +1758,31 @@ export default function AdvancedWorkflowPage() {
     } catch (err) {
       console.error('Failed to save flow:', err);
       alert('שגיאה בשמירת התרשים');
+    }
+  };
+
+  const deleteFlow = async (flow: FlowData, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (!window.confirm(`Delete flow "${flow.flow_name}"?`)) return;
+    try {
+      const response = await fetch(`${API_BASE_URL}/state-flows/${flow.id}`, {
+        method: 'DELETE',
+      });
+      if (response.ok) {
+        if (selectedFlow?.id === flow.id) {
+          setSelectedFlow(null);
+          setNodes([]);
+          setEdges([]);
+          setFlowVariables([]);
+          setNewFlowName('');
+        }
+        fetchFlows();
+      } else {
+        alert('Failed to delete flow');
+      }
+    } catch (err) {
+      console.error('Failed to delete flow:', err);
+      alert('Failed to delete flow');
     }
   };
 
@@ -1677,22 +1879,61 @@ export default function AdvancedWorkflowPage() {
     if (selectedEdge === edgeId) setSelectedEdge(null);
   };
 
+  const persistVariables = async (updated: FlowVariable[]) => {
+    setFlowVariables(updated);
+    const storageKey = selectedFlow ? `loadai_flow_vars_${selectedFlow.id}` : 'loadai_flow_vars_draft';
+    try { localStorage.setItem(storageKey, JSON.stringify(updated)); } catch {}
+    if (selectedFlow?.id) {
+      try {
+        await fetch(`${API_BASE_URL}/state-flows/${selectedFlow.id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ variables: JSON.stringify(updated) }),
+        });
+      } catch (err) {
+        console.error('Failed to auto-save flow variables:', err);
+      }
+    }
+  };
+
   const addVariable = () => {
     if (newVariableName.trim()) {
-      setFlowVariables([...flowVariables, { 
+      const updated = [...flowVariables, {
         name: newVariableName.trim(),
         type: newVariableType,
         defaultValue: newVariableDefault,
-        currentValue: newVariableDefault 
-      }]);
+        currentValue: newVariableDefault
+      }];
+      persistVariables(updated);
       setNewVariableName('');
       setNewVariableType('string');
       setNewVariableDefault('');
     }
   };
 
+  const startEditVariable = (index: number) => {
+    const v = flowVariables[index];
+    if (!v) return;
+    setEditingVarIndex(index);
+    setEditVarName(v.name);
+    setEditVarType(v.type || 'string');
+    setEditVarDefault(v.defaultValue ?? v.currentValue ?? '');
+  };
+
+  const saveEditVariable = () => {
+    if (editingVarIndex === null || !editVarName.trim()) return;
+    const updated = flowVariables.map((v, i) =>
+      i === editingVarIndex
+        ? { ...v, name: editVarName.trim(), type: editVarType, defaultValue: editVarDefault, currentValue: editVarDefault }
+        : v
+    );
+    persistVariables(updated);
+    setEditingVarIndex(null);
+  };
+
   const deleteVariable = (index: number) => {
-    setFlowVariables(flowVariables.filter((_, i) => i !== index));
+    if (editingVarIndex === index) setEditingVarIndex(null);
+    persistVariables(flowVariables.filter((_, i) => i !== index));
   };
 
   // Auto scroll chat to bottom
@@ -2023,7 +2264,7 @@ export default function AdvancedWorkflowPage() {
         signal: controller.signal,
         body: JSON.stringify({
           component_type: node.type,
-          inputs: lastNodeOutputRef.current || {},
+          inputs: { ...(lastNodeOutputRef.current || {}), _flow_variables: Object.fromEntries(flowVariables.map(v => [v.name, v.currentValue !== '' ? v.currentValue : v.defaultValue])) },
           config,
         }),
       });
@@ -2524,7 +2765,7 @@ export default function AdvancedWorkflowPage() {
       setChatMessages(prev => [...prev, {
         id: `msg-${Date.now()}`,
         sender: 'system',
-        text: '\u26a0\ufe0f Cannot execute workflow: Add a Manual Trigger node and connect it to the start of your flow.',
+        text: '\u26a0\ufe0f Cannot execute workflow: Add a Start node and connect it to the start of your flow.',
         timestamp: new Date(),
       }]);
       return;
@@ -2535,7 +2776,7 @@ export default function AdvancedWorkflowPage() {
       setChatMessages(prev => [...prev, {
         id: `msg-${Date.now()}`,
         sender: 'system',
-        text: '\u26a0\ufe0f Cannot execute workflow: Connect the Manual Trigger node to your first step.',
+        text: '\u26a0\ufe0f Cannot execute workflow: Connect the Start node to your first step.',
         timestamp: new Date(),
       }]);
       return;
@@ -2800,6 +3041,17 @@ export default function AdvancedWorkflowPage() {
           <Button size="small" variant="outlined" startIcon={<Delete />} onClick={clearCanvas}
             sx={{ color: '#e0e0e0', borderColor: '#3d3d54', '&:hover': { borderColor: '#ef4444', color: '#ef4444' } }}>
             נקה
+          </Button>
+          {selectedFlow && (
+            <Button size="small" variant="outlined" startIcon={<Delete />} onClick={() => deleteFlow(selectedFlow)}
+              sx={{ color: '#ef4444', borderColor: 'rgba(239,68,68,0.5)', '&:hover': { borderColor: '#ef4444', bgcolor: 'rgba(239,68,68,0.12)' } }}>
+              Delete Flow
+            </Button>
+          )}
+          <Button size="small" variant="outlined" startIcon={<AccountTree />} onClick={arrangeFlow}
+            disabled={nodes.length === 0}
+            sx={{ color: '#c4b5fd', borderColor: 'rgba(139,92,246,0.5)', '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139,92,246,0.12)' } }}>
+            Arrange Flow
           </Button>
           <Button size="small" variant="contained" startIcon={<Save />} onClick={saveCurrentFlow}
             sx={{ bgcolor: '#22c55e', '&:hover': { bgcolor: '#16a34a' } }}>
@@ -3308,22 +3560,59 @@ export default function AdvancedWorkflowPage() {
                         = "{variable.currentValue || variable.defaultValue || '(empty)'}"
                       </Typography>
                         </Box>
-                        {variable.currentValue && (
-                          <Tooltip title="צפה בערך מלא" arrow>
-                            <IconButton 
-                              size="small" 
-                              onClick={() => {
-                                alert(`${variable.name}:\n\n${variable.currentValue}`);
-                              }} 
-                              sx={{ color: '#22c55e', p: 0.25 }}
-                            >
-                              <Refresh sx={{ fontSize: 14 }} />
+                        {editingVarIndex === index ? (
+                          <Box sx={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 0.75, mt: 0.5 }}>
+                            <Box sx={{ display: 'flex', gap: 0.5 }}>
+                              <TextField
+                                size="small" value={editVarName} onChange={(e) => setEditVarName(e.target.value)}
+                                placeholder="Variable name"
+                                sx={{ flex: 1, '& .MuiOutlinedInput-root': { bgcolor: '#1e1e36', '& input': { py: 0.4, px: 0.75, fontSize: 11, color: '#fff' }, '& fieldset': { borderColor: '#4a4a6a' } } }}
+                              />
+                              <Select
+                                size="small" value={editVarType} onChange={(e) => setEditVarType(e.target.value as FlowVariable['type'])}
+                                sx={{ width: 78, bgcolor: '#1e1e36', '& .MuiSelect-select': { py: 0.4, px: 0.75, fontSize: 10, color: '#fff' }, '& fieldset': { borderColor: '#4a4a6a' } }}
+                                MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0', fontSize: 11 } } } }}
+                              >
+                                {['string', 'int', 'float', 'boolean', 'date', 'json', 'array'].map(tp => (
+                                  <MenuItem key={tp} value={tp}>{tp}</MenuItem>
+                                ))}
+                              </Select>
+                            </Box>
+                            <TextField
+                              size="small" value={editVarDefault} onChange={(e) => setEditVarDefault(e.target.value)}
+                              placeholder="Default value"
+                              sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#1e1e36', '& input': { py: 0.4, px: 0.75, fontSize: 11, color: '#fff' }, '& fieldset': { borderColor: '#4a4a6a' } } }}
+                            />
+                            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5 }}>
+                              <Button size="small" onClick={() => setEditingVarIndex(null)} sx={{ fontSize: 10, color: '#9090b0', minWidth: 'auto', py: 0.2, px: 1 }}>Cancel</Button>
+                              <Button size="small" variant="contained" onClick={saveEditVariable} sx={{ fontSize: 10, bgcolor: '#6366f1', minWidth: 'auto', py: 0.2, px: 1.25 }}>Save</Button>
+                            </Box>
+                          </Box>
+                        ) : (
+                          <>
+                            {variable.currentValue && (
+                              <Tooltip title="??? ???? ???" arrow>
+                                <IconButton
+                                  size="small"
+                                  onClick={() => {
+                                    alert(`${variable.name}:\n\n${variable.currentValue}`);
+                                  }}
+                                  sx={{ color: '#22c55e', p: 0.25 }}
+                                >
+                                  <Refresh sx={{ fontSize: 14 }} />
+                                </IconButton>
+                              </Tooltip>
+                            )}
+                            <Tooltip title="Edit variable" arrow>
+                              <IconButton size="small" onClick={() => startEditVariable(index)} sx={{ color: '#8b5cf6', p: 0.25 }}>
+                                <Edit sx={{ fontSize: 14 }} />
+                              </IconButton>
+                            </Tooltip>
+                            <IconButton size="small" onClick={() => deleteVariable(index)} sx={{ color: '#ef4444', p: 0.25 }}>
+                              <Delete sx={{ fontSize: 14 }} />
                             </IconButton>
-                          </Tooltip>
+                          </>
                         )}
-                        <IconButton size="small" onClick={() => deleteVariable(index)} sx={{ color: '#ef4444', p: 0.25 }}>
-                          <Delete sx={{ fontSize: 14 }} />
-                        </IconButton>
                       </Box>
                     ))
                   )}
@@ -3761,7 +4050,21 @@ export default function AdvancedWorkflowPage() {
           return (
             <Paper
               key={node.id}
-              onClick={(e) => { e.stopPropagation(); setSelectedNode(node.id); setSelectedEdge(null); }}
+              onClick={(e) => { e.stopPropagation(); setSelectedNode(node.id); setSelectedEdge(null); const nextOpen = !expandedCardIds[node.id];
+                          setExpandedCardIds((prev) => ({ ...prev, [node.id]: nextOpen }));
+                          const cId = node.config?.connectorId || node.config?.connector_id;
+                          if (nextOpen && cId && !connectorFieldsCache[cId]) {
+                            fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(cId)}?limit=1`)
+                              .then((r) => (r.ok ? r.json() : null))
+                              .then((prevData) => {
+                                const rows = prevData?.rows || prevData?.records || prevData?.sample || [];
+                                const first = Array.isArray(rows) ? rows[0] : rows;
+                                if (first && typeof first === 'object') {
+                                  setConnectorFieldsCache((cPrev) => ({ ...cPrev, [cId]: Object.keys(first) }));
+                                }
+                              })
+                              .catch(() => {});
+                          } }}
               onDoubleClick={(e) => { e.stopPropagation(); openConfigDialog(node.id); }}
               onMouseDown={(e) => handleNodeDrag(node.id, e)}
               sx={{
@@ -3870,11 +4173,169 @@ export default function AdvancedWorkflowPage() {
                       <Typography sx={{ fontSize: 10 }}>לחיצה כפולה להגדרה</Typography>
                     )}
                   </Box>
-                  <Tooltip title="לחיצה כפולה לפתיחת הגדרות" arrow>
-                    <Settings sx={{ fontSize: 16, color: '#6366f1' }} />
-                  </Tooltip>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Tooltip title={expandedCardIds[node.id] ? 'הסתר שדות' : 'הצג שדות קלט / פלט'} arrow>
+                      <IconButton
+                        size="small"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const nextOpen = !expandedCardIds[node.id];
+                          setExpandedCardIds((prev) => ({ ...prev, [node.id]: nextOpen }));
+                          const cId = node.config?.connectorId || node.config?.connector_id;
+                          if (nextOpen && cId && !connectorFieldsCache[cId]) {
+                            fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(cId)}?limit=1`)
+                              .then((r) => (r.ok ? r.json() : null))
+                              .then((prevData) => {
+                                const rows = prevData?.rows || prevData?.records || prevData?.sample || [];
+                                const first = Array.isArray(rows) ? rows[0] : rows;
+                                if (first && typeof first === 'object') {
+                                  setConnectorFieldsCache((cPrev) => ({ ...cPrev, [cId]: Object.keys(first) }));
+                                }
+                              })
+                              .catch(() => {});
+                          }
+                        }}
+                        sx={{ color: expandedCardIds[node.id] ? '#22c55e' : '#94a3b8', p: 0.25, '&:hover': { bgcolor: 'rgba(99,102,241,0.18)' } }}
+                      >
+                        {expandedCardIds[node.id] ? <ExpandLess sx={{ fontSize: 16 }} /> : <ExpandMore sx={{ fontSize: 16 }} />}
+                      </IconButton>
+                    </Tooltip>
+                    <Tooltip title="לחיצה כפולה לפתיחת הגדרות" arrow>
+                      <Settings sx={{ fontSize: 16, color: '#6366f1' }} />
+                    </Tooltip>
+                  </Box>
                 </Box>
               </Box>
+
+              {expandedCardIds[node.id] && (() => {
+                const cfg = node.config || {};
+                const inEdge = edges.find((e) => e.target === node.id);
+                const upNode = inEdge ? nodes.find((n) => n.id === inEdge.source) : null;
+
+                const extractFieldsFromCfg = (c: any, targetSet: Set<string>) => {
+                  (c.parsed_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name; if (n) targetSet.add(String(n)); });
+                  (c.selected_fields || []).forEach((f: any) => f && targetSet.add(String(f)));
+                  (c.output_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) targetSet.add(String(n)); });
+                  (c.output_mappings || []).forEach((m: any) => { const n = m?.output || m?.target || m?.to || m?.field; if (n) targetSet.add(String(n)); });
+                  (c.external_api_fields || []).forEach((f: any) => f && targetSet.add(String(f)));
+                  (c.external_output_mappings || []).forEach((m: any) => m?.field && targetSet.add(String(m.field)));
+                  const cid = c.connectorId || c.connector_id;
+                  if (cid && Array.isArray(connectorFieldsCache[cid])) {
+                    connectorFieldsCache[cid].forEach((k) => targetSet.add(k));
+                  }
+                  const rawSample = c.input_sample || c.sample_message || c.sample_data;
+                  if (typeof rawSample === 'string' && rawSample.trim()) {
+                    try {
+                      const parsed = JSON.parse(rawSample);
+                      const first = Array.isArray(parsed) ? parsed[0] : parsed;
+                      if (first && typeof first === 'object') Object.keys(first).forEach((k) => targetSet.add(k));
+                    } catch {}
+                  } else if (Array.isArray(rawSample) && rawSample[0] && typeof rawSample[0] === 'object') {
+                    Object.keys(rawSample[0]).forEach((k) => targetSet.add(k));
+                  }
+                };
+
+                const inSet = new Set<string>();
+                const hasUpstreamFields = Boolean(upNode && !String(upNode.type || '').includes('trigger') && !String(node.type || '').endsWith('-source'));
+                if (hasUpstreamFields && upNode) {
+                  const uCfg = upNode.config || {};
+                  if (upNode.type === 'data-transform') {
+                    (uCfg.output_mappings || []).forEach((m: any) => { const n = m?.output || m?.target || m?.to || m?.field; if (n) inSet.add(String(n)); });
+                    (uCfg.output_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) inSet.add(String(n)); });
+                  } else if (Array.isArray(uCfg.output_fields)) {
+                    uCfg.output_fields.forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) inSet.add(String(n)); });
+                  } else if (Array.isArray(uCfg.selected_fields)) {
+                    uCfg.selected_fields.forEach((f: any) => f && inSet.add(String(f)));
+                  } else {
+                    extractFieldsFromCfg(uCfg, inSet);
+                  }
+                } else {
+                  extractFieldsFromCfg(cfg, inSet);
+                }
+
+                const outSet = new Set<string>();
+                if (node.type === 'data-transform') {
+                  (cfg.output_mappings || []).forEach((m: any) => { const n = m?.output || m?.target || m?.to || m?.field; if (n) outSet.add(String(n)); });
+                  (cfg.output_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) outSet.add(String(n)); });
+                  if (outSet.size === 0) inSet.forEach((f) => outSet.add(f));
+                } else if (node.type === 'file-target') {
+                  if (cfg.split_by && cfg.split_by !== '__split__') outSet.add(String(cfg.split_by));
+                } else if (Array.isArray(cfg.output_fields)) {
+                  cfg.output_fields.forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) outSet.add(String(n)); });
+                } else if (Array.isArray(cfg.selected_fields)) {
+                  cfg.selected_fields.forEach((f: any) => f && outSet.add(String(f)));
+                } else {
+                  inSet.forEach((f) => outSet.add(f));
+                  (cfg.external_output_mappings || []).forEach((m: any) => m?.field && outSet.add(String(m.field)));
+                }
+
+                const allFields = Array.from(new Set<string>([...Array.from(inSet), ...Array.from(outSet)]));
+
+                const isSourceNode = !hasUpstreamFields;
+
+                const toggleInField = (fieldName: string) => {
+                  const curIn: string[] = Array.isArray(cfg.in_fields) ? cfg.in_fields : Array.from(inSet);
+                  const turningOff = curIn.includes(fieldName);
+                  const nextIn = turningOff ? curIn.filter((x) => x !== fieldName) : [...curIn, fieldName];
+
+                  if (turningOff && isSourceNode) {
+                    const curOut: string[] = Array.isArray(cfg.output_fields) ? cfg.output_fields : Array.from(outSet);
+                    const nextOut = curOut.filter((x) => x !== fieldName);
+                    setNodes((prev) => prev.map((n) => (n.id === node.id ? { ...n, config: { ...n.config, in_fields: nextIn, output_fields: nextOut, selected_fields: nextOut } } : n)));
+                  } else {
+                    setNodes((prev) => prev.map((n) => (n.id === node.id ? { ...n, config: { ...n.config, in_fields: nextIn } } : n)));
+                  }
+                };
+
+                const toggleOutField = (fieldName: string) => {
+                  if (node.type === 'data-transform') {
+                    const curMaps: any[] = Array.isArray(cfg.output_mappings) ? cfg.output_mappings : [];
+                    const exists = curMaps.some((m) => (m?.output || m?.target) === fieldName);
+                    const nextMaps = exists ? curMaps.filter((m) => (m?.output || m?.target) !== fieldName) : [...curMaps, { source: fieldName, target: fieldName, output: fieldName }];
+                    setNodes((prev) => prev.map((n) => (n.id === node.id ? { ...n, config: { ...n.config, output_mappings: nextMaps } } : n)));
+                  } else {
+                    const curOut: string[] = Array.isArray(cfg.output_fields) ? cfg.output_fields : Array.from(outSet);
+                    const turningOn = !curOut.includes(fieldName);
+                    const nextOut = turningOn ? [...curOut, fieldName] : curOut.filter((x) => x !== fieldName);
+                    const curIn: string[] = Array.isArray(cfg.in_fields) ? cfg.in_fields : Array.from(inSet);
+                    const nextIn = turningOn && isSourceNode && !curIn.includes(fieldName) ? [...curIn, fieldName] : curIn;
+                    setNodes((prev) => prev.map((n) => (n.id === node.id ? { ...n, config: { ...n.config, in_fields: nextIn, output_fields: nextOut, selected_fields: nextOut } } : n)));
+                  }
+                };
+
+                return (
+                  <Box
+                    onClick={(e) => e.stopPropagation()}
+                    onDoubleClick={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    sx={{ mt: 1.25, bgcolor: '#141424', border: '1px solid #32324e', borderRadius: 1.25, overflow: 'hidden', cursor: 'default' }}
+                  >
+                    <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 34px 38px', px: 1, py: 0.6, bgcolor: '#1e1e34', borderBottom: '1px solid #32324e' }}>
+                      <Typography sx={{ fontSize: 10, fontWeight: 700, color: '#a5b4fc' }}>FieldName</Typography>
+                      <Typography sx={{ fontSize: 10, fontWeight: 700, color: '#22c55e', textAlign: 'center' }}>In</Typography>
+                      <Typography sx={{ fontSize: 10, fontWeight: 700, color: '#f59e0b', textAlign: 'center' }}>Out</Typography>
+                    </Box>
+                    {allFields.length === 0 ? (
+                      <Typography sx={{ fontSize: 10, color: '#707090', p: 1, textAlign: 'center' }}>No fields detected yet</Typography>
+                    ) : (
+                      <Box sx={{ maxHeight: 170, overflowY: 'auto' }}>
+                        {allFields.map((fn) => {
+                          const hasExplicitIn = Array.isArray(cfg.in_fields) && cfg.in_fields.length > 0; const isIn = isSourceNode ? ((hasExplicitIn ? cfg.in_fields.includes(fn) : inSet.has(fn)) || outSet.has(fn)) : (hasExplicitIn ? cfg.in_fields.includes(fn) : inSet.has(fn));
+                          const isOut = outSet.has(fn);
+                          return (
+                            <Box key={fn} sx={{ display: 'grid', gridTemplateColumns: '1fr 34px 38px', alignItems: 'center', px: 1, py: 0.4, borderBottom: '1px solid rgba(50,50,78,0.45)', '&:hover': { bgcolor: 'rgba(99,102,241,0.08)' } }}>
+                              <Typography title={fn} sx={{ fontSize: 10.5, color: '#e2e8f0', fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fn}</Typography>
+                              <Box sx={{ display: 'flex', justifyContent: 'center' }}><input type="checkbox" checked={isIn} onChange={() => toggleInField(fn)} style={{ accentColor: '#22c55e', cursor: 'pointer', width: 13, height: 13 }} /></Box>
+                              <Box sx={{ display: 'flex', justifyContent: 'center' }}><input type="checkbox" checked={isOut} onChange={() => toggleOutField(fn)} style={{ accentColor: '#f59e0b', cursor: 'pointer', width: 13, height: 13 }} /></Box>
+                            </Box>
+                          );
+                        })}
+                      </Box>
+                    )}
+                  </Box>
+                );
+              })()}
             </Paper>
           );
         })}
@@ -3904,9 +4365,10 @@ export default function AdvancedWorkflowPage() {
         }}
       >
         {configNode && configComponent && (
-          configNode.type === 'data-transform' ? (
+          (configNode.type === 'data-transform' || configNode.type === 'file-source') ? (
             <TransformDataDialog
               node={configNode}
+              mode={configNode.type === 'file-source' ? 'source' : 'transform'}
               upstreamNode={(() => {
                 const inEdge = edges.find(e => e.target === configNode.id);
                 return inEdge ? nodes.find(n => n.id === inEdge.source) : undefined;
@@ -3933,6 +4395,10 @@ export default function AdvancedWorkflowPage() {
               flowVariables={flowVariables}
               inputNode={findLinkedVectorNode(configNode.id, nodes, edges, 'input')}
               outputNode={findLinkedVectorNode(configNode.id, nodes, edges, 'output')}
+              upstreamNode={(() => {
+                const inEdge = edges.find(e => e.target === configNode.id);
+                return inEdge ? (nodes.find(n => n.id === inEdge.source) || null) : null;
+              })()}
               onSave={(config) => {
                 setNodes(prev => prev.map(n => 
                   n.id === configNodeId ? { ...n, config } : n
@@ -4087,4 +4553,5 @@ export default function AdvancedWorkflowPage() {
     </Box>
   );
 }
+
 

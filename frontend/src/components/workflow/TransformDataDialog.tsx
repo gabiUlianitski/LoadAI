@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { connectorsApi } from '../../lib/connectors';
+import ConnectorSelect from './ConnectorSelect';
 import { API_BASE_URL } from '../../config';
 import { 
   Box, Typography, TextField, Button, IconButton, Tabs, Tab, 
@@ -42,6 +43,7 @@ interface TransformBlock {
 
 interface TransformDataDialogProps {
   node: WorkflowNode;
+  mode?: 'transform' | 'source';
   upstreamNode?: WorkflowNode;
   component: any;
   flowVariables?: FlowVariable[];
@@ -53,6 +55,7 @@ interface TransformDataDialogProps {
 
 export default function TransformDataDialog({ 
   node,
+  mode = 'transform',
   upstreamNode, 
   component, 
   flowVariables = [],
@@ -72,8 +75,28 @@ export default function TransformDataDialog({
     input_path_prefix: (node.config || {}).input_path_prefix || 'C:\\',
     sample_records: (node.config || {}).sample_records || 10,
     has_header: (node.config || {}).has_header !== false,
-    parsed_fields: (node.config || {}).parsed_fields || [],
-    selected_fields: (node.config || {}).selected_fields || [],
+    parsed_fields: (() => {
+      const rawPf = (node.config || {}).parsed_fields || [];
+      const uCfg = upstreamNode?.config;
+      if (!uCfg) return rawPf;
+      const allowed = Array.isArray(uCfg.output_fields)
+        ? new Set(uCfg.output_fields.map((f: any) => (typeof f === 'string' ? f : f?.name || f?.field)))
+        : Array.isArray(uCfg.selected_fields)
+          ? new Set(uCfg.selected_fields)
+          : null;
+      return allowed ? rawPf.filter((f: any) => allowed.has(typeof f === 'string' ? f : f?.name)) : rawPf;
+    })(),
+    selected_fields: (() => {
+      const rawSf = (node.config || {}).selected_fields || [];
+      const uCfg = upstreamNode?.config;
+      if (!uCfg) return rawSf;
+      const allowed = Array.isArray(uCfg.output_fields)
+        ? new Set(uCfg.output_fields.map((f: any) => (typeof f === 'string' ? f : f?.name || f?.field)))
+        : Array.isArray(uCfg.selected_fields)
+          ? new Set(uCfg.selected_fields)
+          : null;
+      return allowed ? rawSf.filter((f: any) => allowed.has(String(f))) : rawSf;
+    })(),
     transformation_mode: (node.config || {}).transformation_mode || 'blocks',
     transformation_blocks: (node.config || {}).transformation_blocks || [],
     transformation_code: (node.config || {}).transformation_code || '',
@@ -441,6 +464,18 @@ export default function TransformDataDialog({
     '& .MuiInputLabel-root': { color: '#8080a0' },
   };
 
+    useEffect(() => {
+    if (mode !== 'transform' || !upstreamNode) return;
+    const uc = upstreamNode.config || {};
+    const up: ParsedField[] = Array.isArray(uc.parsed_fields) && uc.parsed_fields.length > 0 ? uc.parsed_fields
+      : Array.isArray(uc.selected_fields) && uc.selected_fields.length > 0 ? uc.selected_fields.map((n: string) => ({ name: n, type: 'string' as const }))
+      : Array.isArray(uc.external_api_fields) ? uc.external_api_fields.map((n: string) => ({ name: n, type: 'string' as const })) : [];
+    if (up.length > 0) {
+      const sel = Array.isArray(uc.selected_fields) && uc.selected_fields.length > 0 ? uc.selected_fields : up.map(f => f.name);
+      setConfig(prev => ({ ...prev, parsed_fields: up, selected_fields: prev.selected_fields?.length ? prev.selected_fields : sel }));
+    }
+  }, [mode, upstreamNode]);
+
   const parseSample = () => {
     const sample = config.input_sample.trim();
     if (!sample) {
@@ -557,7 +592,12 @@ export default function TransformDataDialog({
   };
 
   const handleSave = () => {
-    onSave(config);
+    if (mode === 'source') {
+      const sel = Array.isArray(config.selected_fields) ? config.selected_fields : [];
+      onSave({ ...config, parsed_fields: config.parsed_fields || [], output_fields: sel });
+    } else {
+      onSave(config);
+    }
   };
 
   // Build tree structure from flat fields
@@ -760,6 +800,7 @@ export default function TransformDataDialog({
       </Box>
 
       {/* Tabs */}
+      {mode === 'transform' && (
       <Box sx={{ borderBottom: '1px solid #3a3a5a', bgcolor: '#252540', px: 1 }}>
         <Tabs 
           value={activeTab} 
@@ -784,12 +825,62 @@ export default function TransformDataDialog({
           <Tab icon={<Code sx={{ fontSize: 14 }} />} iconPosition="start" label="Transformation" sx={{ gap: 0.5 }} />
         </Tabs>
       </Box>
+      )}
 
       {/* Content */}
       <Box sx={{ p: 2, flex: 1, overflowY: 'auto', '&::-webkit-scrollbar': { width: 6 }, '&::-webkit-scrollbar-track': { bgcolor: '#1a1a2e' }, '&::-webkit-scrollbar-thumb': { bgcolor: '#4a4a6a', borderRadius: 3, '&:hover': { bgcolor: '#6366f1' } } }}>
         {/* INPUT TAB */}
         {activeTab === 0 && (
-          <Box>
+          mode === 'transform' ? (
+            <Box sx={{ p: 2, bgcolor: '#252540', borderRadius: 2, border: '1px solid #3a3a5a' }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
+                <Box>
+                  <Typography sx={{ fontSize: 12, color: '#e2e8f0', fontWeight: 600 }}>Input Fields from Connected Upstream Component</Typography>
+                  <Typography sx={{ fontSize: 10.5, color: '#94a3b8' }}>{upstreamNode ? `Source: ${upstreamNode.config?.template_name || upstreamNode.type}` : 'No upstream component connected yet.'}</Typography>
+                </Box>
+                <Typography sx={{ fontSize: 10, color: '#8b5cf6', fontWeight: 600 }}>Selected: {config.selected_fields?.length || 0} / {(config.parsed_fields || []).length}</Typography>
+              </Box>
+              {(config.parsed_fields || []).length > 0 ? (
+                <>
+                  <Box sx={{ display: 'flex', gap: 1, mb: 1.5 }}>
+                    <Button size="small" onClick={() => setConfig({ ...config, selected_fields: config.parsed_fields.map((f: ParsedField) => f.name) })} sx={{ fontSize: 9, color: '#8b5cf6', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Select All</Button>
+                    <Button size="small" onClick={() => setConfig({ ...config, selected_fields: [] })} sx={{ fontSize: 9, color: '#7070a0', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Clear All</Button>
+                  </Box>
+                  <Box sx={{ maxHeight: 340, overflowY: 'auto', bgcolor: '#1a1a2e', borderRadius: 1.5, p: 1.5, border: '1px solid #3a3a5a' }}>
+                    {config.parsed_fields.map((f: ParsedField, idx: number) => {
+                      const checked = (config.selected_fields || []).includes(f.name);
+                      return (
+                        <Box key={idx} onClick={() => { const cur = config.selected_fields || []; setConfig({ ...config, selected_fields: checked ? cur.filter((x: string) => x !== f.name) : [...cur, f.name] }); }}
+                          sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1, py: 0.6, borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: 'rgba(139, 92, 246, 0.12)' } }}>
+                          <Box sx={{ width: 14, height: 14, borderRadius: 0.5, bgcolor: checked ? '#8b5cf6' : 'transparent', border: '1px solid', borderColor: checked ? '#8b5cf6' : '#5a5a7a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                            {checked && <Typography sx={{ fontSize: 9, color: '#fff' }}>?</Typography>}
+                          </Box>
+                          <Typography sx={{ fontSize: 11.5, color: '#e2e8f0', fontFamily: 'monospace', fontWeight: 500 }}>{f.name}</Typography>
+                          <Typography sx={{ fontSize: 9.5, color: '#7070a0', ml: 'auto' }}>{f.type}</Typography>
+                        </Box>
+                      );
+                    })}
+                  </Box>
+                </>
+              ) : (
+                <Box sx={{ p: 3, textAlign: 'center', bgcolor: '#1a1a2e', borderRadius: 1.5, border: '1px dashed #3a3a5a' }}>
+                  <Typography sx={{ fontSize: 12, color: '#94a3b8', mb: 0.5 }}>No input fields available yet.</Typography>
+                  <Typography sx={{ fontSize: 10.5, color: '#64748b' }}>Open the connected upstream source component and click "Parse Fields" first.</Typography>
+                </Box>
+              )}
+            </Box>
+          ) : (
+            <Box>
+            <Box sx={{ p: 1.5, mb: 2, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #3a3a5a', display: 'flex', gap: 1.5, alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <Box sx={{ flex: 2, minWidth: 220 }}>
+                <Typography sx={{ fontSize: 11, color: '#b0b0d0', mb: 0.5, fontWeight: 500 }}>File / Storage Connector <span style={{ color: '#ef4444' }}>*</span></Typography>
+                <ConnectorSelect value={config.connector_id || ''} categories={['file', 'storage']} onChange={(id) => setConfig({ ...config, connector_id: id })} sx={{ bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } }} />
+              </Box>
+              <Box sx={{ flex: 1, minWidth: 130 }}>
+                <Typography sx={{ fontSize: 11, color: '#b0b0d0', mb: 0.5, fontWeight: 500 }}>Max Records (0 = all)</Typography>
+                <TextField fullWidth size="small" type="number" value={config.max_records ?? 0} onChange={(e) => setConfig({ ...config, max_records: parseInt(e.target.value, 10) || 0 })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
+              </Box>
+            </Box>
             {/* Source Type */}
             <Box sx={{ display: 'flex', bgcolor: '#1a1a2e', borderRadius: 2, p: 0.5, mb: 2, border: '1px solid #3a3a5a' }}>
               {[
@@ -1060,6 +1151,7 @@ export default function TransformDataDialog({
               </>
             )}
           </Box>
+          )
         )}
 
         {/* TRANSFORMATION TAB */}
@@ -1235,6 +1327,36 @@ export default function TransformDataDialog({
                               }
                             }} sx={{ px: 1, py: 0.3, cursor: 'pointer', borderRadius: 0.5, '&:hover': { bgcolor: '#3a3a5a' } }}>
                               <Typography sx={{ fontSize: 9, color: '#fbbf24', fontFamily: 'monospace' }}>output.{mapping.target}</Typography>
+                            </Box>
+                          ))}
+                        </Box>
+                      )}
+                    </Box>
+
+                    {/* Variables */}
+                    <Box sx={{ borderTop: '1px solid #3a3a5a' }}>
+                      <Box onClick={() => setExpandedNodes(prev => ({ ...prev, variables: !prev.variables }))}
+                        sx={{ display: 'flex', alignItems: 'center', gap: 0.5, p: 0.75, cursor: 'pointer', bgcolor: '#252540', borderBottom: expandedNodes.variables ? '1px solid #3a3a5a' : 'none', '&:hover': { bgcolor: '#2a2a4a' } }}>
+                        <ChevronRight sx={{ fontSize: 14, color: '#7070a0', transform: expandedNodes.variables ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
+                        <DataObject sx={{ fontSize: 14, color: '#a855f7' }} />
+                        <Typography sx={{ fontSize: 10, color: '#b0b0d0', fontWeight: 500 }}>Variables</Typography>
+                      </Box>
+                      {expandedNodes.variables && (
+                        <Box sx={{ p: 0.5, maxHeight: 120, overflowY: 'auto', '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: '#4a4a6a', borderRadius: 2 } }}>
+                          {(flowVariables || []).length === 0 ? (
+                            <Typography sx={{ fontSize: 8, color: '#6060a0', p: 1 }}>No variables defined</Typography>
+                          ) : (flowVariables || []).map((v: FlowVariable, idx: number) => (
+                            <Box key={idx} onDoubleClick={() => {
+                              const textarea = document.querySelector('textarea[placeholder*="input"]') as HTMLTextAreaElement;
+                              if (textarea) {
+                                const start = textarea.selectionStart;
+                                const end = textarea.selectionEnd;
+                                const text = config.transformation_code || '';
+                                setConfig({ ...config, transformation_code: text.substring(0, start) + `vars.${v.name}` + text.substring(end) });
+                              }
+                            }} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1, py: 0.25, cursor: 'pointer', borderRadius: 0.5, '&:hover': { bgcolor: '#3a3a5a' } }}>
+                              <Typography sx={{ fontSize: 9, color: '#c084fc', fontFamily: 'monospace' }}>vars.{v.name}</Typography>
+                              <Typography sx={{ fontSize: 7.5, color: '#7070a0' }}>{v.type}</Typography>
                             </Box>
                           ))}
                         </Box>

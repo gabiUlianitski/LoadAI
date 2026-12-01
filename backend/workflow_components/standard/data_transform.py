@@ -44,7 +44,7 @@ def _fn_substring(val: Any, start: int, length: int | None = None) -> str:
     return s[py_start : py_start + max(0, int(length))]
 
 
-def _eval_expression(expr: str, in_row: Dict[str, Any], out_row: Dict[str, Any], idx: int) -> Any:
+def _eval_expression(expr: str, in_row: Dict[str, Any], out_row: Dict[str, Any], idx: int, flow_vars: Dict[str, Any] | None = None) -> Any:
     code = expr.strip().rstrip(";").strip()
     if not code:
         return None
@@ -53,6 +53,7 @@ def _eval_expression(expr: str, in_row: Dict[str, Any], out_row: Dict[str, Any],
         "input": _DotDict(in_row),
         "row": _DotDict(in_row),
         "output": _DotDict(out_row),
+        "vars": _DotDict(flow_vars or {}),
         "index": idx,
         "substring": _fn_substring,
         "substr": _fn_substring,
@@ -79,7 +80,7 @@ def _eval_expression(expr: str, in_row: Dict[str, Any], out_row: Dict[str, Any],
 
 
 def _apply_transformation_code(
-    code: str, in_row: Dict[str, Any], out_row: Dict[str, Any], idx: int
+    code: str, in_row: Dict[str, Any], out_row: Dict[str, Any], idx: int, flow_vars: Dict[str, Any] | None = None
 ) -> List[str]:
     applied: List[str] = []
     if not code or not code.strip():
@@ -94,7 +95,7 @@ def _apply_transformation_code(
         if not m:
             continue
         target_field, rhs = m.group(1), m.group(2)
-        out_row[target_field] = _eval_expression(rhs, in_row, out_row, idx)
+        out_row[target_field] = _eval_expression(rhs, in_row, out_row, idx, flow_vars)
         applied.append(f"{target_field} = {rhs}")
     return applied
 
@@ -144,6 +145,7 @@ class DataTransformComponent(BaseComponent):
         blocks = config.get("transformation_blocks") or []
         selected = config.get("selected_fields") or []
         transform_code = str(config.get("transformation_code") or "")
+        flow_vars = raw.get("_flow_variables") if isinstance(raw, dict) and isinstance(raw.get("_flow_variables"), dict) else {}
 
         if not mappings and blocks:
             for b in blocks:
@@ -175,7 +177,7 @@ class DataTransformComponent(BaseComponent):
                 out_row = dict(row)
 
             if transform_code.strip():
-                applied = _apply_transformation_code(transform_code, row, out_row, idx)
+                applied = _apply_transformation_code(transform_code, row, out_row, idx, flow_vars)
                 if idx == 0:
                     code_rules_logged = applied
 

@@ -26,6 +26,7 @@ import {
 import { Close as CloseIcon, Save as SaveIcon, Refresh, Delete } from '@mui/icons-material';
 import { ComponentConfig, ConfigField } from './types';
 import { getComponent } from './index';
+import { StartScheduleTab } from './StartScheduleTab';
 
 interface ComponentConfigPanelProps {
   componentType: string;
@@ -645,6 +646,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
             
             {/* Special rendering for internal API tab */}
             {tab.id === 'internal' && renderInternalApiSelector()}
+            {tab.id === 'schedule' && componentType === 'trigger-manual' && <StartScheduleTab config={config} setConfig={setConfig} selectMenuProps={selectMenuProps} />}
           </Box>
         ))}
       </Box>
