@@ -13,9 +13,23 @@ class WebhookTrigger(BaseComponent):
     category = "trigger"
     name = "Webhook Trigger"
     description = "HTTP webhook endpoint"
-    icon = "🔗"
-    
+    icon = "\U0001f517"
+
     config_fields = [
+        ConfigField(
+            name="api_slug",
+            label="API Endpoint Slug",
+            type=FieldType.TEXT,
+            placeholder="e.g. ingest-orders (auto-generated if empty)",
+            help_text="Custom path suffix under /custom-apis/hooks/<slug>",
+        ),
+        ConfigField(
+            name="webhook_url",
+            label="Webhook Endpoint URL",
+            type=FieldType.TEXT,
+            placeholder="Click Create / Update API above to generate URL",
+            help_text="Send HTTP requests to this URL to trigger the workflow",
+        ),
         ConfigField(
             name="payload_schema",
             label="Payload Schema (JSON)",
@@ -51,23 +65,17 @@ class WebhookTrigger(BaseComponent):
             default="POST only",
         ),
     ]
-    
+
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
         """Webhook trigger receives and validates incoming data"""
-        # In real execution, inputs would come from the HTTP request
+        payload = inputs.get("payload", inputs) if isinstance(inputs, dict) else inputs
+        records = payload if isinstance(payload, list) else ([payload] if isinstance(payload, dict) and payload else [])
         return ExecutionResult(
             success=True,
             data={
-                "payload": inputs,
+                "payload": payload,
+                "records": records,
                 "auth_type": config.get("auth_type", "None"),
             },
-            logs=["Webhook received and validated"]
+            logs=[f"Webhook received ({len(records)} record(s))"]
         )
-
-
-
-
-
-
-
-

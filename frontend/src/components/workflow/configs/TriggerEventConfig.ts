@@ -4,47 +4,67 @@ export const TriggerEventConfig: ComponentConfig = {
   type: 'trigger-event',
   category: 'trigger',
   name: 'Event Trigger',
-  description: 'Platform events (Gmail, Slack, 2000+ apps)',
-  icon: '📨',
+  description: 'Watch folders, database tables, or registered connectors for new events',
+  icon: '\ud83d\udce8',
   fields: [
     {
       name: 'platform',
-      label: 'Platform',
+      label: 'Event Source',
       type: 'select',
       options: [
-        'Gmail (New Email)',
-        'Slack (New Message)',
-        'Google Calendar (New Event)',
-        'GitHub (New Issue/PR)',
-        'Shopify (New Order)',
-        'Stripe (Payment Event)',
-        'HubSpot (New Contact)',
-        'Notion (Page Updated)',
+        'Local Folder (New File)',
+        'Database Table (New / Updated Row)',
+        'Registered Connector Event',
+        'Gmail / IMAP (New Email)',
+        'Slack / Webhook Stream',
       ],
+      default: 'Local Folder (New File)',
       required: true,
     },
     {
-      name: 'event_filter',
-      label: 'Event Filter',
+      name: 'connector_id',
+      label: 'Connector',
       type: 'text',
-      placeholder: "subject contains 'urgent'",
-      helpText: 'Optional filter expression to match specific events',
+      placeholder: 'Select or enter Connector ID',
+      helpText: 'Registered connector for this event source',
+    },
+    {
+      name: 'watch_target',
+      label: 'Folder Path',
+      type: 'text',
+      placeholder: 'C:\\python\\LoadAI\\uploads',
+      helpText: 'Target location to watch for new events',
+      required: true,
+    },
+    {
+      name: 'cursor_field',
+      label: 'Watermark / Cursor Field',
+      type: 'text',
+      default: 'mtime',
+      placeholder: 'mtime',
+      helpText: 'Tracks last processed item so each event runs once',
+    },
+    {
+      name: 'event_filter',
+      label: 'File Pattern Filter',
+      type: 'text',
+      placeholder: '*.pdf',
+      helpText: 'Optional filter to match specific events',
     },
     {
       name: 'polling_interval',
       label: 'Polling Interval',
       type: 'select',
-      options: ['1 minute', '5 minutes', '15 minutes', '1 hour'],
+      options: ['30 seconds', '1 minute', '5 minutes', '15 minutes', '1 hour'],
       default: '5 minutes',
-      helpText: 'How often to check for new events (if not real-time)',
+      helpText: 'How often the background watcher checks for new events',
+    },
+    {
+      name: 'is_enabled',
+      label: 'Enable Background Event Watcher',
+      type: 'boolean',
+      default: true,
+      helpText: 'Automatically poll for new events when this workflow is saved',
     },
   ],
 };
-
-
-
-
-
-
-
-

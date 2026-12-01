@@ -144,6 +144,51 @@ export default function ApiBuilderPage() {
     }
   };
 
+  const [copiedMsg, setCopiedMsg] = useState<string | null>(null);
+
+  const handleCopyApiCall = (api: any) => {
+    const fullUrl = `${API_BASE_URL}${api.endpoint}`;
+    const method = (api.method || 'GET').toUpperCase();
+    let parsedParams: Record<string, any> = {};
+    try {
+      parsedParams = typeof api.params === 'string' ? JSON.parse(api.params) : (api.params || {});
+    } catch {
+      parsedParams = {};
+    }
+
+    const headers: string[] = [];
+    if (method !== 'GET') {
+      headers.push('-H "Content-Type: application/json"');
+    }
+    if (parsedParams.auth_type === 'API Key (Header)' && parsedParams.auth_secret) {
+      headers.push(`-H "${parsedParams.auth_header || 'X-API-Key'}: ${parsedParams.auth_secret}"`);
+    } else if (parsedParams.auth_type === 'Bearer Token' && parsedParams.auth_secret) {
+      headers.push(`-H "Authorization: Bearer ${parsedParams.auth_secret}"`);
+    }
+
+    let bodyPart = '';
+    if (method !== 'GET') {
+      let sampleBody = '{"order_id": "123", "amount": 99.5}';
+      if (parsedParams.payload_schema) {
+        try {
+          const schemaObj = typeof parsedParams.payload_schema === 'string'
+            ? JSON.parse(parsedParams.payload_schema)
+            : parsedParams.payload_schema;
+          sampleBody = JSON.stringify(schemaObj);
+        } catch {
+          sampleBody = String(parsedParams.payload_schema);
+        }
+      }
+      bodyPart = ` -d '${sampleBody}'`;
+    }
+
+    const headerStr = headers.length ? ' ' + headers.join(' ') : '';
+    const curlCmd = `curl -X ${method} "${fullUrl}"${headerStr}${bodyPart}`;
+    navigator.clipboard.writeText(curlCmd);
+    setCopiedMsg(`Copied ${method} ${fullUrl} call to clipboard`);
+    setTimeout(() => setCopiedMsg(null), 3500);
+  };
+
   const handleDelete = async (apiKey: string) => {
     if (!confirm(`האם למחוק את ה-API "${apiKey}"?`)) return;
     
@@ -370,7 +415,7 @@ export default function ApiBuilderPage() {
                   </IconButton>
                   <IconButton 
                                 size="small"
-                    onClick={() => navigator.clipboard.writeText(api.api_key)}
+                    onClick={() => handleCopyApiCall(api)}
                     title="העתק מפתח"
                   >
                     <ContentCopy fontSize="small" />

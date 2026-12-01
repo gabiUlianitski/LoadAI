@@ -634,3 +634,380 @@ async def generate_api_request(api_key: str):
         }
     finally:
         await conn.close()
+
+
+from fastapi import Request
+
+def _unwrap_json(val):
+    while isinstance(val, str):
+        try:
+            val = json.loads(val)
+        except Exception:
+            break
+    return val
+
+
+async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any) -> Dict[str, Any]:
+    """Execute a saved workflow graph on the server starting from its trigger node."""
+    from workflow_components import get_component
+
+    row = await conn.fetchrow(
+        "SELECT id, flow_name, states, edges FROM flw_state_machine WHERE id = $1",
+        flow_id
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail=f"Target flow {flow_id} not found")
+
+    states = _unwrap_json(row["states"]) or []
+    edges = _unwrap_json(row["edges"]) or []
+
+    nodes_by_id = {n["id"]: n for n in states if isinstance(n, dict) and "id" in n}
+    adj: Dict[str, list] = {nid: [] for nid in nodes_by_id}
+    in_deg: Dict[str, int] = {nid: 0 for nid in nodes_by_id}
+
+    for edge in edges:
+        if not isinstance(edge, dict):
+            continue
+        src = edge.get("source")
+        tgt = edge.get("target")
+        if src in nodes_by_id and tgt in nodes_by_id:
+            adj[src].append(tgt)
+            in_deg[tgt] += 1
+
+    queue = [nid for nid, deg in in_deg.items() if deg == 0]
+    order = []
+    while queue:
+        curr = queue.pop(0)
+        order.append(curr)
+        for nxt in adj.get(curr, []):
+            in_deg[nxt] -= 1
+            if in_deg[nxt] == 0:
+                queue.append(nxt)
+    for nid in nodes_by_id:
+        if nid not in order:
+            order.append(nid)
+
+    node_outputs: Dict[str, Any] = {}
+    step_results = []
+
+    for nid in order:
+        node = nodes_by_id[nid]
+        data = node.get("data") or {}
+        comp_type = data.get("nodeType") or node.get("type")
+        cfg = data.get("config") or {}
+
+        upstream_ids = [
+            e.get("source") for e in edges
+            if isinstance(e, dict) and e.get("target") == nid and e.get("source") in node_outputs
+        ]
+
+        if comp_type == "trigger-webhook":
+            inputs = {"payload": initial_payload}
+        elif upstream_ids:
+            merged: Dict[str, Any] = {}
+            records = []
+            for uid in upstream_ids:
+                out = node_outputs[uid]
+                if isinstance(out, dict):
+                    merged.update(out)
+                    if isinstance(out.get("records"), list):
+                        records.extend(out["records"])
+                    elif isinstance(out.get("data"), list):
+                        records.extend(out["data"])
+                    elif isinstance(out.get("payload"), dict):
+                        records.append(out["payload"])
+                elif isinstance(out, list):
+                    records.extend(out)
+            if records and "records" not in merged:
+                merged["records"] = records
+            inputs = merged
+        else:
+            inputs = {"payload": initial_payload}
+
+        comp_cls = get_component(comp_type)
+        if not comp_cls:
+            step_results.append({"node_id": nid, "type": comp_type, "skipped": True})
+            continue
+
+        comp = comp_cls()
+        res = await comp.execute(inputs, cfg)
+        node_outputs[nid] = res.data
+        step_results.append({
+            "node_id": nid,
+            "type": comp_type,
+            "success": res.success,
+            "error": res.error,
+            "logs": res.logs,
+        })
+        if not res.success:
+            return {
+                "success": False,
+                "flow_id": flow_id,
+                "flow_name": row["flow_name"],
+                "failed_node": nid,
+                "error": res.error,
+                "steps": step_results,
+            }
+
+    return {
+        "success": True,
+        "flow_id": flow_id,
+        "flow_name": row["flow_name"],
+        "steps_executed": len(step_results),
+        "steps": step_results,
+    }
+
+
+@router.api_route("/hooks/{hook_slug}", methods=["GET", "POST", "PUT"])
+async def invoke_webhook_hook(hook_slug: str, request: Request):
+    """Receive an incoming HTTP webhook request and execute the linked workflow."""
+    endpoint_path = f"/custom-apis/hooks/{hook_slug}"
+    conn = await get_connection()
+    try:
+        api = await conn.fetchrow("""
+            SELECT api_key, name, method, params, is_active
+            FROM flw_api_registry
+            WHERE endpoint = $1 AND is_active = true
+        """, endpoint_path)
+
+        if not api:
+            raise HTTPException(status_code=404, detail=f"Active webhook '{hook_slug}' not found")
+
+        params = _unwrap_json(api["params"]) or {}
+        allowed = params.get("allowed_methods", "POST only")
+        req_method = request.method.upper()
+        if allowed == "POST only" and req_method != "POST":
+            raise HTTPException(status_code=405, detail="Method not allowed (POST only)")
+        if allowed == "POST and GET" and req_method not in ("POST", "GET"):
+            raise HTTPException(status_code=405, detail="Method not allowed (POST and GET only)")
+
+        auth_type = params.get("auth_type", "None")
+        auth_secret = str(params.get("auth_secret") or "")
+        if auth_type == "API Key (Header)" and auth_secret:
+            header_name = params.get("auth_header") or "X-API-Key"
+            if request.headers.get(header_name, "") != auth_secret:
+                raise HTTPException(status_code=401, detail="Invalid API key")
+        elif auth_type == "Bearer Token" and auth_secret:
+            if request.headers.get("Authorization", "") != f"Bearer {auth_secret}":
+                raise HTTPException(status_code=401, detail="Invalid Bearer token")
+
+        payload: Any = {}
+        if req_method in ("POST", "PUT"):
+            try:
+                payload = await request.json()
+            except Exception:
+                payload = dict(request.query_params)
+        else:
+            payload = dict(request.query_params)
+
+        flow_id = params.get("flow_id")
+        if not flow_id:
+            raise HTTPException(status_code=400, detail="Webhook is not linked to a flow_id")
+
+        return await _execute_flow_by_id(conn, int(flow_id), payload)
+    finally:
+        await conn.close()
+
+
+class WebhookRegisterRequest(BaseModel):
+    flow_id: Optional[int] = None
+    flow_name: Optional[str] = None
+    api_slug: Optional[str] = None
+    payload_schema: Optional[str] = None
+    auth_type: str = "None"
+    auth_header: Optional[str] = None
+    auth_secret: Optional[str] = None
+    allowed_methods: str = "POST only"
+
+
+@router.post("/register-webhook")
+async def register_webhook_api(req: WebhookRegisterRequest):
+    """Create or update a Webhook API in flw_api_registry and return all populated config fields."""
+    import re, secrets
+    conn = await get_connection()
+    try:
+        flow_id = req.flow_id
+        flow_name = req.flow_name
+        if not flow_id:
+            latest = await conn.fetchrow("SELECT id, flow_name FROM flw_state_machine ORDER BY updated_at DESC NULLS LAST, id DESC LIMIT 1")
+            if latest:
+                flow_id = latest["id"]
+                flow_name = flow_name or latest["flow_name"]
+
+        raw_slug = (req.api_slug or "").strip()
+        if raw_slug:
+            slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw_slug).strip("-")
+        elif flow_id:
+            slug = f"flow_{flow_id}"
+        else:
+            slug = f"hook_{secrets.token_hex(3)}"
+
+        api_key = f"webhook_flow_{flow_id}" if flow_id else f"webhook_{slug}"
+        endpoint = f"/custom-apis/hooks/{slug}"
+        full_url = f"{API_BASE_URL}{endpoint}"
+        method = "GET" if req.allowed_methods == "POST and GET" else "POST"
+
+        auth_header = (req.auth_header or "").strip() or ("X-API-Key" if req.auth_type == "API Key (Header)" else "")
+        auth_secret = (req.auth_secret or "").strip()
+        if req.auth_type in ("API Key (Header)", "Bearer Token", "HMAC Signature") and not auth_secret:
+            auth_secret = f"whsec_{secrets.token_hex(12)}"
+
+        display_name = f"{flow_name or slug} (Webhook)"
+        params_payload = {
+            "flow_id": flow_id,
+            "slug": slug,
+            "auth_type": req.auth_type,
+            "auth_header": auth_header,
+            "auth_secret": auth_secret,
+            "allowed_methods": req.allowed_methods,
+            "payload_schema": req.payload_schema or "{}",
+        }
+        response_example = json.dumps({"success": True, "flow_id": flow_id, "steps_executed": 1}, indent=2)
+
+        existing = await conn.fetchrow("SELECT id FROM flw_api_registry WHERE api_key = $1", api_key)
+        if existing:
+            await conn.execute("""
+                UPDATE flw_api_registry
+                SET name = $1, method = $2, endpoint = $3, description = $4,
+                    api_group = 'webhooks', params = $5, response_example = $6,
+                    is_active = true, updated_at = CURRENT_TIMESTAMP
+                WHERE api_key = $7
+            """, display_name, method, endpoint, f"Webhook trigger endpoint for {flow_name or slug}",
+                 json.dumps(params_payload), response_example, api_key)
+        else:
+            await conn.execute("""
+                INSERT INTO flw_api_registry (
+                    api_key, name, method, endpoint, description,
+                    api_group, params, response_example, is_active, file_path
+                )
+                VALUES ($1, $2, $3, $4, $5, 'webhooks', $6, $7, true, 'webhook')
+            """, api_key, display_name, method, endpoint, f"Webhook trigger endpoint for {flow_name or slug}",
+                 json.dumps(params_payload), response_example)
+
+        return {
+            "success": True,
+            "api_key": api_key,
+            "api_slug": slug,
+            "webhook_url": full_url,
+            "auth_header": auth_header,
+            "auth_secret": auth_secret,
+            "flow_id": flow_id,
+        }
+    finally:
+        await conn.close()
+
+
+class EventPollRequest(BaseModel):
+    flow_id: Optional[int] = None
+    platform: str = "Local Folder (New File)"
+    connector_id: Optional[str] = None
+    watch_target: str
+    cursor_field: Optional[str] = "id"
+    event_filter: Optional[str] = ""
+    run_workflow: bool = True
+
+
+@router.post("/poll-event")
+async def poll_event_source(req: EventPollRequest):
+    """Poll a local folder or database table for new events since last cursor, and optionally trigger the flow."""
+    import glob, os
+    conn = await get_connection()
+    try:
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS flw_event_triggers (
+                id SERIAL PRIMARY KEY,
+                flow_id INTEGER UNIQUE NOT NULL,
+                flow_name VARCHAR(255),
+                platform VARCHAR(100),
+                connector_id VARCHAR(100),
+                watch_target TEXT,
+                cursor_field VARCHAR(100) DEFAULT 'id',
+                last_cursor_value TEXT,
+                event_filter TEXT,
+                polling_interval VARCHAR(50) DEFAULT '5 minutes',
+                is_enabled BOOLEAN DEFAULT TRUE,
+                last_polled_at TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+
+        last_cursor = None
+        if req.flow_id:
+            row = await conn.fetchrow("SELECT last_cursor_value FROM flw_event_triggers WHERE flow_id = $1", req.flow_id)
+            if row:
+                last_cursor = row["last_cursor_value"]
+
+        new_records = []
+        new_cursor = last_cursor
+
+        if req.platform.startswith("Local Folder"):
+            target_dir = req.watch_target.strip()
+            if not os.path.isdir(target_dir):
+                raise HTTPException(status_code=400, detail=f"Directory not found: {target_dir}")
+            pattern = (req.event_filter or "*").strip() or "*"
+            files = sorted(glob.glob(os.path.join(target_dir, pattern)), key=os.path.getmtime)
+            last_mtime = float(last_cursor) if last_cursor else 0.0
+            max_mtime = last_mtime
+            for fpath in files:
+                if not os.path.isfile(fpath):
+                    continue
+                mtime = os.path.getmtime(fpath)
+                if mtime > last_mtime:
+                    new_records.append({
+                        "file_path": fpath,
+                        "file_name": os.path.basename(fpath),
+                        "size_bytes": os.path.getsize(fpath),
+                        "modified_at": mtime,
+                    })
+                    if mtime > max_mtime:
+                        max_mtime = mtime
+            if new_records:
+                new_cursor = str(max_mtime)
+
+        elif req.platform.startswith("Database Table"):
+            table_name = req.watch_target.strip()
+            if not all(c.isalnum() or c in "._" for c in table_name):
+                raise HTTPException(status_code=400, detail="Invalid table name")
+            cursor_col = (req.cursor_field or "id").strip()
+            if not all(c.isalnum() or c == "_" for c in cursor_col):
+                raise HTTPException(status_code=400, detail="Invalid cursor column")
+
+            where_clauses = []
+            params = []
+            if last_cursor is not None and last_cursor != "":
+                params.append(int(last_cursor) if last_cursor.isdigit() else last_cursor)
+                where_clauses.append(f"{cursor_col} > $1")
+            if req.event_filter and req.event_filter.strip():
+                where_clauses.append(f"({req.event_filter.strip()})")
+
+            where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+            query = f"SELECT * FROM {table_name} {where_sql} ORDER BY {cursor_col} ASC LIMIT 50"
+            rows = await conn.fetch(query, *params)
+            for r in rows:
+                rec = {k: (str(v) if not isinstance(v, (int, float, bool, type(None))) else v) for k, v in dict(r).items()}
+                new_records.append(rec)
+            if new_records and cursor_col in new_records[-1]:
+                new_cursor = str(new_records[-1][cursor_col])
+        else:
+            new_records = [{"source": req.platform, "target": req.watch_target, "filter": req.event_filter}]
+
+        if req.flow_id and new_records:
+            await conn.execute("""
+                UPDATE flw_event_triggers
+                SET last_cursor_value = $1, last_polled_at = CURRENT_TIMESTAMP
+                WHERE flow_id = $2
+            """, new_cursor, req.flow_id)
+
+        exec_result = None
+        if req.run_workflow and req.flow_id and new_records:
+            exec_result = await _execute_flow_by_id(conn, int(req.flow_id), {"records": new_records})
+
+        return {
+            "success": True,
+            "new_events_count": len(new_records),
+            "new_cursor": new_cursor,
+            "records": new_records[:10],
+            "workflow_execution": exec_result,
+        }
+    finally:
+        await conn.close()

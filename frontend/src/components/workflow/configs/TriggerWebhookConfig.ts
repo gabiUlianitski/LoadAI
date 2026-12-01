@@ -5,8 +5,22 @@ export const TriggerWebhookConfig: ComponentConfig = {
   category: 'trigger',
   name: 'Webhook Trigger',
   description: 'HTTP webhook endpoint',
-  icon: '🔗',
+  icon: '\ud83d\udd17',
   fields: [
+    {
+      name: 'api_slug',
+      label: 'API Endpoint Slug',
+      type: 'text',
+      placeholder: 'e.g. ingest-orders (auto-generated if empty)',
+      helpText: 'Custom path suffix under /custom-apis/hooks/<slug>',
+    },
+    {
+      name: 'webhook_url',
+      label: 'Webhook Endpoint URL',
+      type: 'text',
+      placeholder: 'Click Create / Update API above to generate URL',
+      helpText: 'Send HTTP requests to this URL to trigger the workflow',
+    },
     {
       name: 'payload_schema',
       label: 'Payload Schema (JSON)',
@@ -43,11 +57,3 @@ export const TriggerWebhookConfig: ComponentConfig = {
     },
   ],
 };
-
-
-
-
-
-
-
-

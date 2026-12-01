@@ -229,6 +229,113 @@ function ApiRequestDialog({
     setExternalOutputMappings(updated);
   };
 
+  const [creatingWebhookApi, setCreatingWebhookApi] = useState(false);
+  const [webhookApiMsg, setWebhookApiMsg] = useState<string | null>(null);
+  const [pollingEvent, setPollingEvent] = useState(false);
+  const [eventPollMsg, setEventPollMsg] = useState<string | null>(null);
+  const [eventTables, setEventTables] = useState<any[]>([]);
+  const [loadingEventTables, setLoadingEventTables] = useState(false);
+
+  useEffect(() => {
+    if (component.type !== 'trigger-event') return;
+    if (!(config.platform || '').startsWith('Database Table') || !config.connector_id) {
+      setEventTables([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingEventTables(true);
+    connectorsApi.list(['db', 'rdb']).then(async (list) => {
+      const connObj = list.find((c) => c.id === config.connector_id);
+      if (!connObj) return;
+      const res = await connectorsApi.discover({
+        provider: connObj.provider,
+        connector_id: connObj.id,
+        config: connObj.config || {},
+      });
+      if (!cancelled) {
+        setEventTables(res.tables || []);
+      }
+    }).catch(() => {
+      if (!cancelled) setEventTables([]);
+    }).finally(() => {
+      if (!cancelled) setLoadingEventTables(false);
+    });
+    return () => { cancelled = true; };
+  }, [component.type, config.platform, config.connector_id]);
+
+  const handleTestPollEvent = async () => {
+    if (!config.watch_target) {
+      setEventPollMsg('Error: Please enter a target path, table, or channel first.');
+      return;
+    }
+    setPollingEvent(true);
+    setEventPollMsg(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/custom-apis/poll-event`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          flow_id: config.flow_id || null,
+          platform: config.platform || 'Local Folder (New File)',
+          connector_id: config.connector_id || '',
+          watch_target: config.watch_target,
+          cursor_field: config.cursor_field || 'mtime',
+          event_filter: config.event_filter || '',
+          run_workflow: true,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setEventPollMsg(`Found ${data.new_events_count} new event(s)${data.new_cursor ? ` (cursor: ${data.new_cursor})` : ''}`);
+      } else {
+        setEventPollMsg(`Error: ${data.detail || 'Poll failed'}`);
+      }
+    } catch (err: any) {
+      setEventPollMsg(`Error: ${err?.message || 'Network error'}`);
+    } finally {
+      setPollingEvent(false);
+    }
+  };
+
+  const handleCreateWebhookApi = async () => {
+    setCreatingWebhookApi(true);
+    setWebhookApiMsg(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/custom-apis/register-webhook`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          flow_id: config.flow_id || null,
+          flow_name: config.flow_name || null,
+          api_slug: config.api_slug || '',
+          payload_schema: config.payload_schema || '',
+          auth_type: config.auth_type || 'None',
+          auth_header: config.auth_header || '',
+          auth_secret: config.auth_secret || '',
+          allowed_methods: config.allowed_methods || 'POST only',
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setConfig((prev: Record<string, any>) => ({
+          ...prev,
+          api_slug: data.api_slug,
+          webhook_url: data.webhook_url,
+          auth_header: data.auth_header || prev.auth_header,
+          auth_secret: data.auth_secret || prev.auth_secret,
+          flow_id: data.flow_id || prev.flow_id,
+        }));
+        setWebhookApiMsg(`Registered in API Registry: ${data.webhook_url}`);
+      } else {
+        setWebhookApiMsg(`Error: ${data.detail || 'Failed to register API'}`);
+      }
+    } catch (err: any) {
+      setWebhookApiMsg(`Error: ${err?.message || 'Network error'}`);
+    } finally {
+      setCreatingWebhookApi(false);
+    }
+  };
+
   // Test external API and extract response fields
   const testExternalApi = async () => {
     if (!config.url) {
@@ -968,12 +1075,110 @@ function ApiRequestDialog({
                   },
                 }}
               />
-            ) : (component.fields || []).map((field: any) => (
+            ) : (component.fields || [])
+              .filter((f: any) => {
+                if (component.type !== 'trigger-event') return true;
+                const src = config.platform || 'Local Folder (New File)';
+                if (f.name === 'connector_id') return src !== 'Local Folder (New File)';
+                return true;
+              })
+              .map((rawField: any) => {
+                let field = rawField;
+                if (component.type === 'trigger-event') {
+                  const src = config.platform || 'Local Folder (New File)';
+                  if (src === 'Local Folder (New File)') {
+                    if (rawField.name === 'watch_target') field = { ...rawField, label: 'Folder Path', placeholder: 'e.g. C:\\python\\LoadAI\\uploads', helpText: 'Local or shared directory path to watch for incoming files' };
+                    if (rawField.name === 'cursor_field') field = { ...rawField, label: 'File Timestamp Field', placeholder: 'mtime', helpText: 'Uses file modified time (mtime) to process each new file once' };
+                    if (rawField.name === 'event_filter') field = { ...rawField, label: 'File Pattern Filter', placeholder: 'e.g. *.pdf or *.csv', helpText: 'Glob pattern to match specific file extensions' };
+                  } else if (src === 'Database Table (New / Updated Row)') {
+                    if (rawField.name === 'connector_id') field = { ...rawField, label: 'Database Connector', placeholder: 'Enter PostgreSQL / Oracle Connector ID', helpText: 'Registered database connection to query' };
+                    if (rawField.name === 'watch_target') field = { ...rawField, label: 'Table Name (schema.table)', placeholder: 'e.g. public.orders', helpText: 'Database table to poll for new or updated rows' };
+                    if (rawField.name === 'cursor_field') field = { ...rawField, label: 'Watermark / Cursor Column', placeholder: 'e.g. id or updated_at', helpText: 'Monotonically increasing ID or timestamp column' };
+                    if (rawField.name === 'event_filter') field = { ...rawField, label: 'SQL WHERE Filter', placeholder: "e.g. status = 'NEW'", helpText: 'Optional SQL condition to filter rows' };
+                  } else {
+                    if (rawField.name === 'connector_id') field = { ...rawField, label: 'Registered Connector', placeholder: 'Enter Connector ID', helpText: 'Select the connector configured in Connectors' };
+                    if (rawField.name === 'watch_target') field = { ...rawField, label: 'Mailbox / Channel / Topic', placeholder: 'e.g. INBOX or #orders', helpText: 'Specific folder, channel, or stream to monitor' };
+                    if (rawField.name === 'cursor_field') field = { ...rawField, label: 'Event Cursor / ID Field', placeholder: 'e.g. message_id or timestamp', helpText: 'Field used to deduplicate processed events' };
+                    if (rawField.name === 'event_filter') field = { ...rawField, label: 'Event Filter Expression', placeholder: "e.g. subject contains 'urgent'", helpText: 'Optional filter expression to match specific events' };
+                  }
+                }
+                return (
               <Box key={field.name} sx={{ mb: 2.5 }}>
+                {component.type === 'trigger-event' && field.name === 'platform' && (
+                  <Box sx={{ mb: 2.5, p: 1.75, bgcolor: '#262642', borderRadius: 1.5, border: '1px solid #4c4c7a' }}>
+                    <Button fullWidth variant="contained" onClick={handleTestPollEvent} disabled={pollingEvent}
+                      sx={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', fontWeight: 600, textTransform: 'none' }}>
+                      {pollingEvent ? 'Polling Event Source...' : 'Test / Poll Now'}
+                    </Button>
+                    {eventPollMsg && (
+                      <Typography sx={{ mt: 1, fontSize: 11.5, color: eventPollMsg.startsWith('Error') ? '#f87171' : '#34d399', wordBreak: 'break-all' }}>
+                        {eventPollMsg}
+                      </Typography>
+                    )}
+                  </Box>
+                )}
+                {component.type === 'trigger-webhook' && field.name === 'api_slug' && (
+                  <Box sx={{ mb: 2.5, p: 1.75, bgcolor: '#262642', borderRadius: 1.5, border: '1px solid #4c4c7a' }}>
+                    <Button fullWidth variant="contained" onClick={handleCreateWebhookApi} disabled={creatingWebhookApi}
+                      sx={{ background: 'linear-gradient(135deg, #10b981, #059669)', fontWeight: 600, textTransform: 'none' }}>
+                      {creatingWebhookApi ? 'Creating API...' : 'Create / Update API in Registry'}
+                    </Button>
+                    {webhookApiMsg && (
+                      <Typography sx={{ mt: 1, fontSize: 11.5, color: webhookApiMsg.startsWith('Error') ? '#f87171' : '#34d399', wordBreak: 'break-all' }}>
+                        {webhookApiMsg}
+                      </Typography>
+                    )}
+                  </Box>
+                )}
                 <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.5, fontWeight: 500 }}>
                   {field.label} {field.required && <span style={{ color: '#ef4444' }}>*</span>}
                 </Typography>
-                {field.type === 'linked-connector' ? (
+                {component.type === 'trigger-event' && field.name === 'connector_id' ? (
+                  <ConnectorSelect
+                    value={config.connector_id || ''}
+                    categories={(config.platform || '').startsWith('Database Table') ? ['db', 'rdb'] : ['db', 'rdb', 'file', 'storage']}
+                    onChange={(val) => setConfig({ ...config, connector_id: val, watch_target: '', cursor_field: 'id' })}
+                    sx={inputSx}
+                  />
+                ) : component.type === 'trigger-event' && field.name === 'watch_target' && (config.platform || '').startsWith('Database Table') ? (
+                  <FormControl fullWidth size="small" sx={inputSx}>
+                    <Select
+                      value={config.watch_target || ''}
+                      displayEmpty
+                      onChange={(e) => {
+                        const tblName = e.target.value;
+                        const tblObj = eventTables.find((t: any) => t.name === tblName);
+                        const defaultCursor = tblObj?.primary_key?.[0] || tblObj?.columns?.[0]?.name || 'id';
+                        setConfig({ ...config, watch_target: tblName, cursor_field: defaultCursor });
+                      }}
+                      MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0', maxHeight: 300 } } }}
+                    >
+                      <MenuItem value="" disabled>
+                        <em>{!config.connector_id ? 'Select a Database Connector first...' : loadingEventTables ? 'Loading tables...' : eventTables.length === 0 ? 'No tables found' : 'Select a table...'}</em>
+                      </MenuItem>
+                      {eventTables.map((t: any) => (
+                        <MenuItem key={t.name} value={t.name}>
+                          {t.name} ({t.kind})
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                ) : component.type === 'trigger-event' && field.name === 'cursor_field' && (config.platform || '').startsWith('Database Table') && eventTables.some((t: any) => t.name === config.watch_target) ? (
+                  <FormControl fullWidth size="small" sx={inputSx}>
+                    <Select
+                      value={config.cursor_field || ''}
+                      displayEmpty
+                      onChange={(e) => setConfig({ ...config, cursor_field: e.target.value })}
+                      MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0', maxHeight: 300 } } }}
+                    >
+                      {(eventTables.find((t: any) => t.name === config.watch_target)?.columns || []).map((col: any) => (
+                        <MenuItem key={col.name} value={col.name}>
+                          {col.name} ({col.type})
+                        </MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
+                ) : field.type === 'linked-connector' ? (
                   (() => {
                     const side: LinkedNodeSide = field.linkedNode || 'input';
                     const linked = linkedNodes[side];
@@ -1355,7 +1560,8 @@ function ApiRequestDialog({
                   </Typography>
                 )}
               </Box>
-            ))}
+                );
+              })}
             </>)}
           </Box>
         )}

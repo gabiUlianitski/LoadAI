@@ -7,7 +7,6 @@ import { ComponentConfig, ComponentCategory } from './types';
 
 // Import all component configs
 import { TriggerManualConfig } from './configs/TriggerManualConfig';
-import { TriggerScheduleConfig } from './configs/TriggerScheduleConfig';
 import { TriggerWebhookConfig } from './configs/TriggerWebhookConfig';
 import { TriggerEventConfig } from './configs/TriggerEventConfig';
 import { ApiRequestConfig } from './configs/ApiRequestConfig';
@@ -52,7 +51,6 @@ import { FileTargetConfig } from './configs/FileTargetConfig';
 export const componentRegistry: Record<string, ComponentConfig> = {
   // Triggers
   'trigger-manual': TriggerManualConfig,
-  'trigger-schedule': TriggerScheduleConfig,
   'trigger-webhook': TriggerWebhookConfig,
   'trigger-event': TriggerEventConfig,
   // Standard
