@@ -7,7 +7,7 @@ from typing import Any, Dict
 
 from ..base import BaseComponent, ConfigField, FieldType, ExecutionResult
 from .. import register_component
-from .common import as_bool, connector_summary, embedding_model_for, model_summary
+from .common import as_bool, connector_summary, embedding_model_for, merge_node_connector, model_summary
 
 
 @register_component
@@ -63,6 +63,7 @@ class VectorTargetComponent(BaseComponent):
             return ExecutionResult(success=False, error="Target connector not found - pick one on the Connectors page")
         if connector["category"] not in ("db", "file"):
             return ExecutionResult(success=False, error=f"'{connector['name']}' is a {connector['category']} connector, not a DB / file connector")
+        connector = merge_node_connector(connector, config)
         declared = connector["dimensions"]
         if declared and int(declared) != stream.dimensions:
             return ExecutionResult(

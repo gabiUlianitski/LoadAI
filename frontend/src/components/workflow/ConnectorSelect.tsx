@@ -125,7 +125,6 @@ export default function ConnectorSelect({ value, categories, onChange, onFilenam
                   <Typography sx={{ fontSize: 13, flex: 1 }} noWrap>{c.name}</Typography>
                   <Typography sx={{ fontSize: 11, color: '#a0a0c0' }}>
                     {providerInfo(c.provider).label}
-                    {c.dimensions ? ` ? ${c.dimensions}D` : ''}
                   </Typography>
                 </Box>
               </MenuItem>

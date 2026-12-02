@@ -97,8 +97,7 @@ async def _probe_pgvector(c: Dict[str, Any]) -> Dict[str, Any]:
     conn = await pg_connect(c, timeout=PROBE_TIMEOUT)
     try:
         has_vector = bool(await conn.fetchval("SELECT 1 FROM pg_extension WHERE extname = 'vector'"))
-        if not has_vector and not await conn.fetchval("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'"):
-            return _result("error", "Connected, but the pgvector extension is not available on this PostgreSQL server")
+        # Allow general PostgreSQL databases even if pgvector extension is not installed
         table = cfg(c, "collection")
         if not table:
             return _result("connected", "Connected to PostgreSQL (no table configured)", pgvector_installed=has_vector)

@@ -8,7 +8,7 @@ export const RdbTargetConfig: ComponentConfig = {
   icon: '💾',
   tabs: [{ id: 'basic', label: 'Target' }],
   fields: [
-    { name: 'connector_id', label: 'Relational DB Connector', type: 'connector', connectorCategories: ['rdb'], required: true, tab: 'basic' },
+    { name: 'connector_id', label: 'Relational DB Connector', type: 'connector', connectorCategories: ['db'], required: true, tab: 'basic' },
     { name: 'table_name', label: 'Target Table Name', type: 'text', required: true, default: '', tab: 'basic' },
   ],
 };

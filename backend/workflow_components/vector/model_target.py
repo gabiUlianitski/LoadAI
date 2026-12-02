@@ -122,7 +122,7 @@ class EmbeddingModelTargetComponent(BaseComponent):
                 else:
                     created_connector_id = f"conn_{uuid.uuid4().hex[:12]}"
                     await db.execute(
-                        "INSERT INTO connectors (id, name, category, provider, config_json, detected_dimensions, status, status_message, last_tested_at) "
+                        "INSERT INTO connectors (id, name, category, provider, config_json, status, status_message, last_tested_at) "
                         "VALUES ($1, $2, 'model', 'custom_model', $3, $4, 'connected', $5, NOW())",
                         created_connector_id,
                         conn_name,

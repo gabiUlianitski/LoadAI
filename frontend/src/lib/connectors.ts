@@ -49,7 +49,12 @@ export const CONNECTOR_CATEGORIES: ConnectorCategory[] = ['db', 'model', 'file',
 
 export const PROVIDERS: Record<ConnectorCategory, ProviderInfo[]> = {
   db: [
-    { id: 'pgvector', label: 'PostgreSQL / pgvector', color: '#336791' },
+    { id: 'pgvector', label: 'PostgreSQL / Supabase (TCP & HTTPS)', color: '#336791' },
+    { id: 'oracle', label: 'Oracle', color: '#f80000' },
+    { id: 'mssql', label: 'Microsoft SQL Server', color: '#cc2927' },
+    { id: 'mysql', label: 'MySQL', color: '#00758f' },
+    { id: 'mariadb', label: 'MariaDB', color: '#003545' },
+    { id: 'sqlite', label: 'SQLite', color: '#0f80cc' },
     { id: 'qdrant', label: 'Qdrant', color: '#dc244c' },
     { id: 'pinecone', label: 'Pinecone', color: '#1c1c3a' },
     { id: 'weaviate', label: 'Weaviate', color: '#00a142' },
@@ -102,8 +107,7 @@ export function connectorTarget(connector: Connector): string {
     return [server, c.database].filter(Boolean).join(' / ');
   }
   const where = c.project_url || c.connection_uri || [c.host, c.port].filter(Boolean).join(':');
-  const what = c.collection || c.namespace;
-  return [where, what].filter(Boolean).join(' → ');
+  return c.database && !c.project_url && !c.connection_uri ? [where, c.database].filter(Boolean).join(' / ') : where;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

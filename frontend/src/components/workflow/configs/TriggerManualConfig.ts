@@ -13,6 +13,6 @@ export const TriggerManualConfig: ComponentConfig = {
   fields: [
     { name: 'workflow_name', label: 'Workflow Name', type: 'text', placeholder: 'My Workflow', required: true, tab: 'basic' },
     { name: 'description', label: 'Description', type: 'textarea', placeholder: 'Describe what this workflow does...', tab: 'basic' },
-    { name: 'input_schema', label: 'Input Schema (JSON)', type: 'json', placeholder: '{"param1": "string", "param2": "number"}', helpText: 'Define expected input parameters', tab: 'basic' },
+    { name: 'initial_variables', label: 'Initial Variables', type: 'json', helpText: 'Select flow variables and assign their starting values when the workflow begins', tab: 'basic' },
   ],
 };

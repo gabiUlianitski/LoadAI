@@ -94,7 +94,7 @@ async def import_legacy_model_connectors() -> int:
     conn = await get_connection()
     try:
         rows = await conn.fetch(
-            "SELECT name, provider, config_json, detected_dimensions FROM connectors WHERE category = 'model'"
+            "SELECT name, provider, config_json FROM connectors WHERE category = 'model'"
         )
         # all-MiniLM-L6-v2 and sentence-transformers/all-MiniLM-L6-v2 are the same model (as in find_calibration)
         known = {slug for r in await conn.fetch("SELECT model_id FROM embedding_models") for slug in model_slugs(r["model_id"])}
@@ -106,7 +106,7 @@ async def import_legacy_model_connectors() -> int:
                 continue
             model_id = str(config.get("model_id") or "").strip()
             try:
-                dimensions = int(row["detected_dimensions"] or config.get("dimensions") or 0)
+                dimensions = int(None or config.get("dimensions") or 0)
             except (TypeError, ValueError):
                 dimensions = 0
             if not model_id or dimensions <= 0 or known.intersection(model_slugs(model_id)):

@@ -107,7 +107,7 @@ async def list_playground_targets():
     conn = await get_connection()
     try:
         models = await conn.fetch("SELECT id, name, model_id, provider, dimensions, notes FROM embedding_models ORDER BY created_at DESC")
-        conns = await conn.fetch("SELECT id, name, category, provider, status, detected_dimensions, status_message FROM connectors ORDER BY created_at DESC")
+        conns = await conn.fetch("SELECT id, name, category, provider, status, status_message FROM connectors ORDER BY created_at DESC")
         flows = await conn.fetch("SELECT id, name, description FROM state_flows ORDER BY updated_at DESC")
         return {
             "models": [dict(r) for r in models],

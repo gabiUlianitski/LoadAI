@@ -6,7 +6,7 @@ from typing import Any, Dict
 
 from ..base import BaseComponent, ConfigField, FieldType, ExecutionResult
 from .. import register_component
-from .common import connector_summary, embedding_model_for, model_summary, positive_int, vector_preview
+from .common import connector_summary, embedding_model_for, merge_node_connector, model_summary, positive_int, vector_preview
 
 
 @register_component
@@ -67,6 +67,7 @@ class VectorSourceComponent(BaseComponent):
             return ExecutionResult(success=False, error="Source connector not found - pick one on the Connectors page")
         if connector["category"] not in ("db", "file"):
             return ExecutionResult(success=False, error=f"'{connector['name']}' is a {connector['category']} connector, not a DB / file connector")
+        connector = merge_node_connector(connector, config)
 
         batch_size = positive_int(config.get("batch_size"), 5000)
         limit = positive_int(config.get("max_vectors"), 0) or None

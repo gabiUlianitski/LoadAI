@@ -236,6 +236,23 @@ function ApiRequestDialog({
   const [eventTables, setEventTables] = useState<any[]>([]);
   const [loadingEventTables, setLoadingEventTables] = useState(false);
 
+  const [vectorTables, setVectorTables] = useState<any[]>([]);
+  const [loadingVectorTables, setLoadingVectorTables] = useState(false);
+
+  useEffect(() => {
+    if (component.type !== 'vector-source' && component.type !== 'vector-target') return;
+    if (!config.connector_id) { setVectorTables([]); return; }
+    let cancelled = false;
+    setLoadingVectorTables(true);
+    connectorsApi.list(['db', 'rdb']).then(async (list) => {
+      const connObj = list.find((c) => c.id === config.connector_id);
+      if (!connObj) { if (!cancelled) setVectorTables([]); return; }
+      const res = await connectorsApi.discover({ provider: connObj.provider, connector_id: connObj.id, config: connObj.config || {} });
+      if (!cancelled) setVectorTables(res.tables || []);
+    }).catch(() => { if (!cancelled) setVectorTables([]); }).finally(() => { if (!cancelled) setLoadingVectorTables(false); });
+    return () => { cancelled = true; };
+  }, [component.type, config.connector_id]);
+
   useEffect(() => {
     if (component.type !== 'trigger-event') return;
     if (!(config.platform || '').startsWith('Database Table') || !config.connector_id) {
@@ -1178,6 +1195,130 @@ function ApiRequestDialog({
                       ))}
                     </Select>
                   </FormControl>
+                ) : component.type === 'trigger-manual' && field.name === 'initial_variables' ? (
+                  (() => {
+                    const rows: Array<{ name: string; value: any }> = Array.isArray(config.initial_variables) ? config.initial_variables : [];
+                    const updateRows = (next: Array<{ name: string; value: any }>) => setConfig({ ...config, initial_variables: next });
+                    const usedNames = new Set(rows.map((r) => r.name).filter(Boolean));
+                    return (
+                      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                        {rows.map((row, idx) => {
+                          const varDef = (flowVariables || []).find((v) => v.name === row.name);
+                          return (
+                            <Box key={idx} sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+                              <FormControl size="small" sx={{ ...inputSx, minWidth: 190, flex: 1 }}>
+                                <Select
+                                  value={row.name || ''}
+                                  displayEmpty
+                                  onChange={(e) => {
+                                    const picked = String(e.target.value);
+                                    const pickedDef = (flowVariables || []).find((v) => v.name === picked);
+                                    const next = [...rows];
+                                    next[idx] = { name: picked, value: pickedDef?.defaultValue ?? '' };
+                                    updateRows(next);
+                                  }}
+                                  MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0', maxHeight: 280 } } }}
+                                >
+                                  <MenuItem value="" disabled><em>Select variable...</em></MenuItem>
+                                  {(flowVariables || []).map((v) => (
+                                    <MenuItem key={v.name} value={v.name} disabled={usedNames.has(v.name) && v.name !== row.name}>
+                                      {v.name} ({v.type})
+                                    </MenuItem>
+                                  ))}
+                                </Select>
+                              </FormControl>
+                              {varDef?.type === 'boolean' ? (
+                                <FormControl size="small" sx={{ ...inputSx, flex: 1 }}>
+                                  <Select
+                                    value={String(row.value ?? 'false')}
+                                    onChange={(e) => {
+                                      const next = [...rows];
+                                      next[idx] = { ...row, value: e.target.value === 'true' };
+                                      updateRows(next);
+                                    }}
+                                    MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0' } } }}
+                                  >
+                                    <MenuItem value="true">true</MenuItem>
+                                    <MenuItem value="false">false</MenuItem>
+                                  </Select>
+                                </FormControl>
+                              ) : (
+                                <TextField
+                                  size="small"
+                                  type={varDef?.type === 'int' || varDef?.type === 'float' ? 'number' : 'text'}
+                                  placeholder={varDef ? `Initial ${varDef.type} value...` : 'Initial value...'}
+                                  value={row.value ?? ''}
+                                  onChange={(e) => {
+                                    const rawVal = e.target.value;
+                                    const parsedVal = (varDef?.type === 'int' || varDef?.type === 'float') && rawVal !== '' ? Number(rawVal) : rawVal;
+                                    const next = [...rows];
+                                    next[idx] = { ...row, value: parsedVal };
+                                    updateRows(next);
+                                  }}
+                                  sx={{ ...inputSx, flex: 1 }}
+                                />
+                              )}
+                              <IconButton size="small" onClick={() => updateRows(rows.filter((_, i) => i !== idx))} sx={{ color: '#f87171' }}>
+                                <Delete fontSize="small" />
+                              </IconButton>
+                            </Box>
+                          );
+                        })}
+                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 0.25 }}>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<Add />}
+                            disabled={(flowVariables || []).length === 0 || rows.length >= (flowVariables || []).length}
+                            onClick={() => updateRows([...rows, { name: '', value: '' }])}
+                            sx={{ textTransform: 'none', borderColor: '#4a4a6a', color: '#c4b5fd', '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139,92,246,0.1)' } }}
+                          >
+                            Add Variable
+                          </Button>
+                          {(flowVariables || []).length === 0 && (
+                            <Typography sx={{ fontSize: 11, color: '#94a3b8' }}>
+                              Define variables in the Variables tab first
+                            </Typography>
+                          )}
+                        </Box>
+                      </Box>
+                    );
+                  })()
+                ) : (component.type === 'vector-source' || component.type === 'vector-target') && field.name === 'collection' && vectorTables.length > 0 ? (
+                  <FormControl fullWidth size="small" sx={inputSx}>
+                    <Select value={config.collection || ''} displayEmpty onChange={(e) => {
+                      const tblName = e.target.value;
+                      const tblObj = vectorTables.find((t: any) => t.name === tblName);
+                      const vecColObj = (tblObj?.columns || []).find((c: any) => c.is_vector) || (tblObj?.columns || []).find((c: any) => c.name === 'embedding');
+                      const vecColName = vecColObj?.name || tblObj?.vector_columns?.[0] || config.vector_column || 'embedding';
+                      const detectedDims = vecColObj?.dimensions || '';
+                      const idColName = tblObj?.primary_key?.[0] || config.id_column || 'id';
+                      const discoveredCols = (tblObj?.columns || []).map((c: any) => c.dimensions ? `${c.name} (${c.dimensions}D)` : c.name);
+                      setConfig({ ...config, collection: tblName, vector_column: vecColName, id_column: idColName, dimensions: detectedDims || config.dimensions || '', parsed_fields: discoveredCols.length > 0 ? discoveredCols : [idColName, detectedDims ? `${vecColName} (${detectedDims}D)` : vecColName] });
+                    }} MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0', maxHeight: 300 } } }}>
+                      <MenuItem value="" disabled><em>{loadingVectorTables ? 'Loading tables...' : 'Select a table...'}</em></MenuItem>
+                      {vectorTables.map((t: any) => {
+                        const vCol = (t.columns || []).find((c: any) => c.is_vector);
+                        const dimLabel = vCol?.dimensions ? ` - ${vCol.dimensions}D` : vCol ? ` - ${vCol.name}` : '';
+                        return <MenuItem key={t.name} value={t.name}>{t.name} ({t.kind}{dimLabel})</MenuItem>;
+                      })}
+                    </Select>
+                  </FormControl>
+                ) : (component.type === 'vector-source' || component.type === 'vector-target') && field.name === 'vector_column' && vectorTables.some((t: any) => t.name === config.collection) ? (
+                  <FormControl fullWidth size="small" sx={inputSx}>
+                    <Select value={config.vector_column || ''} displayEmpty onChange={(e) => {
+                      const colName = e.target.value;
+                      const tblObj = vectorTables.find((t: any) => t.name === config.collection);
+                      const colObj = (tblObj?.columns || []).find((c: any) => c.name === colName);
+                      const nextDims = colObj?.dimensions || config.dimensions || '';
+                      const discoveredCols = (tblObj?.columns || []).map((c: any) => c.name === colName && nextDims ? `${c.name} (${nextDims}D)` : c.dimensions ? `${c.name} (${c.dimensions}D)` : c.name);
+                      setConfig({ ...config, vector_column: colName, dimensions: nextDims, parsed_fields: discoveredCols.length > 0 ? discoveredCols : [config.id_column || 'id', nextDims ? `${colName} (${nextDims}D)` : colName] });
+                    }} MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0', maxHeight: 300 } } }}>
+                      {(vectorTables.find((t: any) => t.name === config.collection)?.columns || []).map((col: any) => (
+                        <MenuItem key={col.name} value={col.name}>{col.name} ({col.type}{col.dimensions ? ` - ${col.dimensions}D` : ''})</MenuItem>
+                      ))}
+                    </Select>
+                  </FormControl>
                 ) : field.type === 'linked-connector' ? (
                   (() => {
                     const side: LinkedNodeSide = field.linkedNode || 'input';
@@ -1219,9 +1360,8 @@ function ApiRequestDialog({
                   (() => {
                     // Models must fit the vector size of the data they describe (e.g. Vector Source test_old = 384D)
                     const sizeFrom = field.modelDimensionsFrom as 'self' | LinkedNodeSide | undefined;
-                    const sizeConnector =
-                      sizeFrom === 'self' ? connectorById(config.connector_id) : sizeFrom ? connectorById(linkedNodes[sizeFrom]?.config.connector_id) : null;
-                    const dimensions = sizeConnector?.dimensions || null;
+                    const rawDims = sizeFrom === 'self' ? config.dimensions : sizeFrom ? linkedNodes[sizeFrom]?.config?.dimensions : null;
+                    const dimensions = rawDims ? Number(rawDims) || null : null;
                     const inheritSide = field.inheritModelFrom as LinkedNodeSide | undefined;
                     const inheritedId = inheritSide ? linkedNodes[inheritSide]?.config.embedding_model_id : '';
                     const inherited = inheritedId ? models.find((m) => m.id === inheritedId) : undefined;
@@ -1246,11 +1386,7 @@ function ApiRequestDialog({
                           excludeId={field.excludeModelOfField ? config[field.excludeModelOfField] : undefined}
                           emptyLabel={emptyLabel}
                         />
-                        {dimensions && sizeConnector && (
-                          <Typography sx={{ fontSize: 11, color: '#22c55e', mt: 0.5 }}>
-                            {t('workflow.model_match.info').replace('{name}', sizeConnector.name).replace(/\{dims\}/g, String(dimensions))}
-                          </Typography>
-                        )}
+                        {dimensions && (<Typography sx={{ fontSize: 11, color: '#94a3b8', mt: 0.5 }}>{t('workflow.model_match.info').replace('{name}', (sizeFrom === 'self' ? config.collection : sizeFrom ? linkedNodes[sizeFrom]?.config?.collection : '') || 'table').replace(/\{dims\}/g, String(dimensions))}</Typography>)}
                       </>
                     );
                   })()
@@ -1703,11 +1839,50 @@ export default function AdvancedWorkflowPage() {
   const [edges, setEdges] = useState<WorkflowEdge[]>([]);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
+  const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
+  const nodeCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const justDraggedConnectionRef = useRef(false);
+
+
+  useEffect(() => {
+    const measureAll = () => {
+      setNodeHeights((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [id, el] of Object.entries(nodeCardRefs.current)) {
+          if (el) {
+            const h = el.offsetHeight;
+            if (h > 0 && next[id] !== h) {
+              next[id] = h;
+              changed = true;
+            }
+          }
+        }
+        return changed ? next : prev;
+      });
+    };
+    measureAll();
+    const raf = requestAnimationFrame(measureAll);
+    return () => cancelAnimationFrame(raf);
+  }, [nodes, expandedCardIds]);
   const [connectorFieldsCache, setConnectorFieldsCache] = useState<Record<string, string[]>>({});
   const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
   const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
   const [isDraggingConnection, setIsDraggingConnection] = useState(false);
   const [dragConnectionEnd, setDragConnectionEnd] = useState<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (!isDraggingConnection) return;
+    const handleWindowMouseUp = () => {
+      justDraggedConnectionRef.current = true;
+      setTimeout(() => { justDraggedConnectionRef.current = false; }, 120);
+      setConnectingFrom(null);
+      setIsDraggingConnection(false);
+      setDragConnectionEnd(null);
+    };
+    window.addEventListener('mouseup', handleWindowMouseUp);
+    return () => window.removeEventListener('mouseup', handleWindowMouseUp);
+  }, [isDraggingConnection]);
   const [edgeConfigDialogOpen, setEdgeConfigDialogOpen] = useState(false);
   const [editingEdge, setEditingEdge] = useState<WorkflowEdge | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -2045,14 +2220,18 @@ export default function AdvancedWorkflowPage() {
   };
 
   const endConnectionDrag = (targetNodeId?: string) => {
+    justDraggedConnectionRef.current = true;
+    setTimeout(() => { justDraggedConnectionRef.current = false; }, 120);
     if (connectingFrom && targetNodeId && connectingFrom !== targetNodeId) {
-      const newEdge: WorkflowEdge = {
-        id: `edge-${Date.now()}`,
-        source: connectingFrom,
-        target: targetNodeId,
-        conditionType: 'always',
-      };
-      setEdges(prev => [...prev, newEdge]);
+      setEdges(prev => {
+        if (prev.some(e => e.source === connectingFrom && e.target === targetNodeId)) return prev;
+        return [...prev, {
+          id: `edge-${Date.now()}`,
+          source: connectingFrom,
+          target: targetNodeId,
+          conditionType: 'always',
+        }];
+      });
     }
     setConnectingFrom(null);
     setIsDraggingConnection(false);
@@ -2986,6 +3165,17 @@ export default function AdvancedWorkflowPage() {
         timestamp: new Date(),
       }]);
       return;
+    }
+
+    // Apply initial variable values configured on Start node
+    const initVars: Array<{ name: string; value: any }> = Array.isArray(manualTrigger.config?.initial_variables)
+      ? manualTrigger.config.initial_variables
+      : [];
+    if (initVars.length > 0) {
+      const initMap = new Map(initVars.filter((v) => v && v.name).map((v) => [v.name, v.value]));
+      if (initMap.size > 0) {
+        setFlowVariables((prev) => prev.map((fv) => (initMap.has(fv.name) ? { ...fv, defaultValue: String(initMap.get(fv.name) ?? ''), currentValue: String(initMap.get(fv.name) ?? '') } : fv)));
+      }
     }
 
     // Execute flow starting strictly from Manual Trigger
@@ -4127,8 +4317,8 @@ export default function AdvancedWorkflowPage() {
           {isDraggingConnection && connectingFrom && dragConnectionEnd && (() => {
             const sourceNode = nodes.find(n => n.id === connectingFrom);
             if (!sourceNode) return null;
-            const sourceX = sourceNode.x + 260 + 8;
-            const sourceY = sourceNode.y + 60;
+            const sourceX = sourceNode.x + 260 + 11;
+            const sourceY = sourceNode.y + (nodeHeights[sourceNode.id] || 120) / 2;
             const targetX = dragConnectionEnd.x;
             const targetY = dragConnectionEnd.y;
             const dx = targetX - sourceX;
@@ -4151,10 +4341,10 @@ export default function AdvancedWorkflowPage() {
             if (!sourceNode || !targetNode) return null;
             
             const isSelected = selectedEdge === edge.id;
-            const sourceX = sourceNode.x + 260 + 8;
-            const sourceY = sourceNode.y + 60;
-            const targetX = targetNode.x - 8;
-            const targetY = targetNode.y + 60;
+            const sourceX = sourceNode.x + 260 + 11;
+            const sourceY = sourceNode.y + (nodeHeights[sourceNode.id] || 120) / 2;
+            const targetX = targetNode.x - 11;
+            const targetY = targetNode.y + (nodeHeights[targetNode.id] || 120) / 2;
             const midX = (sourceX + targetX) / 2;
             const midY = (sourceY + targetY) / 2;
             
@@ -4214,7 +4404,7 @@ export default function AdvancedWorkflowPage() {
           const targetNode = nodes.find(n => n.id === edge.target);
           if (!sourceNode || !targetNode) return null;
           const midX = (sourceNode.x + 260 + targetNode.x) / 2;
-          const midY = (sourceNode.y + targetNode.y) / 2 + 60;
+          const midY = ((sourceNode.y + (nodeHeights[sourceNode.id] || 120) / 2) + (targetNode.y + (nodeHeights[targetNode.id] || 120) / 2)) / 2;
           return (
             <Box sx={{
               position: 'absolute', left: midX - 60, top: midY - 50,
@@ -4256,6 +4446,13 @@ export default function AdvancedWorkflowPage() {
           return (
             <Paper
               key={node.id}
+              ref={(el: HTMLDivElement | null) => { nodeCardRefs.current[node.id] = el; }}
+              onMouseUp={(e) => {
+                if (connectingFrom && connectingFrom !== node.id) {
+                  e.stopPropagation();
+                  endConnectionDrag(node.id);
+                }
+              }}
               onClick={(e) => { e.stopPropagation(); setSelectedNode(node.id); setSelectedEdge(null); const nextOpen = !expandedCardIds[node.id];
                           setExpandedCardIds((prev) => ({ ...prev, [node.id]: nextOpen }));
                           const cId = node.config?.connectorId || node.config?.connector_id;
@@ -4296,48 +4493,63 @@ export default function AdvancedWorkflowPage() {
               }}
             >
               {/* Connection points - Input (left) */}
-              <Tooltip title="גרור או לחץ לחיבור (קלט)" arrow>
-                <Box 
-                  onClick={(e) => { e.stopPropagation(); startConnection(node.id); }}
-                  onMouseUp={(e) => { e.stopPropagation(); if (isDraggingConnection) endConnectionDrag(node.id); }}
-                  sx={{
-                    position: 'absolute', left: -8, top: '50%', transform: 'translateY(-50%)',
-                    width: 16, height: 16, 
-                    bgcolor: connectingFrom === node.id ? '#22c55e' : 
-                             isDraggingConnection ? '#f59e0b' : '#6366f1', 
-                    border: '3px solid #1a1a2e',
-                    borderRadius: '50%', cursor: 'crosshair',
-                    transition: 'all 0.2s',
-                    '&:hover': { 
-                      bgcolor: '#22c55e', 
-                      transform: 'translateY(-50%) scale(1.3)',
-                      boxShadow: '0 0 10px rgba(34, 197, 94, 0.5)',
-                    },
-                    zIndex: 20,
-                  }} 
-                />
-              </Tooltip>
+              {node.type !== 'trigger-manual' && (
+                <Tooltip title="Input port ? drop wire here or click to connect" arrow>
+                  <Box
+                    onClick={(e) => { e.stopPropagation(); if (connectingFrom && connectingFrom !== node.id) startConnection(node.id); }}
+                    onMouseUp={(e) => { e.stopPropagation(); if (isDraggingConnection) endConnectionDrag(node.id); }}
+                    sx={{
+                      position: 'absolute', left: -11, top: '50%', transform: 'translateY(-50%)',
+                      width: 22, height: 22,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      bgcolor: connectingFrom && connectingFrom !== node.id ? '#f59e0b' : '#4f46e5',
+                      border: '3px solid #0f0f1e',
+                      boxShadow: connectingFrom && connectingFrom !== node.id
+                        ? '0 0 0 4px rgba(245, 158, 11, 0.35)'
+                        : '0 0 0 2px rgba(99, 102, 241, 0.45)',
+                      borderRadius: '50%', cursor: 'pointer',
+                      transition: 'all 0.15s ease',
+                      '&::after': { content: '""', position: 'absolute', inset: -10, borderRadius: '50%' },
+                      '&:hover': {
+                        bgcolor: '#22c55e',
+                        transform: 'translateY(-50%) scale(1.25)',
+                        boxShadow: '0 0 0 5px rgba(34, 197, 94, 0.35)',
+                      },
+                      zIndex: 25,
+                    }}
+                  >
+                    <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#fff' }} />
+                  </Box>
+                </Tooltip>
+              )}
               {/* Connection points - Output (right) */}
-              <Tooltip title="גרור או לחץ לחיבור (פלט)" arrow>
-                <Box 
+              <Tooltip title="Output port ? drag to any target card or click to connect" arrow>
+                <Box
                   onMouseDown={(e) => { e.stopPropagation(); startConnection(node.id, e); }}
+                  onClick={(e) => { e.stopPropagation(); if (justDraggedConnectionRef.current) return; startConnection(node.id); }}
                   onMouseUp={(e) => { e.stopPropagation(); if (isDraggingConnection) endConnectionDrag(node.id); }}
                   sx={{
-                    position: 'absolute', right: -8, top: '50%', transform: 'translateY(-50%)',
-                    width: 16, height: 16, 
-                    bgcolor: connectingFrom === node.id ? '#22c55e' : 
-                             isDraggingConnection ? '#f59e0b' : '#6366f1', 
-                    border: '3px solid #1a1a2e',
-                    borderRadius: '50%', cursor: 'crosshair',
-                    transition: 'all 0.2s',
-                    '&:hover': { 
-                      bgcolor: '#22c55e', 
-                      transform: 'translateY(-50%) scale(1.3)',
-                      boxShadow: '0 0 10px rgba(34, 197, 94, 0.5)',
+                    position: 'absolute', right: -11, top: '50%', transform: 'translateY(-50%)',
+                    width: 22, height: 22,
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                    bgcolor: connectingFrom === node.id ? '#22c55e' : '#6366f1',
+                    border: '3px solid #0f0f1e',
+                    boxShadow: connectingFrom === node.id
+                      ? '0 0 0 5px rgba(34, 197, 94, 0.4)'
+                      : '0 0 0 2px rgba(99, 102, 241, 0.45)',
+                    borderRadius: '50%', cursor: 'grab',
+                    transition: 'all 0.15s ease',
+                    '&::after': { content: '""', position: 'absolute', inset: -10, borderRadius: '50%' },
+                    '&:hover': {
+                      bgcolor: '#22c55e',
+                      transform: 'translateY(-50%) scale(1.25)',
+                      boxShadow: '0 0 0 5px rgba(34, 197, 94, 0.35)',
                     },
-                    zIndex: 20,
-                  }} 
-                />
+                    zIndex: 25,
+                  }}
+                >
+                  <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#fff' }} />
+                </Box>
               </Tooltip>
 
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, mb: 1.5 }}>
@@ -4419,8 +4631,13 @@ export default function AdvancedWorkflowPage() {
                 const inEdge = edges.find((e) => e.target === node.id);
                 const upNode = inEdge ? nodes.find((n) => n.id === inEdge.source) : null;
 
-                const extractFieldsFromCfg = (c: any, targetSet: Set<string>) => {
+                const extractFieldsFromCfg = (c: any, targetSet: Set<string>, nType?: string) => {
                   (c.parsed_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name; if (n) targetSet.add(String(n)); });
+                  if ((nType === 'vector-source' || nType === 'vector-target') && targetSet.size === 0 && (c.collection || c.vector_column || c.connector_id)) {
+                    targetSet.add(String(c.id_column || 'id'));
+                    const vCol = String(c.vector_column || 'embedding');
+                    targetSet.add(c.dimensions ? `${vCol} (${c.dimensions}D)` : vCol);
+                  }
                   (c.selected_fields || []).forEach((f: any) => f && targetSet.add(String(f)));
                   (c.output_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) targetSet.add(String(n)); });
                   (c.output_mappings || []).forEach((m: any) => { const n = m?.output || m?.target || m?.to || m?.field; if (n) targetSet.add(String(n)); });
@@ -4453,15 +4670,30 @@ export default function AdvancedWorkflowPage() {
                     uCfg.output_fields.forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) inSet.add(String(n)); });
                   } else if (Array.isArray(uCfg.selected_fields)) {
                     uCfg.selected_fields.forEach((f: any) => f && inSet.add(String(f)));
+                  } else if (upNode.type === 'vectorvault-projector') {
+                    const pTgtDims = cfg.dimensions;
+                    const pVecCol = String(cfg.vector_column || 'embedding');
+                    inSet.add(String(cfg.id_column || 'id'));
+                    inSet.add(pTgtDims ? `${pVecCol} (${pTgtDims}D)` : `${pVecCol} (projected)`);
                   } else {
-                    extractFieldsFromCfg(uCfg, inSet);
+                    extractFieldsFromCfg(uCfg, inSet, upNode?.type);
+                  }
+                  if (node.type === 'vector-target') {
+                    extractFieldsFromCfg(cfg, inSet, node.type);
                   }
                 } else {
-                  extractFieldsFromCfg(cfg, inSet);
+                  extractFieldsFromCfg(cfg, inSet, node.type);
                 }
 
                 const outSet = new Set<string>();
-                if (node.type === 'data-transform') {
+                if (node.type === 'vectorvault-projector') {
+                  const outEdge = edges.find((e) => e.source === node.id);
+                  const downNode = outEdge ? nodes.find((n) => n.id === outEdge.target) : null;
+                  const tgtDims = downNode?.config?.dimensions;
+                  const outVecCol = String(downNode?.config?.vector_column || 'embedding');
+                  inSet.forEach((f) => { if (!f.startsWith(outVecCol + ' (')) outSet.add(f); });
+                  outSet.add(tgtDims ? `${outVecCol} (${tgtDims}D)` : `${outVecCol} (projected)`);
+                } else if (node.type === 'data-transform') {
                   (cfg.output_mappings || []).forEach((m: any) => { const n = m?.output || m?.target || m?.to || m?.field; if (n) outSet.add(String(n)); });
                   (cfg.output_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) outSet.add(String(n)); });
                   if (outSet.size === 0) inSet.forEach((f) => outSet.add(f));

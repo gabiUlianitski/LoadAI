@@ -64,7 +64,7 @@ import {
 
 const ACCENT = '#8b5cf6';
 /** Embedding models live on their own page (/models); this page only handles data storage. */
-const PAGE_CATEGORIES = CONNECTOR_CATEGORIES.filter((category) => category !== 'model');
+const PAGE_CATEGORIES = CONNECTOR_CATEGORIES.filter((category) => category !== 'model' && category !== 'rdb');
 
 const CATEGORY_ICON: Record<ConnectorCategory, ReactElement> = {
   db: <Storage fontSize="small" />,
@@ -165,7 +165,7 @@ const PROVIDER_FORMS: Record<string, ProviderForm> = {
       { key: 'port', labelKey: 'connectors.field.port', number: true },
       { key: 'database', labelKey: 'connectors.field.database' },
       { key: 'username', labelKey: 'connectors.field.username' },
-      { key: 'collection', labelKey: 'connectors.field.table', required: true },
+      { key: 'collection', labelKey: 'connectors.field.table' },
       { key: 'vector_column', labelKey: 'connectors.field.vector_column' },
       { key: 'id_column', labelKey: 'connectors.field.id_column' },
       DIMENSIONS,
@@ -178,9 +178,6 @@ const PROVIDER_FORMS: Record<string, ProviderForm> = {
   qdrant: {
     config: [
       { key: 'connection_uri', labelKey: 'connectors.field.connection_uri', placeholder: 'http://localhost:6333', required: true },
-      { key: 'collection', labelKey: 'connectors.field.collection', half: true, required: true },
-      { key: 'vector_column', labelKey: 'connectors.field.named_vector', half: true },
-      DIMENSIONS,
     ],
     credentials: [API_KEY],
   },
@@ -200,18 +197,12 @@ const PROVIDER_FORMS: Record<string, ProviderForm> = {
   weaviate: {
     config: [
       { key: 'connection_uri', labelKey: 'connectors.field.connection_uri', placeholder: 'http://localhost:8080', required: true },
-      { key: 'collection', labelKey: 'connectors.field.class', placeholder: 'Document', half: true, required: true },
-      DIMENSIONS,
     ],
     credentials: [API_KEY],
   },
   sqlite_vec: {
     config: [
       { key: 'file_path', labelKey: 'connectors.field.db_path', placeholder: 'C:\\data\\vectors.db', required: true },
-      { key: 'collection', labelKey: 'connectors.field.table', placeholder: 'embeddings', half: true, required: true },
-      { key: 'vector_column', labelKey: 'connectors.field.vector_column', placeholder: 'embedding', half: true },
-      { key: 'id_column', labelKey: 'connectors.field.id_column', placeholder: 'id', half: true },
-      DIMENSIONS,
     ],
     credentials: [],
   },
@@ -315,7 +306,7 @@ export default function ConnectorsPage() {
     return result;
   }, [connectors]);
 
-  const visible = connectors.filter((c) => c.category === tab);
+  const visible = connectors.filter((c) => (tab === 'db' ? c.category === 'db' || c.category === 'rdb' : c.category === tab));
   const providerForm = PROVIDER_FORMS[form.provider] || { config: [], credentials: [] };
 
   const replaceConnector = (updated: Connector) =>
@@ -354,14 +345,14 @@ export default function ConnectorsPage() {
   const openEdit = (connector: Connector) => {
     setEditing(connector);
     let config = stringify(connector.config);
-    if (connector.provider === 'pgvector') {
+    if ((connector.provider === 'pgvector' || connector.provider === 'postgresql')) {
       config = { ...providerDefaults('pgvector'), ...hydrateFromLegacyUri(config) };
       // connectors saved before the HTTPS option existed keep working over TCP
       if (config.hosting === 'supabase' && !config.connection_mode) config.connection_mode = supabaseMode(config) ?? 'tcp';
     }
     setForm({
       name: connector.name,
-      category: connector.category,
+      category: connector.category === 'rdb' ? 'db' : connector.category,
       provider: connector.provider,
       config,
       credentials: stringify(connector.credentials),
@@ -396,12 +387,12 @@ export default function ConnectorsPage() {
     const fromForm = Object.fromEntries(fieldKeys.map((k) => [k, form.config[k] ?? '']));
     const keepExtras = editing && editing.provider === form.provider;
     const config = keepExtras ? { ...stringify(editing.config), ...fromForm } : fromForm;
-    const httpsMode = form.provider === 'pgvector' && supabaseMode(form.config) === 'https';
+    const httpsMode = (form.provider === 'pgvector' || form.provider === 'postgresql') && supabaseMode(form.config) === 'https';
     const credentials = Object.fromEntries(
       providerForm.credentials.map((f) => [
         f.key,
         // the HTTPS API key only belongs to Supabase HTTPS connectors: never keep a stray one
-        form.provider === 'pgvector' && f.key === 'api_key' && !httpsMode ? '' : form.credentials[f.key] ?? '',
+        (form.provider === 'pgvector' || form.provider === 'postgresql') && f.key === 'api_key' && !httpsMode ? '' : form.credentials[f.key] ?? '',
       ]),
     );
     return { name: form.name.trim(), category: form.category, provider: form.provider, config, credentials };
@@ -413,8 +404,8 @@ export default function ConnectorsPage() {
       return;
     }
     // Supabase over the HTTPS API needs a project URL (and key) instead of a PostgreSQL host
-    const httpsMode = form.provider === 'pgvector' && supabaseMode(form.config) === 'https';
-    const isRequired = (f: FieldDef) => (httpsMode ? f.key === 'collection' || f.key === 'project_url' : f.required);
+    const httpsMode = (form.provider === 'pgvector' || form.provider === 'postgresql') && supabaseMode(form.config) === 'https';
+    const isRequired = (f: FieldDef) => (httpsMode ? f.key === 'project_url' : f.required);
     const missing = providerForm.config.find((f) => isRequired(f) && !String(form.config[f.key] ?? '').trim());
     if (missing) {
       setFormError(`${t(missing.labelKey)} *`);
@@ -424,7 +415,7 @@ export default function ConnectorsPage() {
       setFormError(t('connectors.pg.err.api_key'));
       return;
     }
-    if (form.provider === 'pgvector') {
+    if ((form.provider === 'pgvector' || form.provider === 'postgresql')) {
       const { errors } = validatePgConnection(form.config);
       if (errors.length) {
         setFormError(t(errors[0]));
@@ -439,7 +430,7 @@ export default function ConnectorsPage() {
         ? await connectorsApi.update(editing.id, payload)
         : await connectorsApi.create(payload);
       replaceConnector(saved);
-      setTab(saved.category);
+      setTab(saved.category === 'rdb' ? 'db' : saved.category);
       setDialogOpen(false);
       setFeedback({ message: t('connectors.saved'), severity: 'success' });
       if (andTest) await runTest(saved);
@@ -464,7 +455,7 @@ export default function ConnectorsPage() {
     (patch: Record<string, string>) => setForm((prev) => ({ ...prev, credentials: { ...prev.credentials, ...patch } })),
     [],
   );
-  const isPgvector = form.provider === 'pgvector';
+  const isPgvector = (form.provider === 'pgvector' || form.provider === 'postgresql');
 
   const formatDate = (value: string | null) =>
     value ? new Date(value).toLocaleString(language === 'he' ? 'he-IL' : 'en-US') : t('connectors.never_tested');
@@ -528,9 +519,9 @@ export default function ConnectorsPage() {
               iconPosition="start"
               label={
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  {t(`connectors.tab.${category}`)}
+                  {category === 'db' ? 'DB' : t(`connectors.tab.${category}`)}
                   <Chip
-                    label={counts[category]}
+                    label={(category === 'db' ? (counts.db || 0) + (counts.rdb || 0) : counts[category])}
                     size="small"
                     sx={{
                       height: 20,
@@ -580,9 +571,7 @@ export default function ConnectorsPage() {
 
                   <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 1.5 }}>
                     <Chip label={provider.label} size="small" sx={{ bgcolor: provider.color, color: 'white' }} />
-                    {connector.dimensions && (
-                      <Chip label={`${connector.dimensions}D`} size="small" variant="outlined" sx={{ borderColor: ACCENT, color: ACCENT, fontWeight: 700 }} />
-                    )}
+
                   </Box>
 
                   {target && (

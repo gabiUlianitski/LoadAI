@@ -227,7 +227,7 @@ async def update_connector(connector_id: str, update: ConnectorUpdate):
                 name = $2, provider = $3, config_json = $4, credentials_json = $5,
                 status = CASE WHEN $6 THEN 'untested' ELSE status END,
                 status_message = CASE WHEN $6 THEN NULL ELSE status_message END,
-                detected_dimensions = CASE WHEN $6 THEN NULL ELSE detected_dimensions END,
+                
                 updated_at = NOW()
             WHERE id = $1
             RETURNING {SELECT_COLUMNS}
@@ -301,7 +301,7 @@ async def test_connector(connector_id: str):
         updated = await conn.fetchrow(
             f"""
             UPDATE connectors SET
-                status = $2, status_message = $3, detected_dimensions = $4,
+                status = $2, status_message = $3 = NULL,
                 last_tested_at = NOW(), updated_at = NOW()
             WHERE id = $1
             RETURNING {SELECT_COLUMNS}
@@ -309,7 +309,6 @@ async def test_connector(connector_id: str):
             connector_id,
             result["status"],
             result["message"],
-            result.get("dimensions"),
         )
         return {**result, "connector": row_to_public(updated)}
     finally:

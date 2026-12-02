@@ -95,3 +95,26 @@ def connector_summary(connector: Dict[str, Any]) -> Dict[str, Optional[str]]:
         "connector_name": connector["name"],
         "provider": connector["provider"],
     }
+
+
+def merge_node_connector(connector: Dict[str, Any], node_config: Dict[str, Any]) -> Dict[str, Any]:
+    """Overlay node-level table/column/dimensions settings onto the loaded connector dict."""
+    merged_cfg = dict(connector.get("config") or {})
+    for key in ("collection", "vector_column", "id_column"):
+        val = node_config.get(key)
+        if val is not None and str(val).strip() != "":
+            merged_cfg[key] = str(val).strip()
+    raw_dims = node_config.get("dimensions")
+    dims = None
+    if raw_dims is not None and str(raw_dims).strip() != "":
+        try:
+            dims = int(float(raw_dims))
+        except (TypeError, ValueError):
+            dims = None
+    if dims is None:
+        dims = connector.get("dimensions")
+    return {
+        **connector,
+        "config": merged_cfg,
+        "dimensions": dims,
+    }

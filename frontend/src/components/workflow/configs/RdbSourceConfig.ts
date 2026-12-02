@@ -8,7 +8,7 @@ export const RdbSourceConfig: ComponentConfig = {
   icon: '🗄️',
   tabs: [{ id: 'basic', label: 'Source' }],
   fields: [
-    { name: 'connector_id', label: 'Relational DB Connector', type: 'connector', connectorCategories: ['rdb'], required: true, tab: 'basic' },
+    { name: 'connector_id', label: 'Relational DB Connector', type: 'connector', connectorCategories: ['db'], required: true, tab: 'basic' },
     { name: 'table_or_query', label: 'Table Name or SELECT Query', type: 'text', default: '', tab: 'basic' },
     { name: 'max_records', label: 'Max Rows (0 = all)', type: 'number', default: 0, tab: 'basic' },
   ],

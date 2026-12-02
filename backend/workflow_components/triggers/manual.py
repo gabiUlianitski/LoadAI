@@ -14,7 +14,7 @@ class ManualTrigger(BaseComponent):
     name = "Manual Trigger"
     description = "Run workflow on demand"
     icon = "▶️"
-    
+
     config_fields = [
         ConfigField(
             name="workflow_name",
@@ -30,26 +30,21 @@ class ManualTrigger(BaseComponent):
             placeholder="Describe what this workflow does...",
         ),
         ConfigField(
-            name="input_schema",
-            label="Input Schema (JSON)",
+            name="initial_variables",
+            label="Initial Variables",
             type=FieldType.JSON,
-            placeholder='{"param1": "string", "param2": "number"}',
-            help_text="Define expected input parameters",
+            help_text="Select flow variables and assign their starting values when the workflow begins",
         ),
     ]
-    
+
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        """Manual trigger just passes through the inputs"""
+        """Manual trigger initializes configured variables and passes inputs through"""
+        init_vars = {}
+        for item in config.get("initial_variables") or []:
+            if isinstance(item, dict) and item.get("name"):
+                init_vars[str(item["name"])] = item.get("value")
         return ExecutionResult(
             success=True,
-            data=inputs,
-            logs=[f"Manual trigger executed for: {config.get('workflow_name', 'Unknown')}"]
+            data={**inputs, **init_vars},
+            logs=[f"Manual trigger executed for: {config.get('workflow_name', 'Unknown')}"],
         )
-
-
-
-
-
-
-
-

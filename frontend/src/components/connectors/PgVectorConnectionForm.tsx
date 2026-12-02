@@ -457,114 +457,12 @@ export default function PgVectorConnectionForm({ config, credentials, editing, p
       ))}
 
       <Grid size={{ xs: 12 }}>
-        <Divider textAlign="left">
-          <Typography variant="overline" color="text.secondary">
-            {t('connectors.pg.table_section')}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, color: 'text.secondary', mt: 0.5 }}>
+          <InfoOutlined sx={{ fontSize: 16 }} />
+          <Typography variant="caption">
+            Table and column selection is configured per Source, Target, or Trigger node inside your Data Flow.
           </Typography>
-        </Divider>
-      </Grid>
-
-      <Grid size={{ xs: 12 }}>
-        <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'flex-start' }}>
-          <Autocomplete
-            freeSolo
-            fullWidth
-            size="small"
-            options={tables.map((table) => table.name)}
-            inputValue={config.collection ?? ''}
-            onInputChange={(_, value, reason) => {
-              if (reason === 'reset' && !value) return;
-              patchConfig({ collection: value });
-            }}
-            onChange={(_, value, reason) => {
-              if (reason === 'selectOption' && value) selectTable(value);
-            }}
-            renderOption={(props, option) => {
-              const table = tables.find((candidate) => candidate.name === option);
-              return (
-                <li {...props} key={option}>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', width: '100%', gap: 2 }}>
-                    <span>{option}</span>
-                    <Box sx={{ display: 'flex', gap: 0.5 }}>
-                      {table?.kind === 'view' && <Chip label="view" size="small" variant="outlined" />}
-                      {table && table.vector_columns.length > 0 && (
-                        <Chip
-                          label={`vector${table.columns.find((c) => c.is_vector)?.dimensions ? `(${table.columns.find((c) => c.is_vector)?.dimensions})` : ''}`}
-                          size="small"
-                          sx={{ bgcolor: ACCENT, color: '#fff' }}
-                        />
-                      )}
-                    </Box>
-                  </Box>
-                </li>
-              );
-            }}
-            renderInput={(params) => (
-              <TextField
-                {...params}
-                label={`${t('connectors.field.table')} *`}
-                placeholder="documents_v1"
-                helperText={tables.length ? t('connectors.pg.pick_or_type') : undefined}
-              />
-            )}
-          />
-          <Button
-            variant="outlined"
-            onClick={fetchTables}
-            disabled={discovering}
-            startIcon={discovering ? <CircularProgress size={14} color="inherit" /> : <TableChart />}
-            sx={{ borderColor: ACCENT, color: ACCENT, whiteSpace: 'nowrap', flexShrink: 0, height: 40 }}
-          >
-            {t('connectors.pg.fetch_tables')}
-          </Button>
         </Box>
-      </Grid>
-
-      {discoverError && (
-        <Grid size={{ xs: 12 }}>
-          <Alert severity="error" onClose={() => setDiscoverError(null)} sx={{ py: 0 }}>
-            {discoverError}
-          </Alert>
-        </Grid>
-      )}
-      {discovered && (
-        <Grid size={{ xs: 12 }}>
-          <Alert severity={tables.length ? 'success' : 'warning'} sx={{ py: 0 }}>
-            {tables.length
-              ? t('connectors.pg.fetch_result').replace('{tables}', String(tables.length)).replace('{vector}', String(vectorTableCount))
-              : t('connectors.pg.fetch_none')}
-            {discovered.source === 'rest'
-              ? ` (${t('connectors.pg.source_rest')}, PostgREST ${String(discovered.server_version).split(' ')[0]})`
-              : ` (PostgreSQL ${String(discovered.server_version).split(' ')[0]})`}
-            {!discovered.pgvector_available && ` ${t('connectors.pg.no_pgvector')}`}
-            {discovered.pgvector_available && !discovered.pgvector_installed && ` ${t('connectors.pg.pgvector_not_installed')}`}
-            {discovered.truncated && ` ${t('connectors.pg.truncated')}`}
-          </Alert>
-        </Grid>
-      )}
-
-      <Grid size={{ xs: 12, md: 4 }}>
-        {renderColumnInput('vector_column', vectorColumnOptions, selectVectorColumn)}
-      </Grid>
-      <Grid size={{ xs: 12, md: 4 }}>
-        {renderColumnInput(
-          'id_column',
-          idColumnOptions,
-          (name) => patchConfig({ id_column: name }),
-          selectedTable?.primary_key,
-        )}
-      </Grid>
-      <Grid size={{ xs: 12, md: 4 }}>
-        <TextField
-          fullWidth
-          size="small"
-          type="number"
-          label={t('connectors.field.dimensions')}
-          value={config.dimensions ?? ''}
-          onChange={(e) => patchConfig({ dimensions: e.target.value })}
-          placeholder="384"
-          helperText={t('connectors.dimensions_hint')}
-        />
       </Grid>
     </>
   );

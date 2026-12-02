@@ -16,8 +16,13 @@ from database import get_connection
 CATEGORIES = ("db", "model", "file", "rdb", "storage")
 
 PROVIDERS: Dict[str, Dict[str, str]] = {
-    # Vector databases
-    "pgvector": {"category": "db", "label": "PostgreSQL / pgvector"},
+    # Unified Databases (Relational + Vector + Supabase HTTPS)
+    "pgvector": {"category": "db", "label": "PostgreSQL / Supabase (TCP & HTTPS)"},
+    "oracle": {"category": "db", "label": "Oracle"},
+    "mssql": {"category": "db", "label": "Microsoft SQL Server"},
+    "mysql": {"category": "db", "label": "MySQL"},
+    "mariadb": {"category": "db", "label": "MariaDB"},
+    "sqlite": {"category": "db", "label": "SQLite"},
     "qdrant": {"category": "db", "label": "Qdrant"},
     "pinecone": {"category": "db", "label": "Pinecone"},
     "weaviate": {"category": "db", "label": "Weaviate"},
@@ -34,13 +39,8 @@ PROVIDERS: Dict[str, Dict[str, str]] = {
     "npy": {"category": "file", "label": "NumPy (.npy)"},
     "pdf": {"category": "file", "label": "PDF Document (.pdf)"},
     "s3": {"category": "file", "label": "AWS S3 Bucket"},
-    # Relational databases
-    "postgresql": {"category": "rdb", "label": "PostgreSQL"},
-    "mssql": {"category": "rdb", "label": "Microsoft SQL Server"},
-    "oracle": {"category": "rdb", "label": "Oracle"},
-    "mysql": {"category": "rdb", "label": "MySQL"},
-    "mariadb": {"category": "rdb", "label": "MariaDB"},
-    "sqlite": {"category": "rdb", "label": "SQLite"},
+    # Legacy alias kept for existing PostgreSQL rows
+    "postgresql": {"category": "db", "label": "PostgreSQL (Legacy)"},
     # Local file storage
     "local_files": {"category": "storage", "label": "Local files"},
 }
@@ -100,7 +100,9 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
             value = value.strip()
         if value in (None, ""):
             continue
-        if key in ("dimensions", "port"):
+        if key == "dimensions":
+            continue
+        if key == "port":
             try:
                 value = int(value)
             except (TypeError, ValueError):
@@ -135,8 +137,7 @@ def row_to_internal(row: Any) -> Dict[str, Any]:
         "provider": row["provider"],
         "config": config,
         "credentials": _loads(row["credentials_json"]),
-        "detected_dimensions": row["detected_dimensions"],
-        "dimensions": row["detected_dimensions"] or config.get("dimensions"),
+        "dimensions": None,
         "status": row["status"] or "untested",
         "status_message": row["status_message"],
         "last_tested_at": _iso(row["last_tested_at"]),
@@ -156,7 +157,7 @@ def row_to_public(row: Any) -> Dict[str, Any]:
 
 
 SELECT_COLUMNS = """
-    id, name, category, provider, config_json, credentials_json, detected_dimensions,
+    id, name, category, provider, config_json, credentials_json,
     status, status_message, last_tested_at, created_at, updated_at
 """
 
