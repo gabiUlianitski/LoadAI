@@ -3,6 +3,7 @@ Workflow Components API Routes
 API endpoints for workflow component management
 """
 from fastapi import APIRouter, HTTPException
+from routes.variables import fetch_global_variables_map
 from pydantic import BaseModel
 from typing import Any, Dict, List, Optional
 import json
@@ -128,9 +129,20 @@ async def execute_component(component_type: str, request: ComponentExecuteReques
             logs=[error_msg]
         )
     
+    try:
+        global_map = await fetch_global_variables_map()
+    except Exception:
+        global_map = {}
+    exec_inputs = dict(request.inputs or {})
+    wf_vars = exec_inputs.get("_flow_variables") if isinstance(exec_inputs.get("_flow_variables"), dict) else {}
+    in_globals = exec_inputs.get("_global_variables") if isinstance(exec_inputs.get("_global_variables"), dict) else {}
+    merged_globals = {**global_map, **in_globals}
+    exec_inputs["_global_variables"] = merged_globals
+    exec_inputs["_flow_variables"] = {**merged_globals, **wf_vars}
+
     # Execute component
     try:
-        result = await comp.execute(request.inputs, request.config)
+        result = await comp.execute(exec_inputs, request.config)
         return ComponentExecuteResponse(
             success=result.success,
             data=result.data,

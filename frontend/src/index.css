@@ -63,3 +63,24 @@ html[dir='rtl'] .MuiTableCell-root:not([align]),
 html[dir='rtl'] .MuiTableCell-head:not([align]) {
   text-align: right;
 }
+
+
+/* Dark sleek scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #3a3a5a #141426;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: #141426;
+}
+*::-webkit-scrollbar-thumb {
+  background: #3a3a5a;
+  border-radius: 3px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #52527a;
+}

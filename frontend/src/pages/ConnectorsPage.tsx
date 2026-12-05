@@ -72,6 +72,7 @@ const CATEGORY_ICON: Record<ConnectorCategory, ReactElement> = {
   file: <InsertDriveFile fontSize="small" />,
   rdb: <Dns fontSize="small" />,
   storage: <FolderOpen fontSize="small" />,
+  mcp: <Storage fontSize="small" />,
 };
 
 const STATUS_STYLE: Record<ConnectorStatus, { bg: string; fg: string; dot: string }> = {
@@ -214,6 +215,17 @@ const PROVIDER_FORMS: Record<string, ProviderForm> = {
     ],
     credentials: [],
   },
+  mcp_server: {
+    config: [
+      { key: 'transport', labelKey: 'Transport (streamable_http / sse / stdio)', placeholder: 'streamable_http', required: true },
+      { key: 'server_url', labelKey: 'MCP Server URL (for HTTP / SSE)', placeholder: 'http://localhost:3001/mcp' },
+      { key: 'command', labelKey: 'Stdio Command (for Stdio)', placeholder: 'npx', half: true },
+      { key: 'args', labelKey: 'Command Arguments (for Stdio)', placeholder: '-y @modelcontextprotocol/server-filesystem C:\\data', half: true },
+    ],
+    credentials: [
+      { key: 'api_key', labelKey: 'Bearer Token / API Key (optional)' },
+    ],
+  },
   npy: {
     config: [
       {
@@ -299,7 +311,7 @@ export default function ConnectorsPage() {
   }, [fetchConnectors]);
 
   const counts = useMemo(() => {
-    const result: Record<ConnectorCategory, number> = { db: 0, model: 0, file: 0, rdb: 0, storage: 0 };
+    const result: Record<ConnectorCategory, number> = { db: 0, model: 0, file: 0, rdb: 0, storage: 0, mcp: 0 };
     connectors.forEach((c) => {
       result[c.category] = (result[c.category] || 0) + 1;
     });

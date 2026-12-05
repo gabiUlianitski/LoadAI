@@ -21,6 +21,8 @@ from routes.connectors import router as connectors_router
 from routes.models import router as models_router
 from routes.filesystem import router as filesystem_router
 from routes.playground import router as playground_router
+from routes.mcp_client import router as mcp_client_router
+from routes.variables import router as variables_router
 from vector_pipeline.embedding_models import import_legacy_model_connectors
 
 SQL_DIR = Path(__file__).resolve().parent / "sql"
@@ -74,6 +76,8 @@ app.include_router(connectors_router, prefix="/api/connectors", tags=["Connector
 app.include_router(models_router, prefix="/api/models", tags=["Embedding Models"])
 app.include_router(filesystem_router, prefix="/api/filesystem", tags=["Filesystem"])
 app.include_router(playground_router, prefix="/api/playground", tags=["Playground"])
+app.include_router(mcp_client_router, prefix="/api/mcp", tags=["MCP Client"])
+app.include_router(variables_router, prefix="/api/variables", tags=["Global Variables"])
 
 
 @app.get("/")

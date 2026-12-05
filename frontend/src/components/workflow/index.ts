@@ -12,6 +12,7 @@ import { TriggerEventConfig } from './configs/TriggerEventConfig';
 import { ApiRequestConfig } from './configs/ApiRequestConfig';
 import { ConditionConfig } from './configs/ConditionConfig';
 import { LoopConfig } from './configs/LoopConfig';
+import { LoopEndConfig } from './configs/LoopEndConfig';
 import { TransformConfig } from './configs/TransformConfig';
 import { MergeConfig } from './configs/MergeConfig';
 import { DelayConfig } from './configs/DelayConfig';
@@ -41,6 +42,7 @@ import { ModelTargetConfig } from './configs/ModelTargetConfig';
 import { DocumentEmbedderConfig } from './configs/DocumentEmbedderConfig';
 import { VectorFieldMapperConfig } from './configs/VectorFieldMapperConfig';
 import { RawDataSourceConfig } from './configs/RawDataSourceConfig';
+import { MCPSourceConfig } from './configs/MCPSourceConfig';
 import { RdbSourceConfig } from './configs/RdbSourceConfig';
 import { RdbTargetConfig } from './configs/RdbTargetConfig';
 import { FileSourceConfig } from './configs/FileSourceConfig';
@@ -57,6 +59,7 @@ export const componentRegistry: Record<string, ComponentConfig> = {
   'api-request': ApiRequestConfig,
   'condition': ConditionConfig,
   'loop': LoopConfig,
+  'loop_end': LoopEndConfig,
   'data-transform': TransformConfig,
   'merge': MergeConfig,
   'delay': DelayConfig,
@@ -90,6 +93,7 @@ export const componentRegistry: Record<string, ComponentConfig> = {
   'vectorvault-model-target': ModelTargetConfig,
   'document-embedder': DocumentEmbedderConfig,
   'raw-data-source': RawDataSourceConfig,
+  'mcp-source': MCPSourceConfig,
   'rdb-source': RdbSourceConfig,
   'rdb-target': RdbTargetConfig,
   'file-source': FileSourceConfig,

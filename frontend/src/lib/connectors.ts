@@ -9,7 +9,7 @@ import type { PgDiscoverResult } from './pgConnection';
  * db = vector DB, file = vector file storage, rdb = relational DB, storage = local file storage.
  * model = legacy AI model connectors (embedding models now live in the registry, see lib/models.ts).
  */
-export type ConnectorCategory = 'db' | 'model' | 'file' | 'rdb' | 'storage';
+export type ConnectorCategory = 'db' | 'model' | 'file' | 'rdb' | 'storage' | 'mcp';
 export type ConnectorStatus = 'connected' | 'untested' | 'error';
 
 export interface Connector {
@@ -45,7 +45,7 @@ export interface ProviderInfo {
   color: string;
 }
 
-export const CONNECTOR_CATEGORIES: ConnectorCategory[] = ['db', 'model', 'file', 'rdb', 'storage'];
+export const CONNECTOR_CATEGORIES: ConnectorCategory[] = ['db', 'model', 'file', 'rdb', 'storage', 'mcp'];
 
 export const PROVIDERS: Record<ConnectorCategory, ProviderInfo[]> = {
   db: [
@@ -82,6 +82,7 @@ export const PROVIDERS: Record<ConnectorCategory, ProviderInfo[]> = {
     { id: 'sqlite', label: 'SQLite', color: '#0f80cc' },
   ],
   storage: [{ id: 'local_files', label: 'Local files', color: '#0d9488' }],
+  mcp: [{ id: 'mcp_server', label: 'MCP Server (HTTP / SSE / Stdio)', color: '#6366f1' }],
 };
 
 export function providerInfo(provider: string): ProviderInfo {

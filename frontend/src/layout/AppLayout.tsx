@@ -1,6 +1,7 @@
+import { useState } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
-import { Box, List, ListItemButton, ListItemIcon, ListItemText, Typography } from '@mui/material';
-import { Schema, AccountTree, ViewModule, Api, Hub, Psychology, Translate, AutoAwesome } from '@mui/icons-material';
+import { Box, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Tooltip, Typography } from '@mui/material';
+import { Schema, AccountTree, ViewModule, Api, Hub, Psychology, Translate, AutoAwesome, ChevronLeft, ChevronRight } from '@mui/icons-material';
 import type { ReactNode } from 'react';
 import { useLabels } from '../contexts/LabelsContext';
 
@@ -39,6 +40,7 @@ const NAV_ITEMS: NavItem[] = [
 
 export default function AppLayout() {
   const location = useLocation();
+  const [navCollapsed, setNavCollapsed] = useState(false);
   const { t, language, direction, setLanguage } = useLabels();
   const current = NAV_ITEMS.find((n) => location.pathname.startsWith(n.path));
 
@@ -48,7 +50,7 @@ export default function AppLayout() {
       <Box
         component="nav"
         sx={{
-          width: SIDEBAR_WIDTH,
+          width: navCollapsed ? 60 : SIDEBAR_WIDTH, transition: 'width 0.18s ease',
           flexShrink: 0,
           background: dark.sidebarBg,
           borderInlineEnd: `1px solid ${dark.border}`,
@@ -59,10 +61,17 @@ export default function AppLayout() {
           flexDirection: 'column',
         }}
       >
-        <Box sx={{ height: HEADER_HEIGHT, px: 2.5, display: 'flex', alignItems: 'center', borderBottom: `1px solid ${dark.border}` }}>
-          <Typography variant="h6" sx={{ color: '#fff', fontWeight: 700, letterSpacing: 0.5 }}>
-            Load<span style={{ color: dark.accent }}>AI</span>
-          </Typography>
+        <Box sx={{ height: HEADER_HEIGHT, px: navCollapsed ? 1 : 2, display: 'flex', alignItems: 'center', justifyContent: navCollapsed ? 'center' : 'space-between', borderBottom: `1px solid ${dark.border}` }}>
+          {!navCollapsed && (
+            <Typography variant="h6" sx={{ color: '#fff', fontWeight: 700, letterSpacing: 0.5 }}>
+              Load<span style={{ color: dark.accent }}>AI</span>
+            </Typography>
+          )}
+          <Tooltip title={navCollapsed ? 'Expand sidebar' : 'Snooze sidebar to left'}>
+            <IconButton size="small" onClick={() => setNavCollapsed(c => !c)} sx={{ color: '#cbd5e1', bgcolor: 'rgba(255,255,255,0.06)', '&:hover': { bgcolor: 'rgba(99,102,241,0.3)', color: '#fff' } }}>
+              {navCollapsed ? <ChevronRight fontSize="small" /> : <ChevronLeft fontSize="small" />}
+            </IconButton>
+          </Tooltip>
         </Box>
 
         <List sx={{ px: 1.5, pt: 2, flex: 1 }}>
@@ -85,10 +94,10 @@ export default function AppLayout() {
                 }}
               >
                 <ListItemIcon sx={{ minWidth: 40, color: selected ? '#fff' : dark.textMuted }}>{item.icon}</ListItemIcon>
-                <ListItemText
+                {!navCollapsed && <ListItemText
                   primary={item.labelKey.startsWith('nav.') ? t(item.labelKey) : item.labelKey}
                   slotProps={{ primary: { sx: { color: selected ? '#fff' : dark.text, fontSize: 14, fontWeight: selected ? 600 : 400 } } }}
-                />
+                />}
               </ListItemButton>
             );
           })}
@@ -103,10 +112,10 @@ export default function AppLayout() {
             <ListItemIcon sx={{ minWidth: 40, color: dark.textMuted }}>
               <Translate />
             </ListItemIcon>
-            <ListItemText
+            {!navCollapsed && <ListItemText
               primary={t('app.language_switch')}
               slotProps={{ primary: { sx: { color: dark.text, fontSize: 14 } } }}
-            />
+            />}
           </ListItemButton>
         </Box>
       </Box>

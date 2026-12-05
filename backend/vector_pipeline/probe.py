@@ -274,6 +274,27 @@ _PROBES = {
 }
 
 
+async def _probe_mcp(connector: Dict[str, Any]) -> Dict[str, Any]:
+    from workflow_components.integrations.mcp_source import open_mcp_session
+    cfg_merged = {**(connector.get("config") or {}), **(connector.get("credentials") or {})}
+    if cfg_merged.get("api_key") and not cfg_merged.get("headers_json"):
+        cfg_merged["headers_json"] = {"Authorization": f"Bearer {cfg_merged['api_key']}"}
+    async with open_mcp_session(cfg_merged) as session:
+        tools_res = await session.list_tools()
+        tools = getattr(tools_res, "tools", []) or []
+        res_count = 0
+        try:
+            res_list = await session.list_resources()
+            res_count = len(getattr(res_list, "resources", []) or [])
+        except Exception:
+            pass
+    return _result(
+        "connected",
+        f"Connected to MCP server ({len(tools)} tools, {res_count} resources)",
+        details={"tools": len(tools), "resources": res_count},
+    )
+
+
 async def probe_connector(connector: Dict[str, Any]) -> Dict[str, Any]:
     try:
         if connector["category"] == "model":
@@ -284,6 +305,8 @@ async def probe_connector(connector: Dict[str, Any]) -> Dict[str, Any]:
             result = await probe_rdb(connector)
         elif connector["category"] == "storage":
             result = await probe_storage(connector)
+        elif connector["category"] == "mcp":
+            result = await _probe_mcp(connector)
         elif connector["provider"] in _PROBES:
             result = await _PROBES[connector["provider"]](connector)
         else:

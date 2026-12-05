@@ -13,7 +13,7 @@ from typing import Any, Dict, Optional
 from database import get_connection
 
 # db = vector databases, file = vector files / S3, rdb = relational databases, storage = local files
-CATEGORIES = ("db", "model", "file", "rdb", "storage")
+CATEGORIES = ("db", "model", "file", "rdb", "storage", "mcp")
 
 PROVIDERS: Dict[str, Dict[str, str]] = {
     # Unified Databases (Relational + Vector + Supabase HTTPS)
@@ -43,6 +43,7 @@ PROVIDERS: Dict[str, Dict[str, str]] = {
     "postgresql": {"category": "db", "label": "PostgreSQL (Legacy)"},
     # Local file storage
     "local_files": {"category": "storage", "label": "Local files"},
+    "mcp_server": {"category": "mcp", "label": "MCP Server (HTTP / SSE / Stdio)"},
 }
 
 MASK_PREFIX = "****"

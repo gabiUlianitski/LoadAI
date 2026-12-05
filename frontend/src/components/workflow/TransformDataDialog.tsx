@@ -2,9 +2,21 @@ import React, { useEffect, useState } from 'react';
 import { connectorsApi } from '../../lib/connectors';
 import ConnectorSelect from './ConnectorSelect';
 import { API_BASE_URL } from '../../config';
-import { 
-  Box, Typography, TextField, Button, IconButton, Tabs, Tab, 
-  Select, MenuItem, FormControl, Chip, CircularProgress, Tooltip 
+import {
+  Box,
+  Typography,
+  TextField,
+  Button,
+  IconButton,
+  Tabs,
+  Tab,
+  Select,
+  MenuItem,
+  FormControl,
+  Chip,
+  CircularProgress,
+  Tooltip,
+  InputLabel,
 } from '@mui/material';
 import { 
   Delete, Save, Close, Refresh, Add, DataObject, FolderOpen, 
@@ -47,6 +59,7 @@ interface TransformDataDialogProps {
   upstreamNode?: WorkflowNode;
   component: any;
   flowVariables?: FlowVariable[];
+  globalVariables?: FlowVariable[];
   onSave: (config: Record<string, any>) => void;
   onClose: () => void;
   isMaximized?: boolean;
@@ -59,6 +72,7 @@ export default function TransformDataDialog({
   upstreamNode, 
   component, 
   flowVariables = [],
+  globalVariables = [],
   onSave, 
   onClose,
   isMaximized,
@@ -219,11 +233,77 @@ export default function TransformDataDialog({
     };
   };
 
+  const blocksToCode = (blocks: TransformBlock[], indent = ''): string => {
+    const out: string[] = [];
+    for (const b of blocks || []) {
+      const c = b.config || {};
+      if (b.type === 'set_value' && c.target) {
+        const rhs = c.expression || (c.source ? `input.${c.source}` : '');
+        if (rhs) out.push(`${indent}output.${c.target} = ${rhs};`);
+      } else if (b.type === 'condition' && c.condition) {
+        const children: TransformBlock[] = Array.isArray(c.children) ? c.children : [];
+        const inner = children.length > 0
+          ? blocksToCode(children, indent + '  ')
+          : String(c.then_code || '').trim().split(/\r?\n/).filter(Boolean).map(l => `${indent}  ${l.trim().replace(/;$/, '')};`).join('\n');
+        out.push(inner ? `${indent}if (${c.condition}) {\n${inner}\n${indent}}` : `${indent}// if (${c.condition})`);
+      } else if (b.type === 'transform' && (c.target || c.code)) {
+        if (c.target && c.expression) out.push(`${indent}output.${c.target} = ${c.expression};`);
+        else if (c.code) out.push(String(c.code).trim().split(/\r?\n/).map(l => `${indent}${l}`).join('\n'));
+      } else if (b.type === 'loop' && c.code) {
+        out.push(String(c.code).trim().split(/\r?\n/).map(l => `${indent}${l}`).join('\n'));
+      }
+    }
+    return out.join('\n');
+  };
+
+  const parseCodeToBlocks = (codeStr: string, existing: TransformBlock[] = []): TransformBlock[] => {
+    const lines = String(codeStr || '').split(/\r?\n/);
+    const parseRange = (start: number, end: number, pfx: string): TransformBlock[] => {
+      const res: TransformBlock[] = [];
+      let i = start;
+      while (i < end) {
+        const line = lines[i].trim();
+        if (!line) { i++; continue; }
+        const ifM = line.match(/^(?:\/\/\s*)?if\s*\((.+)\)\s*\{?$/);
+        if (ifM) {
+          let bodyStart = i + 1, bodyEnd = i + 1;
+          if (line.endsWith('{')) {
+            let depth = 1;
+            while (bodyEnd < end && depth > 0) {
+              const t = lines[bodyEnd].trim();
+              if (t.endsWith('{')) depth++;
+              else if (t === '}') depth--;
+              bodyEnd++;
+            }
+            const children = parseRange(bodyStart, bodyEnd - 1, `${pfx}-${res.length}`);
+            res.push({ id: `code-block${pfx}-${res.length}-cond`, type: 'condition', config: { condition: ifM[1].trim(), children } });
+            i = bodyEnd;
+            continue;
+          }
+          res.push({ id: `code-block${pfx}-${res.length}-cond`, type: 'condition', config: { condition: ifM[1].trim(), children: [] } });
+          i++;
+          continue;
+        }
+        const m = line.replace(/;$/, '').match(/^(?:output\.)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/);
+        if (m) res.push({ id: `code-block${pfx}-${res.length}-${m[1]}`, type: 'set_value', config: { target: m[1].trim(), expression: m[2].trim() } });
+        i++;
+      }
+      return res;
+    };
+    const parsed = parseRange(0, lines.length, '');
+    return parsed.length > 0 ? parsed : (existing || []);
+  };
+
   useEffect(() => {
     if (Array.isArray(config.output_mappings) && config.output_mappings.some((m: any) => m?.source && m?.target)) {
       setConfig((prev) => ({
         ...prev,
         ...buildTransformFromMappings(prev.output_mappings, prev),
+      }));
+    } else if (config.transformation_code && config.transformation_code.trim()) {
+      setConfig((prev) => ({
+        ...prev,
+        transformation_blocks: parseCodeToBlocks(prev.transformation_code, prev.transformation_blocks),
       }));
     }
   }, []);
@@ -404,7 +484,7 @@ export default function TransformDataDialog({
         >
           {!isEmpty && (
             <ChevronRight sx={{ 
-              fontSize: 12, 
+              fontSize: 13.5, 
               color: '#8b5cf6', 
               transform: isExpanded ? 'rotate(90deg)' : 'none',
               transition: 'transform 0.2s',
@@ -427,12 +507,12 @@ export default function TransformDataDialog({
                 <Box key={idx} sx={{ pl: 2.5, borderLeft: '1px solid #3a3a5a', ml: 0.75 }}>
                   {isArray ? (
                     <Box sx={{ display: 'flex', alignItems: 'flex-start' }}>
-                      <span style={{ color: '#7070a0', marginRight: 4 }}>{key}:</span>
+                      <span style={{ color: '#cbd5e1', marginRight: 4 }}>{key}:</span>
                       {renderJsonTree(value, childPath, depth + 1)}
                     </Box>
                   ) : (
                     <Box sx={{ display: 'flex', alignItems: 'flex-start' }}>
-                      <span style={{ color: '#e0e0e0', marginRight: 4 }}>"{key}":</span>
+                      <span style={{ color: '#f8fafc', marginRight: 4 }}>"{key}":</span>
                       {renderJsonTree(value, childPath, depth + 1)}
                     </Box>
                   )}
@@ -458,10 +538,10 @@ export default function TransformDataDialog({
     },
     '& .MuiOutlinedInput-input': {
       color: '#ffffff',
-      '&::placeholder': { color: '#8080a0', opacity: 1 },
+      '&::placeholder': { color: '#e2e8f0', opacity: 1 },
     },
-    '& .MuiSelect-icon': { color: '#a0a0c0' },
-    '& .MuiInputLabel-root': { color: '#8080a0' },
+    '& .MuiSelect-icon': { color: '#f1f5f9' },
+    '& .MuiInputLabel-root': { color: '#e2e8f0' },
   };
 
     useEffect(() => {
@@ -573,22 +653,17 @@ export default function TransformDataDialog({
   };
 
   const addBlock = (type: TransformBlock['type']) => {
-    const newBlock: TransformBlock = {
-      id: `block-${Date.now()}`,
-      type,
-      config: {},
-    };
-    setConfig({
-      ...config,
-      transformation_blocks: [...config.transformation_blocks, newBlock],
-    });
+    const cfg = type === 'condition' ? { condition: 'vars.index >= 0', then_code: 'output.OutIndex = vars.index' } : type === 'set_value' ? { target: 'OutIndex', expression: 'vars.index' } : { code: '' };
+    const next = [...config.transformation_blocks, { id: `block-${Date.now()}`, type, config: cfg }];
+    setConfig({ ...config, transformation_blocks: next, transformation_code: blocksToCode(next) });
   };
-
+  const updateBlock = (id: string, patch: Record<string, any>) => {
+    const next = config.transformation_blocks.map((b: TransformBlock) => b.id === id ? { ...b, config: { ...(b.config || {}), ...patch } } : b);
+    setConfig({ ...config, transformation_blocks: next, transformation_code: blocksToCode(next) });
+  };
   const removeBlock = (id: string) => {
-    setConfig({
-      ...config,
-      transformation_blocks: config.transformation_blocks.filter((b: TransformBlock) => b.id !== id),
-    });
+    const next = config.transformation_blocks.filter((b: TransformBlock) => b.id !== id);
+    setConfig({ ...config, transformation_blocks: next, transformation_code: blocksToCode(next) });
   };
 
   const handleSave = () => {
@@ -679,7 +754,7 @@ export default function TransformDataDialog({
             }}
           >
             {depth > 0 && (
-              <Box sx={{ display: 'flex', alignItems: 'center', color: '#5a5a7a', fontSize: 9, fontFamily: 'monospace', userSelect: 'none' }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', color: '#5a5a7a', fontSize: 11.5, fontFamily: 'monospace', userSelect: 'none' }}>
                 {'│  '.repeat(depth - 1)}├─
               </Box>
             )}
@@ -691,7 +766,7 @@ export default function TransformDataDialog({
                 bgcolor: isSelected ? '#8b5cf6' : 'transparent',
                 display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
               }}>
-                {isSelected && <Typography sx={{ fontSize: 9, color: '#fff', lineHeight: 1 }}>✓</Typography>}
+                {isSelected && <Typography sx={{ fontSize: 11.5, color: '#fff', lineHeight: 1 }}>✓</Typography>}
               </Box>
             )}
             
@@ -700,7 +775,7 @@ export default function TransformDataDialog({
                 onClick={(e) => { e.stopPropagation(); toggleNode(fullPath); }}
                 sx={{ cursor: 'pointer', display: 'flex', alignItems: 'center', px: 0.25, '&:hover': { color: '#8b5cf6' } }}
               >
-                <Typography sx={{ fontSize: 10, color: '#6366f1' }}>
+                <Typography sx={{ fontSize: 13.5, color: '#6366f1' }}>
                   {expandedNodes[fullPath] ? '📂' : '📁'}
                 </Typography>
               </Box>
@@ -709,7 +784,7 @@ export default function TransformDataDialog({
             <Typography 
               onClick={(e) => { if (hasChildren) { e.stopPropagation(); toggleNode(fullPath); } }}
               sx={{ 
-                fontSize: 10, color: field ? (isSelected ? '#fff' : '#c0c0e0') : '#7070a0',
+                fontSize: 13.5, color: field ? (isSelected ? '#fff' : '#c0c0e0') : '#cbd5e1',
                 fontWeight: hasChildren ? 600 : 400, cursor: hasChildren ? 'pointer' : 'default',
                 '&:hover': hasChildren ? { color: '#8b5cf6' } : {},
               }}
@@ -731,8 +806,8 @@ export default function TransformDataDialog({
                   color: field.type === 'number' ? '#3b82f6' : 
                          field.type === 'boolean' ? '#f59e0b' :
                          field.type === 'array' ? '#8b5cf6' :
-                         field.type === 'object' ? '#22c55e' : '#8080a0',
-                  fontSize: 8, '& .MuiChip-label': { px: 0.5, py: 0 },
+                         field.type === 'object' ? '#22c55e' : '#e2e8f0',
+                  fontSize: 12.5, '& .MuiChip-label': { px: 0.5, py: 0 },
                 }}
               />
             )}
@@ -769,7 +844,7 @@ export default function TransformDataDialog({
           </Box>
           <Box>
             <Typography sx={{ fontSize: 14, fontWeight: 600 }}>Configure Transform Data</Typography>
-            <Typography sx={{ fontSize: 10, color: '#9090b0' }}>Input → Transform → Output</Typography>
+            <Typography sx={{ fontSize: 13.5, color: '#e2e8f0' }}>Input → Transform → Output</Typography>
           </Box>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
@@ -777,7 +852,7 @@ export default function TransformDataDialog({
             size="small"
             onClick={() => setConfig({ ...config, log_level: (config.log_level || 'normal') === 'verbose' ? 'normal' : 'verbose' })}
             sx={{
-              fontSize: 10,
+              fontSize: 13.5,
               textTransform: 'none',
               py: 0.25,
               px: 1,
@@ -790,10 +865,10 @@ export default function TransformDataDialog({
           >
             Log: {(config.log_level || 'normal') === 'verbose' ? 'Verbose' : 'Normal'}
           </Button>
-          <IconButton size="small" onClick={onToggleMaximize} sx={{ color: '#9090b0', '&:hover': { color: '#6366f1' } }} title={isMaximized ? 'Minimize' : 'Maximize'}>
+          <IconButton size="small" onClick={onToggleMaximize} sx={{ color: '#e2e8f0', '&:hover': { color: '#6366f1' } }} title={isMaximized ? 'Minimize' : 'Maximize'}>
             {isMaximized ? <Box sx={{ fontSize: 14, fontWeight: 'bold' }}>⊟</Box> : <Box sx={{ fontSize: 14, fontWeight: 'bold' }}>⊞</Box>}
           </IconButton>
-          <IconButton size="small" onClick={onClose} sx={{ color: '#9090b0', '&:hover': { color: '#ef4444' } }}>
+          <IconButton size="small" onClick={onClose} sx={{ color: '#e2e8f0', '&:hover': { color: '#ef4444' } }}>
             <Close sx={{ fontSize: 18 }} />
           </IconButton>
         </Box>
@@ -816,7 +891,7 @@ export default function TransformDataDialog({
           variant="fullWidth"
           sx={{
             minHeight: 32,
-            '& .MuiTab-root': { color: '#8080a0', fontWeight: 500, fontSize: 11, textTransform: 'none', minHeight: 32, py: 0.5, '&.Mui-selected': { color: '#fff' } },
+            '& .MuiTab-root': { color: '#e2e8f0', fontWeight: 500, fontSize: 12.5, textTransform: 'none', minHeight: 32, py: 0.5, '&.Mui-selected': { color: '#fff' } },
             '& .MuiTabs-indicator': { bgcolor: '#8b5cf6', height: 2 },
           }}
         >
@@ -835,16 +910,16 @@ export default function TransformDataDialog({
             <Box sx={{ p: 2, bgcolor: '#252540', borderRadius: 2, border: '1px solid #3a3a5a' }}>
               <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
                 <Box>
-                  <Typography sx={{ fontSize: 12, color: '#e2e8f0', fontWeight: 600 }}>Input Fields from Connected Upstream Component</Typography>
-                  <Typography sx={{ fontSize: 10.5, color: '#94a3b8' }}>{upstreamNode ? `Source: ${upstreamNode.config?.template_name || upstreamNode.type}` : 'No upstream component connected yet.'}</Typography>
+                  <Typography sx={{ fontSize: 13.5, color: '#e2e8f0', fontWeight: 600 }}>Input Fields from Connected Upstream Component</Typography>
+                  <Typography sx={{ fontSize: 13.5, color: '#94a3b8' }}>{upstreamNode ? `Source: ${upstreamNode.config?.template_name || upstreamNode.type}` : 'No upstream component connected yet.'}</Typography>
                 </Box>
-                <Typography sx={{ fontSize: 10, color: '#8b5cf6', fontWeight: 600 }}>Selected: {config.selected_fields?.length || 0} / {(config.parsed_fields || []).length}</Typography>
+                <Typography sx={{ fontSize: 13.5, color: '#8b5cf6', fontWeight: 600 }}>Selected: {config.selected_fields?.length || 0} / {(config.parsed_fields || []).length}</Typography>
               </Box>
               {(config.parsed_fields || []).length > 0 ? (
                 <>
                   <Box sx={{ display: 'flex', gap: 1, mb: 1.5 }}>
-                    <Button size="small" onClick={() => setConfig({ ...config, selected_fields: config.parsed_fields.map((f: ParsedField) => f.name) })} sx={{ fontSize: 9, color: '#8b5cf6', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Select All</Button>
-                    <Button size="small" onClick={() => setConfig({ ...config, selected_fields: [] })} sx={{ fontSize: 9, color: '#7070a0', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Clear All</Button>
+                    <Button size="small" onClick={() => setConfig({ ...config, selected_fields: config.parsed_fields.map((f: ParsedField) => f.name) })} sx={{ fontSize: 11.5, color: '#8b5cf6', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Select All</Button>
+                    <Button size="small" onClick={() => setConfig({ ...config, selected_fields: [] })} sx={{ fontSize: 11.5, color: '#cbd5e1', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Clear All</Button>
                   </Box>
                   <Box sx={{ maxHeight: 340, overflowY: 'auto', bgcolor: '#1a1a2e', borderRadius: 1.5, p: 1.5, border: '1px solid #3a3a5a' }}>
                     {config.parsed_fields.map((f: ParsedField, idx: number) => {
@@ -853,10 +928,10 @@ export default function TransformDataDialog({
                         <Box key={idx} onClick={() => { const cur = config.selected_fields || []; setConfig({ ...config, selected_fields: checked ? cur.filter((x: string) => x !== f.name) : [...cur, f.name] }); }}
                           sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1, py: 0.6, borderRadius: 1, cursor: 'pointer', '&:hover': { bgcolor: 'rgba(139, 92, 246, 0.12)' } }}>
                           <Box sx={{ width: 14, height: 14, borderRadius: 0.5, bgcolor: checked ? '#8b5cf6' : 'transparent', border: '1px solid', borderColor: checked ? '#8b5cf6' : '#5a5a7a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                            {checked && <Typography sx={{ fontSize: 9, color: '#fff' }}>?</Typography>}
+                            {checked && <Typography sx={{ fontSize: 11.5, color: '#fff' }}>?</Typography>}
                           </Box>
                           <Typography sx={{ fontSize: 11.5, color: '#e2e8f0', fontFamily: 'monospace', fontWeight: 500 }}>{f.name}</Typography>
-                          <Typography sx={{ fontSize: 9.5, color: '#7070a0', ml: 'auto' }}>{f.type}</Typography>
+                          <Typography sx={{ fontSize: 9.5, color: '#cbd5e1', ml: 'auto' }}>{f.type}</Typography>
                         </Box>
                       );
                     })}
@@ -864,8 +939,8 @@ export default function TransformDataDialog({
                 </>
               ) : (
                 <Box sx={{ p: 3, textAlign: 'center', bgcolor: '#1a1a2e', borderRadius: 1.5, border: '1px dashed #3a3a5a' }}>
-                  <Typography sx={{ fontSize: 12, color: '#94a3b8', mb: 0.5 }}>No input fields available yet.</Typography>
-                  <Typography sx={{ fontSize: 10.5, color: '#64748b' }}>Open the connected upstream source component and click "Parse Fields" first.</Typography>
+                  <Typography sx={{ fontSize: 13.5, color: '#94a3b8', mb: 0.5 }}>No input fields available yet.</Typography>
+                  <Typography sx={{ fontSize: 13.5, color: '#64748b' }}>Open the connected upstream source component and click "Parse Fields" first.</Typography>
                 </Box>
               )}
             </Box>
@@ -873,11 +948,11 @@ export default function TransformDataDialog({
             <Box>
             <Box sx={{ p: 1.5, mb: 2, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #3a3a5a', display: 'flex', gap: 1.5, alignItems: 'flex-end', flexWrap: 'wrap' }}>
               <Box sx={{ flex: 2, minWidth: 220 }}>
-                <Typography sx={{ fontSize: 11, color: '#b0b0d0', mb: 0.5, fontWeight: 500 }}>File / Storage Connector <span style={{ color: '#ef4444' }}>*</span></Typography>
+                <Typography sx={{ fontSize: 12.5, color: '#f8fafc', mb: 0.5, fontWeight: 500 }}>File / Storage Connector <span style={{ color: '#ef4444' }}>*</span></Typography>
                 <ConnectorSelect value={config.connector_id || ''} categories={['file', 'storage']} onChange={(id) => setConfig({ ...config, connector_id: id })} sx={{ bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } }} />
               </Box>
               <Box sx={{ flex: 1, minWidth: 130 }}>
-                <Typography sx={{ fontSize: 11, color: '#b0b0d0', mb: 0.5, fontWeight: 500 }}>Max Records (0 = all)</Typography>
+                <Typography sx={{ fontSize: 12.5, color: '#f8fafc', mb: 0.5, fontWeight: 500 }}>Max Records (0 = all)</Typography>
                 <TextField fullWidth size="small" type="number" value={config.max_records ?? 0} onChange={(e) => setConfig({ ...config, max_records: parseInt(e.target.value, 10) || 0 })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
               </Box>
             </Box>
@@ -899,8 +974,8 @@ export default function TransformDataDialog({
                     '&:hover': { bgcolor: config.input_source === opt.value ? undefined : 'rgba(99, 102, 241, 0.1)' },
                   }}
                 >
-                  <Box sx={{ color: config.input_source === opt.value ? '#fff' : '#7070a0', display: 'flex', alignItems: 'center' }}>{opt.icon}</Box>
-                  <Typography sx={{ fontSize: 11, fontWeight: config.input_source === opt.value ? 600 : 400, color: config.input_source === opt.value ? '#fff' : '#8080a0' }}>{opt.label}</Typography>
+                  <Box sx={{ color: config.input_source === opt.value ? '#fff' : '#cbd5e1', display: 'flex', alignItems: 'center' }}>{opt.icon}</Box>
+                  <Typography sx={{ fontSize: 12.5, fontWeight: config.input_source === opt.value ? 600 : 400, color: config.input_source === opt.value ? '#fff' : '#e2e8f0' }}>{opt.label}</Typography>
                 </Box>
               ))}
             </Box>
@@ -911,7 +986,7 @@ export default function TransformDataDialog({
                 <Box sx={{ display: 'flex', gap: 1, mb: 2, p: 1.5, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #3a3a5a' }}>
                   {/* Format */}
                   <Box sx={{ flex: 1, borderRight: '1px solid #3a3a5a', pr: 1.5 }}>
-                    <Typography sx={{ fontSize: 10, color: '#7070a0', mb: 0.75, textAlign: 'center' }}>Format</Typography>
+                    <Typography sx={{ fontSize: 13.5, color: '#cbd5e1', mb: 0.75, textAlign: 'center' }}>Format</Typography>
                     <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'center' }}>
                       {[{ value: 'json', label: 'JSON' }, { value: 'delimited', label: 'CSV' }].map(opt => (
                         <Box
@@ -924,7 +999,7 @@ export default function TransformDataDialog({
                             border: '1px solid', borderColor: config.input_format === opt.value ? '#8b5cf6' : '#3a3a5a',
                           }}
                         >
-                          <Typography sx={{ fontSize: 10, fontWeight: config.input_format === opt.value ? 600 : 400, color: config.input_format === opt.value ? '#fff' : '#8080a0' }}>{opt.label}</Typography>
+                          <Typography sx={{ fontSize: 13.5, fontWeight: config.input_format === opt.value ? 600 : 400, color: config.input_format === opt.value ? '#fff' : '#e2e8f0' }}>{opt.label}</Typography>
                         </Box>
                       ))}
                     </Box>
@@ -932,12 +1007,12 @@ export default function TransformDataDialog({
 
                   {/* Records & Header */}
                   <Box sx={{ flex: 1, borderRight: '1px solid #3a3a5a', pr: 1.5 }}>
-                    <Typography sx={{ fontSize: 10, color: '#7070a0', mb: 0.75, textAlign: 'center' }}>Sample Records</Typography>
+                    <Typography sx={{ fontSize: 13.5, color: '#cbd5e1', mb: 0.75, textAlign: 'center' }}>Sample Records</Typography>
                     <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, justifyContent: 'center' }}>
                       <TextField
                         size="small" type="number" value={config.sample_records || 10}
                         onChange={(e) => setConfig({ ...config, sample_records: parseInt(e.target.value) || 10 })}
-                        sx={{ width: 50, '& .MuiOutlinedInput-root': { bgcolor: '#252540', '& input': { py: 0.4, px: 0.75, fontSize: 11, color: '#fff', textAlign: 'center' }, '& fieldset': { borderColor: '#3a3a5a' } } }}
+                        sx={{ width: 50, '& .MuiOutlinedInput-root': { bgcolor: '#252540', '& input': { py: 0.4, px: 0.75, fontSize: 12.5, color: '#fff', textAlign: 'center' }, '& fieldset': { borderColor: '#3a3a5a' } } }}
                         inputProps={{ min: 1, max: 100 }}
                       />
                       <Box 
@@ -945,22 +1020,22 @@ export default function TransformDataDialog({
                         sx={{ display: 'flex', alignItems: 'center', gap: 0.5, cursor: 'pointer', px: 1, py: 0.4, borderRadius: 1, bgcolor: config.has_header ? 'rgba(34, 197, 94, 0.15)' : '#252540', border: '1px solid', borderColor: config.has_header ? '#22c55e' : '#3a3a5a' }}
                       >
                         <Box sx={{ width: 12, height: 12, borderRadius: 0.5, bgcolor: config.has_header ? '#22c55e' : 'transparent', border: '1px solid', borderColor: config.has_header ? '#22c55e' : '#5a5a7a', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                          {config.has_header && <Typography sx={{ fontSize: 8, color: '#fff' }}>✓</Typography>}
+                          {config.has_header && <Typography sx={{ fontSize: 12.5, color: '#fff' }}>✓</Typography>}
                         </Box>
-                        <Typography sx={{ fontSize: 9, color: config.has_header ? '#22c55e' : '#8080a0' }}>Header</Typography>
+                        <Typography sx={{ fontSize: 11.5, color: config.has_header ? '#22c55e' : '#e2e8f0' }}>Header</Typography>
                       </Box>
                     </Box>
                   </Box>
 
                   {/* Delimiter */}
                   <Box sx={{ flex: 1, opacity: config.input_format === 'delimited' ? 1 : 0.3 }}>
-                    <Typography sx={{ fontSize: 10, color: '#7070a0', mb: 0.75, textAlign: 'center' }}>Delimiter</Typography>
+                    <Typography sx={{ fontSize: 13.5, color: '#cbd5e1', mb: 0.75, textAlign: 'center' }}>Delimiter</Typography>
                     <Box sx={{ display: 'flex', justifyContent: 'center' }}>
                       <FormControl size="small" sx={{ width: 90 }} disabled={config.input_format !== 'delimited'}>
                         <Select
                           value={config.input_delimiter || ','} onChange={(e) => setConfig({ ...config, input_delimiter: e.target.value })}
-                          sx={{ bgcolor: '#252540', '& .MuiSelect-select': { py: 0.4, px: 1, fontSize: 10, color: '#fff' }, '& fieldset': { borderColor: '#3a3a5a' } }}
-                          MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0', fontSize: 10 } } } }}
+                          sx={{ bgcolor: '#252540', '& .MuiSelect-select': { py: 0.4, px: 1, fontSize: 13.5, color: '#fff' }, '& fieldset': { borderColor: '#3a3a5a' } }}
+                          MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#f8fafc', fontSize: 10 } } } }}
                         >
                           <MenuItem value=",">, Comma</MenuItem>
                           <MenuItem value=";">; Semicolon</MenuItem>
@@ -975,15 +1050,15 @@ export default function TransformDataDialog({
                 {/* Sample Message Header */}
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                    <Typography sx={{ fontSize: 12, color: '#b0b0d0', fontWeight: 500 }}>Sample Message</Typography>
+                    <Typography sx={{ fontSize: 13.5, color: '#f8fafc', fontWeight: 500 }}>Sample Message</Typography>
                     {config.input_format === 'json' && config.input_sample && (
                       <Box sx={{ display: 'flex', bgcolor: '#1a1a2e', borderRadius: 1, p: 0.25, border: '1px solid #3a3a5a' }}>
                         <Button size="small" onClick={() => setSampleViewMode('tree')}
-                          sx={{ minWidth: 'auto', px: 1, py: 0.25, fontSize: 9, color: sampleViewMode === 'tree' ? '#fff' : '#7070a0', bgcolor: sampleViewMode === 'tree' ? '#6366f1' : 'transparent', borderRadius: 0.5, textTransform: 'none' }}>
+                          sx={{ minWidth: 'auto', px: 1, py: 0.25, fontSize: 11.5, color: sampleViewMode === 'tree' ? '#fff' : '#cbd5e1', bgcolor: sampleViewMode === 'tree' ? '#6366f1' : 'transparent', borderRadius: 0.5, textTransform: 'none' }}>
                           Tree
                         </Button>
                         <Button size="small" onClick={() => setSampleViewMode('raw')}
-                          sx={{ minWidth: 'auto', px: 1, py: 0.25, fontSize: 9, color: sampleViewMode === 'raw' ? '#fff' : '#7070a0', bgcolor: sampleViewMode === 'raw' ? '#6366f1' : 'transparent', borderRadius: 0.5, textTransform: 'none' }}>
+                          sx={{ minWidth: 'auto', px: 1, py: 0.25, fontSize: 11.5, color: sampleViewMode === 'raw' ? '#fff' : '#cbd5e1', bgcolor: sampleViewMode === 'raw' ? '#6366f1' : 'transparent', borderRadius: 0.5, textTransform: 'none' }}>
                           Text
                         </Button>
                       </Box>
@@ -991,7 +1066,7 @@ export default function TransformDataDialog({
                   </Box>
                   <Button component="label" size="small" disabled={isLoadingFile}
                     startIcon={isLoadingFile ? <CircularProgress size={12} sx={{ color: '#8b5cf6' }} /> : <FolderOpen sx={{ fontSize: 14 }} />}
-                    sx={{ color: '#8b5cf6', fontSize: 10, textTransform: 'none' }}>
+                    sx={{ color: '#8b5cf6', fontSize: 13.5, textTransform: 'none' }}>
                     {isLoadingFile ? 'Loading...' : 'Import from file'}
                     <input type="file" hidden accept=".json,.jsonl,.csv,.txt,.tsv"
                       onChange={(e) => {
@@ -1050,20 +1125,20 @@ export default function TransformDataDialog({
                   <TextField fullWidth multiline rows={5} value={config.input_sample}
                     onChange={(e) => setConfig({ ...config, input_sample: e.target.value })}
                     placeholder={config.input_format === 'json' ? '{\n  "name": "John",\n  "age": 30\n}' : 'name,age\nJohn,30'}
-                    sx={{ ...inputSx, mb: 2, '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: 12 } }}
+                    sx={{ ...inputSx, mb: 2, '& .MuiInputBase-input': { fontFamily: "'Cascadia Code', 'Consolas', monospace", fontSize: 13.5, letterSpacing: '0.015em', color: '#f8fafc' } }}
                   />
                 )}
                 
                 {sampleViewMode === 'tree' && config.input_format === 'json' && config.input_sample && (
                   <Box sx={{ mb: 2 }}>
                     <Box sx={{ display: 'flex', gap: 1, mb: 1 }}>
-                      <Button size="small" onClick={expandAllJson} sx={{ fontSize: 9, color: '#22c55e', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Expand All</Button>
-                      <Button size="small" onClick={collapseAllJson} sx={{ fontSize: 9, color: '#7070a0', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Collapse All</Button>
+                      <Button size="small" onClick={expandAllJson} sx={{ fontSize: 11.5, color: '#22c55e', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Expand All</Button>
+                      <Button size="small" onClick={collapseAllJson} sx={{ fontSize: 11.5, color: '#cbd5e1', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Collapse All</Button>
                     </Box>
                     <Box sx={{ p: 2, bgcolor: '#2a2a42', borderRadius: 2, border: '1px solid #4a4a6a', maxHeight: 200, overflowY: 'auto', direction: 'ltr', textAlign: 'left', '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-track': { bgcolor: '#1a1a2e', borderRadius: 2 }, '&::-webkit-scrollbar-thumb': { bgcolor: '#4a4a6a', borderRadius: 2, '&:hover': { bgcolor: '#6366f1' } } }}>
                       {(() => {
                         const sample = config.input_sample?.trim();
-                        if (!sample) return <Typography sx={{ color: '#7070a0', fontSize: 11 }}>No data to display</Typography>;
+                        if (!sample) return <Typography sx={{ color: '#cbd5e1', fontSize: 11 }}>No data to display</Typography>;
                         try {
                           return renderJsonTree(parseJsonOrJsonl(sample));
                         } catch (err: any) {
@@ -1082,7 +1157,7 @@ export default function TransformDataDialog({
 
                 {parseError && (
                   <Box sx={{ p: 1.5, bgcolor: 'rgba(239, 68, 68, 0.1)', borderRadius: 1, border: '1px solid #ef4444', mb: 2 }}>
-                    <Typography sx={{ fontSize: 12, color: '#ef4444' }}>⚠️ {parseError}</Typography>
+                    <Typography sx={{ fontSize: 13.5, color: '#ef4444' }}>⚠️ {parseError}</Typography>
                   </Box>
                 )}
 
@@ -1090,7 +1165,7 @@ export default function TransformDataDialog({
                 {matchedFiles.length > 0 && (
                   <Box sx={{ p: 1.5, mb: 1.5, bgcolor: '#1a1a2e', borderRadius: 1.5, border: '1px solid #3a3a5a' }}>
                     <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1, flexWrap: 'wrap' }}>
-                      <Typography sx={{ fontSize: 10, color: '#94a3b8' }}>
+                      <Typography sx={{ fontSize: 13.5, color: '#94a3b8' }}>
                         Source Folder: <strong style={{ color: '#e2e8f0' }}>{resolvedFolder}</strong> ({matchedFiles.length} matching {matchedFiles.length === 1 ? 'file' : 'files'})
                       </Typography>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -1104,8 +1179,8 @@ export default function TransformDataDialog({
                                 loadSampleFromConnector(upstreamNode.config.connector_id, nextFile);
                               }
                             }}
-                            sx={{ bgcolor: '#252540', '& .MuiSelect-select': { py: 0.4, px: 1, fontSize: 10, color: '#fff' }, '& fieldset': { borderColor: '#3a3a5a' } }}
-                            MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0', fontSize: 10 } } } }}
+                            sx={{ bgcolor: '#252540', '& .MuiSelect-select': { py: 0.4, px: 1, fontSize: 13.5, color: '#fff' }, '& fieldset': { borderColor: '#3a3a5a' } }}
+                            MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#f8fafc', fontSize: 10 } } } }}
                           >
                             {matchedFiles.map((fn) => (
                               <MenuItem key={fn} value={fn}>{fn}</MenuItem>
@@ -1116,7 +1191,7 @@ export default function TransformDataDialog({
                           size="small"
                           disabled={isLoadingFile || !upstreamNode?.config?.connector_id}
                           onClick={() => upstreamNode?.config?.connector_id && loadSampleFromConnector(upstreamNode.config.connector_id, selectedSampleFile)}
-                          sx={{ fontSize: 10, color: '#8b5cf6', textTransform: 'none', py: 0.3, minWidth: 'auto' }}
+                          sx={{ fontSize: 13.5, color: '#8b5cf6', textTransform: 'none', py: 0.3, minWidth: 'auto' }}
                         >
                           Refresh
                         </Button>
@@ -1129,18 +1204,18 @@ export default function TransformDataDialog({
                 {config.parsed_fields.length > 0 && (
                   <Box sx={{ p: 2, bgcolor: '#252540', borderRadius: 2, border: '1px solid #3a3a5a', direction: 'ltr', textAlign: 'left' }}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5 }}>
-                      <Typography sx={{ fontSize: 11, color: '#22c55e', fontWeight: 600 }}>✓ Found {config.parsed_fields.length} fields</Typography>
-                      <Typography sx={{ fontSize: 10, color: '#8b5cf6' }}>Selected: {config.selected_fields?.length || 0}</Typography>
+                      <Typography sx={{ fontSize: 12.5, color: '#22c55e', fontWeight: 600 }}>✓ Found {config.parsed_fields.length} fields</Typography>
+                      <Typography sx={{ fontSize: 13.5, color: '#8b5cf6' }}>Selected: {config.selected_fields?.length || 0}</Typography>
                     </Box>
                     
                     <Box sx={{ display: 'flex', gap: 1, mb: 1.5 }}>
                       <Button size="small" onClick={() => setConfig({ ...config, selected_fields: config.parsed_fields.map((f: ParsedField) => f.name) })}
-                        sx={{ fontSize: 9, color: '#8b5cf6', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Select All</Button>
+                        sx={{ fontSize: 11.5, color: '#8b5cf6', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Select All</Button>
                       <Button size="small" onClick={() => setConfig({ ...config, selected_fields: [] })}
-                        sx={{ fontSize: 9, color: '#7070a0', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Clear All</Button>
+                        sx={{ fontSize: 11.5, color: '#cbd5e1', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Clear All</Button>
                       <Box sx={{ borderLeft: '1px solid #3a3a5a', height: 12, mx: 0.5 }} />
-                      <Button size="small" onClick={expandAll} sx={{ fontSize: 9, color: '#22c55e', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Expand All</Button>
-                      <Button size="small" onClick={collapseAll} sx={{ fontSize: 9, color: '#7070a0', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Collapse All</Button>
+                      <Button size="small" onClick={expandAll} sx={{ fontSize: 11.5, color: '#22c55e', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Expand All</Button>
+                      <Button size="small" onClick={collapseAll} sx={{ fontSize: 11.5, color: '#cbd5e1', textTransform: 'none', py: 0.25, minWidth: 'auto' }}>Collapse All</Button>
                     </Box>
                     
                     <Box sx={{ maxHeight: 200, overflowY: 'auto', '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: '#4a4a6a', borderRadius: 2 } }}>
@@ -1161,92 +1236,181 @@ export default function TransformDataDialog({
             <Box sx={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 1.5, mb: 2 }}>
               <Box sx={{ display: 'flex', gap: 0.5 }}>
                 {[{ value: 'blocks', label: 'Blocks', icon: <ViewModule sx={{ fontSize: 12 }} /> }, { value: 'code', label: 'Code', icon: <Code sx={{ fontSize: 12 }} /> }].map(opt => (
-                  <Box key={opt.value} onClick={() => setConfig({ ...config, transformation_mode: opt.value })}
+                  <Box key={opt.value} onClick={() => {
+                    if (opt.value === 'blocks') {
+                      setConfig({ ...config, transformation_mode: 'blocks', transformation_blocks: parseCodeToBlocks(config.transformation_code, config.transformation_blocks) });
+                    } else {
+                      setConfig({ ...config, transformation_mode: opt.value });
+                    }
+                  }}
                     sx={{
                       px: 1.5, py: 0.4, borderRadius: 1, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 0.5,
                       bgcolor: config.transformation_mode === opt.value ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : '#252540',
                       background: config.transformation_mode === opt.value ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : '#252540',
                       border: '1px solid', borderColor: config.transformation_mode === opt.value ? '#8b5cf6' : '#3a3a5a',
                     }}>
-                    <Box sx={{ color: config.transformation_mode === opt.value ? '#fff' : '#7070a0', display: 'flex', alignItems: 'center' }}>{opt.icon}</Box>
-                    <Typography sx={{ fontSize: 10, fontWeight: config.transformation_mode === opt.value ? 600 : 400, color: config.transformation_mode === opt.value ? '#fff' : '#8080a0' }}>{opt.label}</Typography>
+                    <Box sx={{ color: config.transformation_mode === opt.value ? '#fff' : '#cbd5e1', display: 'flex', alignItems: 'center' }}>{opt.icon}</Box>
+                    <Typography sx={{ fontSize: 13.5, fontWeight: config.transformation_mode === opt.value ? 600 : 400, color: config.transformation_mode === opt.value ? '#fff' : '#e2e8f0' }}>{opt.label}</Typography>
                   </Box>
                 ))}
               </Box>
-              <Typography sx={{ fontSize: 10, color: '#7070a0' }}>Transformation Mode</Typography>
+              <Typography sx={{ fontSize: 13.5, color: '#cbd5e1' }}>Transformation Mode</Typography>
             </Box>
 
             {config.transformation_mode === 'blocks' ? (
               <Box>
                 {config.selected_fields?.length > 0 && (
                   <Box sx={{ mb: 2, p: 1.5, bgcolor: '#1a1a2e', borderRadius: 1, border: '1px solid #3a3a5a' }}>
-                    <Typography sx={{ fontSize: 10, color: '#7070a0', mb: 1 }}>Selected fields ({config.selected_fields.length}):</Typography>
+                    <Typography sx={{ fontSize: 13.5, color: '#cbd5e1', mb: 1 }}>Selected fields ({config.selected_fields.length}):</Typography>
                     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                       {config.selected_fields.map((fieldName: string, idx: number) => {
                         const field = config.parsed_fields.find((f: ParsedField) => f.name === fieldName);
-                        return <Chip key={idx} label={fieldName} size="small" sx={{ bgcolor: field?.type === 'number' ? 'rgba(59, 130, 246, 0.2)' : field?.type === 'array' ? 'rgba(139, 92, 246, 0.2)' : '#3a3a5a', color: field?.type === 'number' ? '#3b82f6' : field?.type === 'array' ? '#8b5cf6' : '#e0e0e0', fontSize: 9, height: 20 }} />;
+                        return <Chip key={idx} label={fieldName} size="small" sx={{ bgcolor: field?.type === 'number' ? 'rgba(59, 130, 246, 0.2)' : field?.type === 'array' ? 'rgba(139, 92, 246, 0.2)' : '#3a3a5a', color: field?.type === 'number' ? '#3b82f6' : field?.type === 'array' ? '#8b5cf6' : '#f8fafc', fontSize: 11.5, height: 20 }} />;
                       })}
                     </Box>
                   </Box>
                 )}
 
-                <Typography sx={{ fontSize: 11, color: '#7070a0', mb: 1 }}>Add Block:</Typography>
+                <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 1 }}>Add Block:</Typography>
                 <Box sx={{ display: 'flex', gap: 1, mb: 2, flexWrap: 'wrap' }}>
                   {[{ type: 'condition', label: '🔀 Condition', color: '#f59e0b' }, { type: 'set_value', label: '✏️ Set Value', color: '#22c55e' }, { type: 'transform', label: '🔄 Transform', color: '#3b82f6' }, { type: 'loop', label: '🔁 Loop', color: '#8b5cf6' }].map(block => (
                     <Button key={block.type} size="small" onClick={() => addBlock(block.type as TransformBlock['type'])}
-                      sx={{ bgcolor: block.color + '20', color: block.color, border: `1px solid ${block.color}50`, fontSize: 11, '&:hover': { bgcolor: block.color + '30' } }}>
+                      sx={{ bgcolor: block.color + '30', color: '#f8fafc', border: `1px solid ${block.color}99`, fontSize: 12.5, fontWeight: 600, px: 1.5, py: 0.55, '&:hover': { bgcolor: block.color + '48' } }}>
                       {block.label}
                     </Button>
                   ))}
                 </Box>
 
                 {config.transformation_blocks.length === 0 ? (
-                  <Box sx={{ textAlign: 'center', py: 4, color: '#505070' }}>
+                  <Box sx={{ textAlign: 'center', py: 4, color: '#94a3b8' }}>
                     <Typography sx={{ fontSize: 32, mb: 1 }}>📦</Typography>
                     <Typography sx={{ fontSize: 12 }}>No blocks. Add a block above.</Typography>
                   </Box>
                 ) : (
-                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                    {config.transformation_blocks.map((block: TransformBlock) => (
-                      <Box key={block.id} sx={{ p: 1.5, borderRadius: 2, bgcolor: '#252540', border: '1px solid #3a3a5a', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                          <Typography sx={{ fontSize: 16 }}>{block.type === 'condition' ? '🔀' : block.type === 'set_value' ? '✏️' : block.type === 'transform' ? '🔄' : '🔁'}</Typography>
-                          <Typography sx={{ fontSize: 12, color: '#e0e0e0' }}>{block.type === 'condition' ? 'Condition' : block.type === 'set_value' ? (block.config?.source && block.config?.target ? `Set Value: output.${block.config.target} = input.${block.config.source}` : 'Set Value') : block.type === 'transform' ? 'Transform' : 'Loop'}</Typography>
+                  <>
+                  {(() => {
+                    const sx = { '& .MuiInputBase-root': { bgcolor: '#1a1a2e', color: '#e2e8f0', fontFamily: "'Cascadia Code', 'Consolas', monospace", fontSize: 13.5, letterSpacing: '0.015em', color: '#f8fafc' }, '& .MuiInputLabel-root': { color: '#94a3b8', fontSize: 11 } };
+                    const makeBlock = (type: TransformBlock['type']): TransformBlock => ({
+                      id: `block-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      type,
+                      config: type === 'condition' ? { condition: 'vars.index >= 0', children: [] } : type === 'set_value' ? { target: 'OutIndex', expression: 'vars.index' } : { code: '' },
+                    });
+                    const getChildren = (b: TransformBlock): TransformBlock[] =>
+                      Array.isArray(b.config?.children) ? b.config.children : (b.config?.then_code ? parseCodeToBlocks(b.config.then_code, []) : []);
+                    const patchTree = (list: TransformBlock[], targetId: string, fn: (b: TransformBlock) => TransformBlock | null): TransformBlock[] =>
+                      list.flatMap((b) => {
+                        if (b.id === targetId) { const r = fn(b); return r ? [r] : []; }
+                        if (b.type === 'condition') {
+                          const nextKids = patchTree(getChildren(b), targetId, fn);
+                          return [{ ...b, config: { ...(b.config || {}), children: nextKids, then_code: '' } }];
+                        }
+                        return [b];
+                      });
+                    const applyTree = (nextTree: TransformBlock[]) => setConfig({ ...config, transformation_blocks: nextTree, transformation_code: blocksToCode(nextTree) });
+                    const renderCard = (block: TransformBlock, depth = 0): React.ReactNode => {
+                      const kids = block.type === 'condition' ? getChildren(block) : [];
+                      const pickerOpen = !!expandedNodes[`add_${block.id}`];
+                      return (
+                        <Box key={block.id} sx={{ p: 1.5, borderRadius: 2, bgcolor: depth ? '#1e1e36' : '#252540', border: '1px solid #3a3a5a', borderLeft: depth ? '3px solid #f59e0b' : '1px solid #3a3a5a', display: 'flex', flexDirection: 'column', gap: 1 }}>
+                          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                            <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: '#f8fafc' }}>{block.type === 'condition' ? 'Condition (if)' : block.type === 'set_value' ? 'Set Value' : block.type === 'transform' ? 'Transform' : 'Loop'}</Typography>
+                            <IconButton size="small" onClick={() => applyTree(patchTree(config.transformation_blocks, block.id, () => null))} sx={{ color: '#ef4444' }}><Delete fontSize="small" /></IconButton>
+                          </Box>
+                          {block.type === 'condition' && (
+                            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                              <TextField fullWidth size="small" label="Condition" value={block.config?.condition ?? ''} onChange={(e) => applyTree(patchTree(config.transformation_blocks, block.id, (b) => ({ ...b, config: { ...(b.config || {}), condition: e.target.value } })))} sx={sx} />
+                              {kids.length > 0 && <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, pl: 1 }}>{kids.map((k) => renderCard(k, depth + 1))}</Box>}
+                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap' }}>
+                                <Button size="small" onClick={() => setExpandedNodes((prev) => ({ ...prev, [`add_${block.id}`]: !prev[`add_${block.id}`] }))} sx={{ minWidth: 28, px: 1, fontSize: 13.5, fontWeight: 700, color: '#f59e0b', bgcolor: 'rgba(245,158,11,0.14)', border: '1px solid rgba(245,158,11,0.4)' }}>+</Button>
+                                {pickerOpen && ([{ type: 'condition', label: 'Condition', color: '#f59e0b' }, { type: 'set_value', label: 'Set Value', color: '#22c55e' }, { type: 'transform', label: 'Transform', color: '#3b82f6' }, { type: 'loop', label: 'Loop', color: '#8b5cf6' }] as const).map((opt) => (
+                                  <Button key={opt.type} size="small" onClick={() => {
+                                    applyTree(patchTree(config.transformation_blocks, block.id, (b) => ({ ...b, config: { ...(b.config || {}), children: [...getChildren(b), makeBlock(opt.type)], then_code: '' } })));
+                                    setExpandedNodes((prev) => ({ ...prev, [`add_${block.id}`]: false }));
+                                  }} sx={{ fontSize: 13.5, py: 0.25, color: opt.color, bgcolor: opt.color + '20', border: `1px solid ${opt.color}50` }}>{opt.label}</Button>
+                                ))}
+                              </Box>
+                            </Box>
+                          )}
+                          {block.type === 'set_value' && (
+                            <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 1 }}>
+                              <TextField size="small" label="Target Field" value={block.config?.target ?? ''} onChange={(e) => applyTree(patchTree(config.transformation_blocks, block.id, (b) => ({ ...b, config: { ...(b.config || {}), target: e.target.value } })))} sx={sx} />
+                              <TextField size="small" label="Value / Expression" value={block.config?.expression ?? (block.config?.source ? `input.${block.config.source}` : '')} onChange={(e) => applyTree(patchTree(config.transformation_blocks, block.id, (b) => ({ ...b, config: { ...(b.config || {}), expression: e.target.value, source: '' } })))} sx={sx} />
+                            </Box>
+                          )}
+                          {block.type === 'transform' && (() => {
+                            const targetVal = block.config?.target ?? '';
+                            const exprVal = block.config?.expression ?? block.config?.code ?? '';
+                            const outOpts = Array.from(new Set([
+                              ...(config.output_fields || []).map((f: any) => f.name).filter(Boolean),
+                              ...(config.output_mappings || []).map((m: any) => m.target).filter(Boolean),
+                              ...(targetVal ? [targetVal] : []),
+                            ]));
+                            const inFields = (config.selected_fields?.length ? config.selected_fields : (config.parsed_fields || []).map((f: ParsedField) => f.name));
+                            const srcOpts = [
+                              ...(flowVariables || []).map((v: FlowVariable) => ({ value: `vars.${v.name}`, label: `vars.${v.name} (workflow)` })),
+                              ...(globalVariables || []).map((v: FlowVariable) => ({ value: `global.${v.name}`, label: `global.${v.name} (global)` })),
+                              ...inFields.map((fn: string) => ({ value: `input.${fn}`, label: `input.${fn} (input)` })),
+                              ...(exprVal && !['vars.', 'global.', 'input.'].some(px => exprVal.startsWith(px)) ? [{ value: exprVal, label: exprVal }] : []),
+                            ];
+                            const setFields = (patch: Record<string, any>) => applyTree(patchTree(config.transformation_blocks, block.id, (b) => ({ ...b, config: { ...(b.config || {}), ...patch, code: '' } })));
+                            return (
+                              <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: 1 }}>
+                                <FormControl fullWidth size="small" sx={sx}>
+                                  <InputLabel>Output Field</InputLabel>
+                                  <Select label="Output Field" value={targetVal} onChange={(e) => setFields({ target: String(e.target.value) })} MenuProps={{ PaperProps: { sx: { bgcolor: '#1e1e36', color: '#f8fafc' } } }}>
+                                    {outOpts.length === 0 && <MenuItem value="" disabled>No output fields defined</MenuItem>}
+                                    {outOpts.map((o) => <MenuItem key={o} value={o} sx={{ fontFamily: 'monospace', fontSize: 13 }}>output.{o}</MenuItem>)}
+                                  </Select>
+                                </FormControl>
+                                <FormControl fullWidth size="small" sx={sx}>
+                                  <InputLabel>Input Field / Variable</InputLabel>
+                                  <Select label="Input Field / Variable" value={exprVal} onChange={(e) => setFields({ expression: String(e.target.value) })} MenuProps={{ PaperProps: { sx: { bgcolor: '#1e1e36', color: '#f8fafc' } } }}>
+                                    {srcOpts.length === 0 && <MenuItem value="" disabled>No inputs or variables</MenuItem>}
+                                    {srcOpts.map((opt) => <MenuItem key={opt.value} value={opt.value} sx={{ fontFamily: 'monospace', fontSize: 13 }}>{opt.label}</MenuItem>)}
+                                  </Select>
+                                </FormControl>
+                              </Box>
+                            );
+                          })()}
+                          {block.type === 'loop' && (
+                            <TextField fullWidth size="small" multiline minRows={2} label="Statement" value={block.config?.code ?? ''} onChange={(e) => applyTree(patchTree(config.transformation_blocks, block.id, (b) => ({ ...b, config: { ...(b.config || {}), code: e.target.value } })))} sx={sx} />
+                          )}
                         </Box>
-                        <IconButton size="small" onClick={() => removeBlock(block.id)} sx={{ color: '#ef4444' }}><Delete fontSize="small" /></IconButton>
-                      </Box>
-                    ))}
-                  </Box>
+                      );
+                    };
+                    return <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.25 }}>{config.transformation_blocks.map((b: TransformBlock) => renderCard(b, 0))}</Box>;
+                  })()}
+                  </>
                 )}
               </Box>
             ) : (
               <Box>
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.5, fontWeight: 500, textAlign: 'right' }}>Transformation Code (JavaScript)</Typography>
+                <Typography sx={{ fontSize: 13.5, color: '#f8fafc', mb: 0.5, fontWeight: 500, textAlign: 'right' }}>Transformation Code (JavaScript)</Typography>
                 <Box sx={{ display: 'flex', gap: 2 }}>
                   {/* Sidebar */}
-                  <Box sx={{ width: 180, bgcolor: '#1a1a2e', borderRadius: 1, border: '1px solid #3a3a5a', overflow: 'hidden', alignSelf: 'flex-start' }}>
+                  <Box sx={{ width: 225, bgcolor: '#1a1a2e', borderRadius: 1, border: '1px solid #3a3a5a', overflow: 'hidden', alignSelf: 'flex-start' }}>
                     {/* JS Functions */}
                     <Box>
                       <Box onClick={() => setExpandedNodes(prev => ({ ...prev, jsFunctions: !prev.jsFunctions }))}
                         sx={{ display: 'flex', alignItems: 'center', gap: 0.5, p: 0.75, cursor: 'pointer', bgcolor: '#252540', borderBottom: '1px solid #3a3a5a', '&:hover': { bgcolor: '#2a2a4a' } }}>
-                        <ChevronRight sx={{ fontSize: 14, color: '#7070a0', transform: expandedNodes.jsFunctions ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
+                        <ChevronRight sx={{ fontSize: 14, color: '#cbd5e1', transform: expandedNodes.jsFunctions ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
                         <Functions sx={{ fontSize: 14, color: '#8b5cf6' }} />
-                        <Typography sx={{ fontSize: 10, color: '#b0b0d0', fontWeight: 500 }}>JS Functions</Typography>
+                        <Typography sx={{ fontSize: 13.5, color: '#e2e8f0', fontWeight: 600 }}>JS Functions</Typography>
                       </Box>
                       {expandedNodes.jsFunctions && (
                         <Box sx={{ maxHeight: 250, overflowY: 'auto', '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { background: '#4a4a6a', borderRadius: 2 } }}>
                           {jsFunctionsConfig.categories.map((cat) => (
                             <Box key={cat.key}>
                               <Box onClick={() => setExpandedNodes(prev => ({ ...prev, [`fn_${cat.key}`]: !prev[`fn_${cat.key}`] }))}
-                                sx={{ display: 'flex', alignItems: 'center', gap: 0.5, px: 1, py: 0.4, cursor: 'pointer', borderBottom: '1px solid #2a2a4a', '&:hover': { bgcolor: '#2a2a4a' } }}>
-                                <ChevronRight sx={{ fontSize: 12, color: cat.color, transform: expandedNodes[`fn_${cat.key}`] ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
-                                <Typography sx={{ fontSize: 9, color: cat.color, fontWeight: 500 }}>{cat.name}</Typography>
-                                <Typography sx={{ fontSize: 8, color: '#5050a0', ml: 'auto' }}>({cat.functions.length})</Typography>
+                                sx={{ display: 'flex', alignItems: 'center', gap: 0.5, px: 1, py: 0.55, cursor: 'pointer', borderBottom: '1px solid #2a2a4a', '&:hover': { bgcolor: '#2a2a4a' } }}>
+                                <ChevronRight sx={{ fontSize: 13.5, color: cat.color, transform: expandedNodes[`fn_${cat.key}`] ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
+                                <Typography sx={{ fontSize: 11.5, color: cat.color, fontWeight: 600 }}>{cat.name}</Typography>
+                                <Typography sx={{ fontSize: 13.5, color: '#94a3b8', ml: 'auto' }}>({cat.functions.length})</Typography>
                               </Box>
                               {expandedNodes[`fn_${cat.key}`] && (
                                 <Box sx={{ bgcolor: '#1a1a2e' }}>
                                   {cat.functions.map((fn, idx) => (
-                                    <Tooltip key={idx} title={<Box sx={{ whiteSpace: 'pre-line', p: 0.5 }}><Typography sx={{ fontSize: 11, fontWeight: 600, color: '#fff', mb: 0.5 }}>{fn.name}</Typography><Typography sx={{ fontSize: 10, color: '#e0e0e0' }}>{fn.tip}</Typography></Box>} placement="left" arrow enterDelay={300}>
+                                    <Tooltip key={idx} title={<Box sx={{ whiteSpace: 'pre-line', p: 0.5 }}><Typography sx={{ fontSize: 12.5, fontWeight: 600, color: '#fff', mb: 0.5 }}>{fn.name}</Typography><Typography sx={{ fontSize: 13.5, color: '#f8fafc' }}>{fn.tip}</Typography></Box>} placement="left" arrow enterDelay={300}>
                                       <Box onDoubleClick={() => {
                                         const textarea = document.querySelector('textarea[placeholder*="input"]') as HTMLTextAreaElement;
                                         if (textarea) {
@@ -1255,9 +1419,9 @@ export default function TransformDataDialog({
                                           const text = config.transformation_code || '';
                                           setConfig({ ...config, transformation_code: text.substring(0, start) + fn.name + text.substring(end) });
                                         }
-                                      }} sx={{ px: 1.5, py: 0.2, cursor: 'pointer', '&:hover': { bgcolor: '#3a3a5a' } }}>
-                                        <Typography sx={{ fontSize: 9, color: '#a78bfa', fontFamily: 'monospace' }}>{fn.name}</Typography>
-                                        <Typography sx={{ fontSize: 7, color: '#5050a0' }}>{fn.desc}</Typography>
+                                      }} sx={{ px: 1.5, py: 0.45, cursor: 'pointer', '&:hover': { bgcolor: '#3a3a5a' } }}>
+                                        <Typography sx={{ fontSize: 13.5, color: '#c4b5fd', fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace", fontWeight: 500 }}>{fn.name}</Typography>
+                                        <Typography sx={{ fontSize: 13.5, color: '#94a3b8' }}>{fn.desc}</Typography>
                                       </Box>
                                     </Tooltip>
                                   ))}
@@ -1273,9 +1437,9 @@ export default function TransformDataDialog({
                     <Box>
                       <Box onClick={() => setExpandedNodes(prev => ({ ...prev, inputFields: !prev.inputFields }))}
                         sx={{ display: 'flex', alignItems: 'center', gap: 0.5, p: 0.75, cursor: 'pointer', bgcolor: '#252540', borderBottom: '1px solid #3a3a5a', '&:hover': { bgcolor: '#2a2a4a' } }}>
-                        <ChevronRight sx={{ fontSize: 14, color: '#7070a0', transform: expandedNodes.inputFields ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
+                        <ChevronRight sx={{ fontSize: 14, color: '#cbd5e1', transform: expandedNodes.inputFields ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
                         <Input sx={{ fontSize: 14, color: '#22c55e' }} />
-                        <Typography sx={{ fontSize: 10, color: '#b0b0d0', fontWeight: 500 }}>Input Fields</Typography>
+                        <Typography sx={{ fontSize: 13.5, color: '#e2e8f0', fontWeight: 600 }}>Input Fields</Typography>
                       </Box>
                       {expandedNodes.inputFields && (
                         <Box sx={{ p: 0.5, maxHeight: 120, overflowY: 'auto', '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: '#4a4a6a', borderRadius: 2 } }}>
@@ -1284,7 +1448,7 @@ export default function TransformDataDialog({
                               ? config.selected_fields
                               : (config.parsed_fields || []).map((f: ParsedField) => f.name);
                             if (activeInputFields.length === 0) {
-                              return <Typography sx={{ fontSize: 8, color: '#6060a0', p: 1 }}>No fields available</Typography>;
+                              return <Typography sx={{ fontSize: 12.5, color: '#94a3b8', p: 1 }}>No fields available</Typography>;
                             }
                             return activeInputFields.map((fieldName: string, idx: number) => (
                             <Box key={idx} onDoubleClick={() => {
@@ -1295,8 +1459,8 @@ export default function TransformDataDialog({
                                 const text = config.transformation_code || '';
                                 setConfig({ ...config, transformation_code: text.substring(0, start) + `input.${fieldName}` + text.substring(end) });
                               }
-                            }} sx={{ px: 1, py: 0.25, cursor: 'pointer', borderRadius: 0.5, '&:hover': { bgcolor: '#3a3a5a' } }}>
-                              <Typography sx={{ fontSize: 9, color: '#4ade80', fontFamily: 'monospace' }}>input.{fieldName}</Typography>
+                            }} sx={{ px: 1, py: 0.45, cursor: 'pointer', borderRadius: 0.5, '&:hover': { bgcolor: '#3a3a5a' } }}>
+                              <Typography sx={{ fontSize: 13.5, color: '#4ade80', fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace" }}>input.{fieldName}</Typography>
                             </Box>
                           ));
                           })()}
@@ -1308,14 +1472,14 @@ export default function TransformDataDialog({
                     <Box>
                       <Box onClick={() => setExpandedNodes(prev => ({ ...prev, outputFields: !prev.outputFields }))}
                         sx={{ display: 'flex', alignItems: 'center', gap: 0.5, p: 0.75, cursor: 'pointer', bgcolor: '#252540', '&:hover': { bgcolor: '#2a2a4a' } }}>
-                        <ChevronRight sx={{ fontSize: 14, color: '#7070a0', transform: expandedNodes.outputFields ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
+                        <ChevronRight sx={{ fontSize: 14, color: '#cbd5e1', transform: expandedNodes.outputFields ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
                         <Output sx={{ fontSize: 14, color: '#f59e0b' }} />
-                        <Typography sx={{ fontSize: 10, color: '#b0b0d0', fontWeight: 500 }}>Output Fields</Typography>
+                        <Typography sx={{ fontSize: 13.5, color: '#e2e8f0', fontWeight: 600 }}>Output Fields</Typography>
                       </Box>
                       {expandedNodes.outputFields && (
                         <Box sx={{ p: 0.5, maxHeight: 120, overflowY: 'auto', '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: '#4a4a6a', borderRadius: 2 } }}>
                           {(config.output_mappings || []).length === 0 ? (
-                            <Typography sx={{ fontSize: 8, color: '#6060a0', p: 1 }}>No output fields</Typography>
+                            <Typography sx={{ fontSize: 12.5, color: '#94a3b8', p: 1 }}>No output fields</Typography>
                           ) : config.output_mappings.map((mapping: any, idx: number) => (
                             <Box key={idx} onDoubleClick={() => {
                               const textarea = document.querySelector('textarea[placeholder*="input"]') as HTMLTextAreaElement;
@@ -1325,8 +1489,8 @@ export default function TransformDataDialog({
                                 const text = config.transformation_code || '';
                                 setConfig({ ...config, transformation_code: text.substring(0, start) + `output.${mapping.target}` + text.substring(end) });
                               }
-                            }} sx={{ px: 1, py: 0.3, cursor: 'pointer', borderRadius: 0.5, '&:hover': { bgcolor: '#3a3a5a' } }}>
-                              <Typography sx={{ fontSize: 9, color: '#fbbf24', fontFamily: 'monospace' }}>output.{mapping.target}</Typography>
+                            }} sx={{ px: 1, py: 0.45, cursor: 'pointer', borderRadius: 0.5, '&:hover': { bgcolor: '#3a3a5a' } }}>
+                              <Typography sx={{ fontSize: 13.5, color: '#fbbf24', fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace" }}>output.{mapping.target}</Typography>
                             </Box>
                           ))}
                         </Box>
@@ -1337,14 +1501,14 @@ export default function TransformDataDialog({
                     <Box sx={{ borderTop: '1px solid #3a3a5a' }}>
                       <Box onClick={() => setExpandedNodes(prev => ({ ...prev, variables: !prev.variables }))}
                         sx={{ display: 'flex', alignItems: 'center', gap: 0.5, p: 0.75, cursor: 'pointer', bgcolor: '#252540', borderBottom: expandedNodes.variables ? '1px solid #3a3a5a' : 'none', '&:hover': { bgcolor: '#2a2a4a' } }}>
-                        <ChevronRight sx={{ fontSize: 14, color: '#7070a0', transform: expandedNodes.variables ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
+                        <ChevronRight sx={{ fontSize: 14, color: '#cbd5e1', transform: expandedNodes.variables ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
                         <DataObject sx={{ fontSize: 14, color: '#a855f7' }} />
-                        <Typography sx={{ fontSize: 10, color: '#b0b0d0', fontWeight: 500 }}>Variables</Typography>
+                        <Typography sx={{ fontSize: 13.5, color: '#e2e8f0', fontWeight: 600 }}>Workflow Variables</Typography>
                       </Box>
                       {expandedNodes.variables && (
                         <Box sx={{ p: 0.5, maxHeight: 120, overflowY: 'auto', '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { bgcolor: '#4a4a6a', borderRadius: 2 } }}>
                           {(flowVariables || []).length === 0 ? (
-                            <Typography sx={{ fontSize: 8, color: '#6060a0', p: 1 }}>No variables defined</Typography>
+                            <Typography sx={{ fontSize: 12.5, color: '#94a3b8', p: 1 }}>No variables defined</Typography>
                           ) : (flowVariables || []).map((v: FlowVariable, idx: number) => (
                             <Box key={idx} onDoubleClick={() => {
                               const textarea = document.querySelector('textarea[placeholder*="input"]') as HTMLTextAreaElement;
@@ -1354,13 +1518,40 @@ export default function TransformDataDialog({
                                 const text = config.transformation_code || '';
                                 setConfig({ ...config, transformation_code: text.substring(0, start) + `vars.${v.name}` + text.substring(end) });
                               }
-                            }} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1, py: 0.25, cursor: 'pointer', borderRadius: 0.5, '&:hover': { bgcolor: '#3a3a5a' } }}>
-                              <Typography sx={{ fontSize: 9, color: '#c084fc', fontFamily: 'monospace' }}>vars.{v.name}</Typography>
-                              <Typography sx={{ fontSize: 7.5, color: '#7070a0' }}>{v.type}</Typography>
+                            }} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1, py: 0.45, cursor: 'pointer', borderRadius: 0.5, '&:hover': { bgcolor: '#3a3a5a' } }}>
+                              <Typography sx={{ fontSize: 13.5, color: '#d8b4fe', fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace" }}>vars.{v.name}</Typography>
+                              <Typography sx={{ fontSize: 13.5, color: '#94a3b8' }}>{v.type}</Typography>
                             </Box>
                           ))}
                         </Box>
                       )}
+
+                    {/* Global Variables */}
+                    <Box sx={{ mt: 0.75, border: '1px solid #3a3a5a', borderRadius: 1, overflow: 'hidden' }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, p: 0.75, bgcolor: '#1e293b', borderBottom: '1px solid #3a3a5a' }}>
+                        <Typography sx={{ fontSize: 13.5, color: '#38bdf8', fontWeight: 600 }}>Global Variables ({(globalVariables || []).length})</Typography>
+                      </Box>
+                      <Box sx={{ p: 0.5, bgcolor: '#161628' }}>
+                        {(globalVariables || []).length === 0 ? (
+                          <Typography sx={{ fontSize: 12.5, color: '#94a3b8', p: 1 }}>No global variables defined</Typography>
+                        ) : (globalVariables || []).map((v: FlowVariable, idx: number) => (
+                          <Box
+                            key={idx}
+                            onClick={() => {
+                              const ta = document.querySelector('textarea') as HTMLTextAreaElement | null;
+                              const text = config.transformation_code || '';
+                              const start = ta ? ta.selectionStart : text.length;
+                              const end = ta ? ta.selectionEnd : text.length;
+                              setConfig({ ...config, transformation_code: text.substring(0, start) + `global.${v.name}` + text.substring(end) });
+                            }}
+                            sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1, py: 0.5, borderRadius: 0.75, cursor: 'pointer', '&:hover': { bgcolor: '#252545' } }}
+                          >
+                            <Typography sx={{ fontSize: 13.5, color: '#38bdf8', fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace" }}>global.{v.name}</Typography>
+                            <Typography sx={{ fontSize: 11.5, color: '#94a3b8' }}>{v.type || 'string'}</Typography>
+                          </Box>
+                        ))}
+                      </Box>
+                    </Box>
                     </Box>
                   </Box>
 
@@ -1369,7 +1560,8 @@ export default function TransformDataDialog({
                     <TextField fullWidth multiline rows={12} value={config.transformation_code}
                       onChange={(e) => setConfig({ ...config, transformation_code: e.target.value })}
                       placeholder={`// input - input object with all fields\n// output - output object to return\n\nconst result = {\n  fullName: input.firstName + ' ' + input.lastName,\n  isAdult: input.age >= 18,\n};\n\nreturn result;`}
-                      sx={{ ...inputSx, '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: 12, direction: 'ltr', textAlign: 'left' } }}
+                      inputProps={{ spellCheck: false }}
+                      sx={{ ...inputSx, '& .MuiInputBase-root': { bgcolor: '#121224' }, '& .MuiInputBase-input': { fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace", fontSize: 14, lineHeight: 1.65, letterSpacing: '0.02em', color: '#f8fafc', WebkitFontSmoothing: 'antialiased', direction: 'ltr', textAlign: 'left' } }}
                     />
                   </Box>
                 </Box>
@@ -1382,7 +1574,7 @@ export default function TransformDataDialog({
         {activeTab === 1 && (
           <Box>
             <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
-              <Typography sx={{ fontSize: 12, color: '#b0b0d0', fontWeight: 500 }}>Field Mappings (Input → Output)</Typography>
+              <Typography sx={{ fontSize: 13.5, color: '#f8fafc', fontWeight: 500 }}>Field Mappings (Input → Output)</Typography>
               <Button size="small" variant="outlined" onClick={() => {
                 const selectedFields = config.selected_fields || [];
                 if (selectedFields.length === 0) { setParseError('Please select fields in Input tab first'); return; }
@@ -1396,7 +1588,7 @@ export default function TransformDataDialog({
                   return { name: parts[parts.length - 1], type: field?.type || 'string' };
                 });
                 setConfig({ ...config, output_mappings: newMappings, output_fields: newOutputFields });
-              }} sx={{ fontSize: 10, color: '#22c55e', borderColor: '#22c55e', textTransform: 'none', py: 0.25 }}>
+              }} sx={{ fontSize: 13.5, color: '#22c55e', borderColor: '#22c55e', textTransform: 'none', py: 0.25 }}>
                 🔄 Auto Map ({config.selected_fields?.length || 0} fields)
               </Button>
             </Box>
@@ -1406,7 +1598,7 @@ export default function TransformDataDialog({
                 <IconButton size="small" onClick={() => removeOutputMapping(index)} sx={{ color: '#ef4444' }}><Delete fontSize="small" /></IconButton>
                 <FormControl size="small" sx={{ flex: 1 }}>
                   <Select value={mapping.source} onChange={(e) => updateOutputMapping(index, 'source', e.target.value)} displayEmpty sx={inputSx}
-                    MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}>
+                    MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#f8fafc' } } } }}>
                     <MenuItem value="" disabled><em>Select source field</em></MenuItem>
                     {(config.selected_fields?.length ? config.parsed_fields.filter((f: ParsedField) => config.selected_fields.includes(f.name)) : config.parsed_fields).map((f: ParsedField) => <MenuItem key={f.name} value={f.name}>{f.name}</MenuItem>)}
                   </Select>
@@ -1425,10 +1617,10 @@ export default function TransformDataDialog({
       {/* Footer - Compact */}
       <Box sx={{ display: 'flex', gap: 1, px: 2, py: 1, borderTop: '1px solid #3a3a5a', bgcolor: '#252540', flexShrink: 0 }}>
         <Button variant="contained" size="small" startIcon={<Save sx={{ fontSize: 14 }} />} onClick={handleSave}
-          sx={{ px: 2, py: 0.5, fontSize: 12, background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', fontWeight: 600, boxShadow: '0 2px 8px rgba(99, 102, 241, 0.3)', '&:hover': { background: 'linear-gradient(135deg, #5558e8, #7c4fe0)' } }}>
+          sx={{ px: 2, py: 0.5, fontSize: 13.5, background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', fontWeight: 600, boxShadow: '0 2px 8px rgba(99, 102, 241, 0.3)', '&:hover': { background: 'linear-gradient(135deg, #5558e8, #7c4fe0)' } }}>
           Save
         </Button>
-        <Button variant="outlined" size="small" onClick={onClose} sx={{ px: 2, py: 0.5, fontSize: 12, color: '#a0a0c0', borderColor: '#4a4a6a', '&:hover': { borderColor: '#6a6a8a', bgcolor: 'rgba(100, 100, 140, 0.1)' } }}>
+        <Button variant="outlined" size="small" onClick={onClose} sx={{ px: 2, py: 0.5, fontSize: 13.5, color: '#f1f5f9', borderColor: '#4a4a6a', '&:hover': { borderColor: '#6a6a8a', bgcolor: 'rgba(100, 100, 140, 0.1)' } }}>
           Cancel
         </Button>
       </Box>

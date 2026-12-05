@@ -1,8 +1,11 @@
 import { StartScheduleTab } from '../components/workflow/StartScheduleTab';
+import { VariablesManagerDialog, ManagedVariable } from '../components/workflow/VariablesManagerDialog';
 import { FieldMapperEditor } from '../components/workflow/FieldMapperEditor';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Box, Typography, TextField, Button, Paper, IconButton, Dialog, Tabs, Tab, Select, MenuItem, FormControl, Chip, CircularProgress, Switch, Divider, Tooltip, InputLabel, Radio, RadioGroup, FormControlLabel } from '@mui/material';
-import { Delete, Edit, Save, Download, AccountTree, ExpandMore, ExpandLess, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronRight, Functions, Input, Output } from '@mui/icons-material';
+import { Delete, Edit, Save, Download, AccountTree, ExpandMore, ExpandLess, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronLeft, ChevronRight, Functions, Input, Output, KeyboardArrowUp,
+  KeyboardArrowDown,
+} from '@mui/icons-material';
 import { Home as HomeIcon, Language as LanguageIcon } from '@mui/icons-material';
 import { componentRegistry, categories, getComponent } from '../components/workflow';
 import TransformDataDialog from '../components/workflow/TransformDataDialog';
@@ -1903,6 +1906,36 @@ export default function AdvancedWorkflowPage() {
   const [editVarName, setEditVarName] = useState('');
   const [editVarType, setEditVarType] = useState<FlowVariable['type']>('string');
   const [editVarDefault, setEditVarDefault] = useState('');
+  const [simChatMinimized, setSimChatMinimized] = useState(true);
+  const [leftPanelCollapsed, setLeftPanelCollapsed] = useState(false);
+  const [showAddVar, setShowAddVar] = useState(false);
+  const [addVarName, setAddVarName] = useState('');
+  const [addVarType, setAddVarType] = useState<FlowVariable['type']>('string');
+  const [addVarDefault, setAddVarDefault] = useState('');
+  const [variableScope, setVariableScope] = useState<'workflow' | 'global'>('workflow');
+  const [varManagerOpen, setVarManagerOpen] = useState(false);
+  const [globalVariables, setGlobalVariables] = useState<FlowVariable[]>([]);
+  const [variableUsage, setVariableUsage] = useState<Record<string, Array<{ flow_id: number; flow_name: string; nodes: string[] }>>>({});
+  const loadVariableUsage = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/variables/usage`);
+      if (res.ok) {
+        const data = await res.json();
+        setVariableUsage(data.usage && typeof data.usage === 'object' ? data.usage : {});
+      }
+    } catch (e) { console.error('Failed to load variable usage:', e); }
+  };
+  const loadGlobalVariables = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/variables`);
+      if (res.ok) {
+        const data = await res.json();
+        setGlobalVariables(Array.isArray(data.variables) ? data.variables : []);
+      }
+    } catch (e) { console.error('Failed to load global variables:', e); }
+    loadVariableUsage();
+  };
+  useEffect(() => { loadGlobalVariables(); }, []);
   
   // Chat states
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
@@ -3330,10 +3363,10 @@ export default function AdvancedWorkflowPage() {
     : null;
 
   return (
-    <Box sx={{ display: 'flex', height: 'calc(100vh - 64px)', bgcolor: '#0a0a14', color: '#e0e0e0' }}>
+    <Box sx={{ display: 'flex', position: 'relative', height: 'calc(100vh - 64px)', bgcolor: '#0a0a14', color: '#e0e0e0' }}>
       {/* Toolbar */}
       <Box sx={{
-        position: 'absolute', top: 64, left: 280, right: 340, height: 50,
+        position: 'absolute', top: 0, left: leftPanelCollapsed ? 48 : 280, right: 340, height: 50, transition: 'left 0.18s ease',
         background: 'linear-gradient(135deg, #1a1a2e 0%, #16162a 100%)',
         borderBottom: '1px solid #2d2d44',
         display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, zIndex: 10,
@@ -3479,9 +3512,40 @@ export default function AdvancedWorkflowPage() {
 
       {/* Sidebar with Tabs */}
       <Box sx={{
-        width: 280, bgcolor: '#1a1a2e', borderRight: '1px solid #2d2d44',
-        display: 'flex', flexDirection: 'column', mt: '50px',
+        width: leftPanelCollapsed ? 48 : 280, transition: 'width 0.18s ease', bgcolor: '#1a1a2e', borderRight: '1px solid #2d2d44',
+        display: 'flex', flexDirection: 'column', mt: '50px', overflow: 'hidden',
       }}>
+        {leftPanelCollapsed ? (
+          <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', pt: 1, gap: 1 }}>
+            <Tooltip title="Expand Workflow Panel" placement="right">
+              <IconButton size="small" onClick={() => setLeftPanelCollapsed(false)} sx={{ color: '#e2e8f0', bgcolor: '#252538', p: 0.5, mb: 0.5, '&:hover': { bgcolor: '#4f46e5', color: '#fff' } }}>
+                <ChevronRight sx={{ fontSize: 18 }} />
+              </IconButton>
+            </Tooltip>
+            {[
+              { idx: 0, icon: <AccountTree sx={{ fontSize: 18 }} />, label: 'Flows' },
+              { idx: 1, icon: <ViewModule sx={{ fontSize: 18 }} />, label: 'Components' },
+              { idx: 2, icon: <InsertDriveFile sx={{ fontSize: 18 }} />, label: 'Templates' },
+              { idx: 3, icon: <Storage sx={{ fontSize: 18 }} />, label: 'Connectors' },
+              { idx: 4, icon: <DataObject sx={{ fontSize: 18 }} />, label: 'Variables' },
+            ].map((t) => (
+              <Tooltip key={t.idx} title={t.label} placement="right">
+                <IconButton
+                  size="small"
+                  onClick={() => { setSidebarTab(t.idx); setLeftPanelCollapsed(false); }}
+                  sx={{
+                    width: 34, height: 34, borderRadius: 1.5, color: sidebarTab === t.idx ? '#c4b5fd' : '#94a3b8',
+                    bgcolor: sidebarTab === t.idx ? 'rgba(139,92,246,0.28)' : 'transparent',
+                    border: sidebarTab === t.idx ? '1px solid #8b5cf6' : '1px solid transparent',
+                    '&:hover': { bgcolor: '#252538' },
+                  }}
+                >
+                  {t.icon}
+                </IconButton>
+              </Tooltip>
+            ))}
+          </Box>
+        ) : (<>
         {/* Sidebar Tabs */}
         <Box>
           <Tabs 
@@ -3509,14 +3573,15 @@ export default function AdvancedWorkflowPage() {
             <Tooltip title="מחברים" arrow><Tab label="🔌" /></Tooltip>
             <Tooltip title="משתנים" arrow><Tab label="📊" /></Tooltip>
           </Tabs>
-          <Typography sx={{ 
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1, borderBottom: '1px solid #2d2d44', bgcolor: '#1a1a2e' }}>
+            <Box sx={{ width: 24 }} />
+            <Typography sx={{ 
             textAlign: 'center', 
             fontSize: 12, 
             fontWeight: 600,
             color: '#8b5cf6',
             py: 0.5,
-            borderBottom: '1px solid #2d2d44',
-            bgcolor: '#1a1a2e',
+            
           }}>
             {sidebarTab === 0 ? '🔄 תרשימים' : 
              sidebarTab === 1 ? '📦 רכיבים' : 
@@ -3524,6 +3589,12 @@ export default function AdvancedWorkflowPage() {
              sidebarTab === 3 ? '🔌 מחברים' : 
              '📊 משתנים'}
           </Typography>
+            <Tooltip title="Snooze panel to left">
+              <IconButton size="small" onClick={() => setLeftPanelCollapsed(true)} sx={{ color: '#94a3b8', p: 0.25, '&:hover': { color: '#fff', bgcolor: 'rgba(99,102,241,0.25)' } }}>
+                <ChevronLeft sx={{ fontSize: 16 }} />
+              </IconButton>
+            </Tooltip>
+          </Box>
         </Box>
 
         {/* Tab Content */}
@@ -3796,231 +3867,93 @@ export default function AdvancedWorkflowPage() {
           {/* Variables Tab - Split into two halves */}
           {sidebarTab === 4 && (
             <Box sx={{ display: 'flex', flexDirection: 'column', height: 'calc(100vh - 180px)', overflow: 'hidden' }}>
-              {/* Upper Half - Variables */}
-              <Box sx={{ flex: '0 0 40%', minHeight: 150, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                <Typography sx={{ fontSize: 11, color: '#6366f1', fontWeight: 600, mb: 1 }}>
-                  📊 משתני Flow ({flowVariables.length})
-                </Typography>
-
-                {/* Add Variable Button / Form */}
-                {!showAddVariableForm ? (
-                  <Button 
-                    fullWidth size="small" variant="contained"
-                    onClick={() => setShowAddVariableForm(true)}
-                    startIcon={<Add />}
-                    sx={{ 
-                      mb: 1,
-                      background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                      fontSize: 11,
-                      minHeight: 32,
-                    }}
-                  >
-                    הוסף משתנה חדש
-                  </Button>
-                ) : (
-                  <Box sx={{ mb: 1, p: 1, bgcolor: '#252538', borderRadius: 1, border: '1px solid #3d3d54' }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.5 }}>
-                      <Typography sx={{ fontSize: 10, color: '#a0a0c0', fontWeight: 600 }}>משתנה חדש</Typography>
-                      <IconButton size="small" onClick={() => setShowAddVariableForm(false)} sx={{ color: '#707090', p: 0.25 }}>
-                        <Close fontSize="small" />
-                      </IconButton>
+                            {/* Upper Half - Variables */}
+              <Box sx={{ flex: simChatMinimized ? '1 1 0' : '0 0 52%', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                {(() => {
+                  const wfVars = selectedFlow ? flowVariables : Array.from(new Map(flows.flatMap(fl => { let v: any = fl.variables; while (typeof v === 'string') { try { v = JSON.parse(v); } catch { v = []; } } return Array.isArray(v) ? v : []; }).filter((v: any) => v?.name).map((v: any) => [v.name, v])).values());
+                  const list = variableScope === 'global' ? globalVariables : wfVars;
+                  const updateVar = async (oldName: string, updated: FlowVariable | null) => {
+                    const apply = (arr: FlowVariable[]) => updated ? arr.map(x => x.name === oldName ? updated : x) : arr.filter(x => x.name !== oldName);
+                    if (variableScope === 'global') {
+                      const next = apply(globalVariables); setGlobalVariables(next);
+                      await fetch(`${API_BASE_URL}/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+                    } else if (selectedFlow) {
+                      const next = apply(flowVariables); setFlowVariables(next);
+                      await fetch(`${API_BASE_URL}/flows/${selectedFlow.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+                    } else {
+                      for (const fl of flows) {
+                        let v: any = fl.variables; while (typeof v === 'string') { try { v = JSON.parse(v); } catch { v = []; } }
+                        if (Array.isArray(v) && v.some((x: any) => x?.name === oldName))
+                          await fetch(`${API_BASE_URL}/flows/${fl.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: apply(v) }) });
+                      }
+                      loadFlows();
+                    }
+                    setEditingVarIndex(null);
+                  };
+                  return (<>
+                    <Box sx={{ display: 'flex', gap: 0.5, mb: 0.75 }}>
+                      <Button size="small" fullWidth variant={variableScope === 'workflow' ? 'contained' : 'outlined'} onClick={() => { setVariableScope('workflow'); setEditingVarIndex(null); }} sx={{ fontSize: 12, fontWeight: 600, textTransform: 'none', bgcolor: variableScope === 'workflow' ? '#6366f1' : 'transparent', borderColor: '#4a4a6a', color: '#e2e8f0' }}>Workflow ({wfVars.length})</Button>
+                      <Button size="small" fullWidth variant={variableScope === 'global' ? 'contained' : 'outlined'} onClick={() => { setVariableScope('global'); setEditingVarIndex(null); }} sx={{ fontSize: 12, fontWeight: 600, textTransform: 'none', bgcolor: variableScope === 'global' ? '#0ea5e9' : 'transparent', borderColor: '#4a4a6a', color: '#e2e8f0' }}>Global ({globalVariables.length})</Button>
                     </Box>
-                    <TextField
-                      size="small" fullWidth placeholder="שם משתנה"
-                      value={newVariableName}
-                      onChange={(e) => setNewVariableName(e.target.value)}
-                      sx={{
-                        mb: 0.5,
-                        '& .MuiOutlinedInput-root': {
-                          bgcolor: '#1a1a2e', color: '#e0e0e0', fontSize: 11,
-                          '& fieldset': { borderColor: '#3d3d54' },
-                        },
-                        '& .MuiOutlinedInput-input': { color: '#e0e0e0', py: 0.75 },
-                      }}
-                    />
-                    <FormControl fullWidth size="small" sx={{ mb: 0.5 }}>
-                      <Select
-                        value={newVariableType}
-                        onChange={(e) => setNewVariableType(e.target.value as FlowVariable['type'])}
-                        sx={{
-                          bgcolor: '#1a1a2e', color: '#e0e0e0', fontSize: 11,
-                          '& .MuiOutlinedInput-notchedOutline': { borderColor: '#3d3d54' },
-                          '& .MuiSelect-icon': { color: '#707090' },
-                          '& .MuiSelect-select': { py: 0.75 },
-                        }}
-                        MenuProps={{
-                          PaperProps: {
-                            sx: {
-                              bgcolor: '#1a1a2e', border: '1px solid #3d3d54',
-                              '& .MuiMenuItem-root': { color: '#e0e0e0', fontSize: 11 },
-                            },
-                          },
-                        }}
-                      >
-                        {VARIABLE_TYPES.map(t => (
-                          <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-                    <TextField
-                      size="small" fullWidth placeholder="ערך ברירת מחדל"
-                      value={newVariableDefault}
-                      onChange={(e) => setNewVariableDefault(e.target.value)}
-                      sx={{
-                        mb: 0.5,
-                        '& .MuiOutlinedInput-root': {
-                          bgcolor: '#1a1a2e', color: '#e0e0e0', fontSize: 11,
-                          '& fieldset': { borderColor: '#3d3d54' },
-                        },
-                        '& .MuiOutlinedInput-input': { color: '#e0e0e0', py: 0.75 },
-                      }}
-                    />
-                    <Button 
-                      fullWidth size="small" variant="contained"
-                      onClick={() => { addVariable(); setShowAddVariableForm(false); }}
-                      startIcon={<Add />}
-                      sx={{ 
-                        background: 'linear-gradient(135deg, #22c55e, #16a34a)',
-                        fontSize: 10,
-                        py: 0.5,
-                      }}
-                    >
-                      הוסף
-                    </Button>
-                  </Box>
-                )}
-
-                {/* Variables List - Scrollable with styled scrollbar */}
-                <Box sx={{ 
-                  flex: 1, 
-                  overflowY: 'auto',
-                  overflowX: 'hidden',
-                  // Styled scrollbar
-                  '&::-webkit-scrollbar': {
-                    width: 6,
-                  },
-                  '&::-webkit-scrollbar-track': {
-                    background: '#1a1a2e',
-                    borderRadius: 3,
-                  },
-                  '&::-webkit-scrollbar-thumb': {
-                    background: '#4a4a6a',
-                    borderRadius: 3,
-                    '&:hover': {
-                      background: '#6366f1',
-                    },
-                  },
-                }}>
-                  {flowVariables.length === 0 ? (
-                    <Box sx={{ textAlign: 'center', py: 2, color: '#707090' }}>
-                      <Typography sx={{ fontSize: 24, mb: 0.5 }}>📊</Typography>
-                      <Typography sx={{ fontSize: 11 }}>אין משתנים</Typography>
+                    <Box sx={{ display: 'flex', gap: 0.5, mb: 0.75, flexShrink: 0 }}>
+                      <Button size="small" variant="contained" startIcon={<Add sx={{ fontSize: 15 }} />} onClick={() => setShowAddVar(s => !s)} sx={{ flex: '0 0 auto', fontSize: 11.5, fontWeight: 700, textTransform: 'none', bgcolor: variableScope === 'global' ? '#0284c7' : '#4f46e5', '&:hover': { bgcolor: variableScope === 'global' ? '#0369a1' : '#4338ca' } }}>Add</Button>
+                      <Button size="small" fullWidth variant="outlined" onClick={() => { loadGlobalVariables(); setVarManagerOpen(true); }} sx={{ fontSize: 11.5, fontWeight: 700, textTransform: 'none', color: '#a5b4fc', borderColor: '#4f46e5', bgcolor: 'rgba(99,102,241,0.12)' }}>Manage All ({wfVars.length + globalVariables.length})</Button>
                     </Box>
-                  ) : (
-                    flowVariables.map((variable, index) => (
-                      <Box
-                        key={index}
-                        sx={{
-                          background: 'linear-gradient(135deg, #252538 0%, #2a2a3e 100%)',
-                          border: '1px solid #3d3d54', borderRadius: 1, p: 1, mb: 0.5,
-                          display: 'flex', alignItems: 'center', gap: 0.5,
-                        }}
-                      >
-                        <DataObject sx={{ fontSize: 16, color: '#8b5cf6' }} />
-                        <Box sx={{ flex: 1 }}>
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                            <Typography sx={{ fontSize: 11, fontWeight: 600, color: '#e0e0e0' }}>
-                              {variable.name}
-                            </Typography>
-                            <Chip 
-                              label={variable.type || 'string'} 
-                              size="small" 
-                              sx={{ 
-                                height: 14, fontSize: 8, 
-                                bgcolor: variable.type === 'int' || variable.type === 'float' ? '#3b82f6' :
-                                         variable.type === 'boolean' ? '#f59e0b' :
-                                         variable.type === 'date' ? '#22c55e' :
-                                         variable.type === 'json' || variable.type === 'array' ? '#8b5cf6' : '#6b7280',
-                                color: '#fff',
-                              }} 
-                            />
-                          </Box>
-                      <Typography sx={{ 
-                        fontSize: 9, 
-                        color: variable.currentValue ? '#22c55e' : '#707090',
-                        maxWidth: 150,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}>
-                        = "{variable.currentValue || variable.defaultValue || '(empty)'}"
-                      </Typography>
+                    {showAddVar && (
+                      <Box sx={{ bgcolor: '#1e1e36', border: '1px solid #6366f1', borderRadius: 1.5, p: 1, mb: 0.75, display: 'flex', flexDirection: 'column', gap: 0.6, flexShrink: 0 }}>
+                        <Typography sx={{ fontSize: 11, fontWeight: 700, color: variableScope === 'global' ? '#38bdf8' : '#a5b4fc' }}>New {variableScope === 'global' ? 'Global' : 'Workflow'} Variable</Typography>
+                        <TextField size="small" fullWidth placeholder="Variable name" value={addVarName} onChange={e => setAddVarName(e.target.value)} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#141428', color: '#f8fafc', fontSize: 12.5 } }} />
+                        <FormControl fullWidth size="small"><Select value={addVarType} onChange={e => setAddVarType(e.target.value as FlowVariable['type'])} sx={{ bgcolor: '#141428', color: '#f8fafc', fontSize: 12.5 }}>{VARIABLE_TYPES.map(t => <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>)}</Select></FormControl>
+                        <TextField size="small" fullWidth placeholder="Default value" value={addVarDefault} onChange={e => setAddVarDefault(e.target.value)} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#141428', color: '#f8fafc', fontSize: 12.5 } }} />
+                        <Box sx={{ display: 'flex', gap: 0.5 }}>
+                          <Button size="small" fullWidth variant="contained" onClick={async () => {
+                            const nm = addVarName.trim(); if (!nm) return;
+                            const item: FlowVariable = { name: nm, type: addVarType, defaultValue: addVarDefault, currentValue: addVarDefault };
+                            if (variableScope === 'global') {
+                              const next = [...globalVariables.filter(x => x.name !== nm), item]; setGlobalVariables(next);
+                              await fetch(`${API_BASE_URL}/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+                            } else if (selectedFlow) {
+                              const next = [...flowVariables.filter(x => x.name !== nm), item]; setFlowVariables(next);
+                              await fetch(`${API_BASE_URL}/flows/${selectedFlow.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+                            } else { alert('Select or save a workflow first to add a workflow variable.'); return; }
+                            setAddVarName(''); setAddVarDefault(''); setShowAddVar(false);
+                          }} sx={{ bgcolor: '#22c55e', fontSize: 11.5, textTransform: 'none' }}>Save</Button>
+                          <Button size="small" fullWidth variant="outlined" onClick={() => setShowAddVar(false)} sx={{ color: '#cbd5e1', borderColor: '#4a4a6a', fontSize: 11.5, textTransform: 'none' }}>Cancel</Button>
                         </Box>
-                        {editingVarIndex === index ? (
-                          <Box sx={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 0.75, mt: 0.5 }}>
-                            <Box sx={{ display: 'flex', gap: 0.5 }}>
-                              <TextField
-                                size="small" value={editVarName} onChange={(e) => setEditVarName(e.target.value)}
-                                placeholder="Variable name"
-                                sx={{ flex: 1, '& .MuiOutlinedInput-root': { bgcolor: '#1e1e36', '& input': { py: 0.4, px: 0.75, fontSize: 11, color: '#fff' }, '& fieldset': { borderColor: '#4a4a6a' } } }}
-                              />
-                              <Select
-                                size="small" value={editVarType} onChange={(e) => setEditVarType(e.target.value as FlowVariable['type'])}
-                                sx={{ width: 78, bgcolor: '#1e1e36', '& .MuiSelect-select': { py: 0.4, px: 0.75, fontSize: 10, color: '#fff' }, '& fieldset': { borderColor: '#4a4a6a' } }}
-                                MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0', fontSize: 11 } } } }}
-                              >
-                                {['string', 'int', 'float', 'boolean', 'date', 'json', 'array'].map(tp => (
-                                  <MenuItem key={tp} value={tp}>{tp}</MenuItem>
-                                ))}
-                              </Select>
-                            </Box>
-                            <TextField
-                              size="small" value={editVarDefault} onChange={(e) => setEditVarDefault(e.target.value)}
-                              placeholder="Default value"
-                              sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#1e1e36', '& input': { py: 0.4, px: 0.75, fontSize: 11, color: '#fff' }, '& fieldset': { borderColor: '#4a4a6a' } } }}
-                            />
-                            <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5 }}>
-                              <Button size="small" onClick={() => setEditingVarIndex(null)} sx={{ fontSize: 10, color: '#9090b0', minWidth: 'auto', py: 0.2, px: 1 }}>Cancel</Button>
-                              <Button size="small" variant="contained" onClick={saveEditVariable} sx={{ fontSize: 10, bgcolor: '#6366f1', minWidth: 'auto', py: 0.2, px: 1.25 }}>Save</Button>
-                            </Box>
-                          </Box>
-                        ) : (
-                          <>
-                            {variable.currentValue && (
-                              <Tooltip title="??? ???? ???" arrow>
-                                <IconButton
-                                  size="small"
-                                  onClick={() => {
-                                    alert(`${variable.name}:\n\n${variable.currentValue}`);
-                                  }}
-                                  sx={{ color: '#22c55e', p: 0.25 }}
-                                >
-                                  <Refresh sx={{ fontSize: 14 }} />
-                                </IconButton>
-                              </Tooltip>
-                            )}
-                            <Tooltip title="Edit variable" arrow>
-                              <IconButton size="small" onClick={() => startEditVariable(index)} sx={{ color: '#8b5cf6', p: 0.25 }}>
-                                <Edit sx={{ fontSize: 14 }} />
-                              </IconButton>
-                            </Tooltip>
-                            <IconButton size="small" onClick={() => deleteVariable(index)} sx={{ color: '#ef4444', p: 0.25 }}>
-                              <Delete sx={{ fontSize: 14 }} />
-                            </IconButton>
-                          </>
-                        )}
                       </Box>
-                    ))
-                  )}
-                </Box>
+                    )}
+                    <Box sx={{ flex: 1, overflowY: 'auto', pr: 0.25 }}>
+                      {list.length === 0 ? <Typography sx={{ fontSize: 12, color: '#94a3b8', textAlign: 'center', py: 2 }}>No variables in this scope</Typography> : list.map((v, idx) => {
+                        const usedFlows = Array.from(new Set([...(variableUsage[v.name] || []).map(u => u.flow_name), ...flows.filter(fl => JSON.stringify(fl.states || '').includes(v.name)).map(fl => fl.flow_name)]));
+                        return (<Box key={idx} sx={{ bgcolor: '#252538', border: '1px solid #3d3d54', borderRadius: 1.5, p: 1, mb: 0.75 }}>
+                          {editingVarIndex === idx ? (<Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.6 }}>
+                            <TextField size="small" fullWidth value={editVarName} onChange={e => setEditVarName(e.target.value)} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#141428', color: '#f8fafc', fontSize: 12.5 } }} />
+                            <FormControl fullWidth size="small"><Select value={editVarType} onChange={e => setEditVarType(e.target.value as FlowVariable['type'])} sx={{ bgcolor: '#141428', color: '#f8fafc', fontSize: 12.5 }}>{VARIABLE_TYPES.map(t => <MenuItem key={t.value} value={t.value}>{t.label}</MenuItem>)}</Select></FormControl>
+                            <TextField size="small" fullWidth placeholder="Default value" value={editVarDefault} onChange={e => setEditVarDefault(e.target.value)} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#141428', color: '#f8fafc', fontSize: 12.5 } }} />
+                            <Box sx={{ display: 'flex', gap: 0.5 }}>
+                              <Button size="small" fullWidth variant="contained" onClick={() => editVarName.trim() && updateVar(v.name, { name: editVarName.trim(), type: editVarType, defaultValue: editVarDefault, currentValue: editVarDefault })} sx={{ bgcolor: '#22c55e', fontSize: 11.5, textTransform: 'none' }}>Save</Button>
+                              <Button size="small" fullWidth variant="outlined" onClick={() => setEditingVarIndex(null)} sx={{ color: '#cbd5e1', borderColor: '#4a4a6a', fontSize: 11.5, textTransform: 'none' }}>Cancel</Button>
+                            </Box>
+                          </Box>) : (<>
+                            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5 }}>
+                              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, minWidth: 0 }}><Typography sx={{ fontSize: 12.5, fontWeight: 700, color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{v.name}</Typography><Chip label={v.type || 'string'} size="small" sx={{ height: 18, fontSize: 10, bgcolor: '#475569', color: '#fff' }} /></Box>
+                              <Box sx={{ display: 'flex', flexShrink: 0 }}><IconButton size="small" onClick={() => { setEditingVarIndex(idx); setEditVarName(v.name); setEditVarType(v.type || 'string'); setEditVarDefault(v.defaultValue || ''); }} sx={{ color: '#a78bfa', p: 0.3 }}><Edit sx={{ fontSize: 14 }} /></IconButton><IconButton size="small" onClick={() => updateVar(v.name, null)} sx={{ color: '#f87171', p: 0.3 }}><Delete sx={{ fontSize: 14 }} /></IconButton></Box>
+                            </Box>
+                            <Typography sx={{ fontSize: 11.5, color: v.currentValue ? '#4ade80' : '#cbd5e1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', my: 0.35 }}>= "{v.currentValue || v.defaultValue || '(empty)'}"</Typography>
+                            <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.4, alignItems: 'center' }}><Typography sx={{ fontSize: 11, color: '#94a3b8' }}>{usedFlows.length ? 'Used in:' : 'Unused'}</Typography>{usedFlows.map((fn, i) => <Chip key={i} label={fn} size="small" sx={{ height: 18, fontSize: 10, bgcolor: variableScope === 'global' ? 'rgba(14,165,233,0.18)' : 'rgba(99,102,241,0.18)', color: variableScope === 'global' ? '#7dd3fc' : '#c7d2fe' }} />)}</Box>
+                          </>)}
+                        </Box>);
+                      })}
+                    </Box></>); })()}
               </Box>
+
 
               {/* Divider Line */}
               <Divider sx={{ borderColor: '#6366f1', my: 0.5, flexShrink: 0 }} />
 
               {/* Lower Half - Chat - Fixed height, no growth */}
-              <Box sx={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
+              <Box sx={{ flex: simChatMinimized ? '0 0 auto' : '1 1 0', height: simChatMinimized ? 36 : 'auto', flexShrink: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: simChatMinimized ? 0 : 0.5 }}>
                   <Typography sx={{ fontSize: 11, color: '#6366f1', fontWeight: 600 }}>
                     💬 צ'אט סימולציה
                   </Typography>
@@ -4029,8 +3962,10 @@ export default function AdvancedWorkflowPage() {
                       <Delete sx={{ fontSize: 14 }} />
                     </IconButton>
                   )}
+                  <IconButton size="small" onClick={() => setSimChatMinimized(m => !m)} title={simChatMinimized ? 'Expand Simulation Chat' : 'Minimize Simulation Chat'} sx={{ ml: 'auto', color: '#e2e8f0', bgcolor: '#252538', p: 0.25, '&:hover': { color: '#f8fafc' } }}>{simChatMinimized ? <KeyboardArrowUp sx={{ fontSize: 16 }} /> : <KeyboardArrowDown sx={{ fontSize: 16 }} />}</IconButton>
                 </Box>
                 
+                {!simChatMinimized && (<>
                 {/* Messages Area - Fixed container with visible scrollbar inside */}
                 <Box sx={{ 
                   flex: '1 1 0',
@@ -4247,10 +4182,12 @@ export default function AdvancedWorkflowPage() {
                     <Send sx={{ fontSize: 16 }} />
                   </IconButton>
                 </Box>
+                </>)}
               </Box>
             </Box>
           )}
         </Box>
+        </>)}
       </Box>
 
       {/* Canvas */}
@@ -4988,6 +4925,87 @@ export default function AdvancedWorkflowPage() {
           )}
         </Box>
       </Dialog>
+
+      <VariablesManagerDialog
+        open={varManagerOpen}
+        onClose={() => setVarManagerOpen(false)}
+        scope={variableScope}
+        onScopeChange={setVariableScope}
+        workflowTitle={selectedFlow?.flow_name || 'All Saved Workflows'}
+        workflowVars={(() => {
+          if (selectedFlow) return flowVariables as ManagedVariable[];
+          const seen = new Map<string, ManagedVariable>();
+          for (const fl of flows) {
+            let vList: any = fl.variables;
+            while (typeof vList === 'string') { try { vList = JSON.parse(vList); } catch { vList = []; } }
+            if (Array.isArray(vList)) {
+              for (const v of vList) {
+                if (v && v.name && !seen.has(v.name)) seen.set(v.name, v);
+              }
+            }
+          }
+          return Array.from(seen.values());
+        })()}
+        globalVars={globalVariables as ManagedVariable[]}
+        variableUsage={(() => {
+          const out: Record<string, Array<{ flow_id: number; flow_name: string; nodes: string[] }>> = { ...variableUsage };
+          const allNames = new Set<string>([
+            ...flowVariables.map((v) => v.name),
+            ...globalVariables.map((v) => v.name),
+            ...flows.flatMap((fl) => {
+              let vList: any = fl.variables;
+              while (typeof vList === 'string') { try { vList = JSON.parse(vList); } catch { vList = []; } }
+              return Array.isArray(vList) ? vList.map((v: any) => v?.name).filter(Boolean) : [];
+            }),
+          ]);
+          allNames.forEach((vName) => {
+            if (out[vName] && out[vName].length > 0) return;
+            out[vName] = flows.flatMap((fl) => {
+              let st: any = fl.states;
+              while (typeof st === 'string') { try { st = JSON.parse(st); } catch { st = []; } }
+              if (!Array.isArray(st)) return [];
+              const hitNodes = st.filter((nd: any) => {
+                if (!nd) return false;
+                const s = JSON.stringify(nd);
+                return s.includes(`global.${vName}`) || s.includes(`vars.${vName}`) || s.includes(`{{${vName}}}`) || s.includes(`"{{ ${vName} }}"`) || s.includes(`"${vName}"`);
+              }).map((nd: any) => nd?.data?.label || nd?.data?.nodeType || nd?.type || 'Node');
+              return hitNodes.length > 0 ? [{ flow_id: fl.id, flow_name: fl.flow_name, nodes: Array.from(new Set(hitNodes)) }] : [];
+            });
+          });
+          return out;
+        })()}
+        onAdd={async (sc, item) => {
+          if (sc === 'global') {
+            const next = [...globalVariables, item];
+            setGlobalVariables(next);
+            await fetch(`${API_BASE_URL}/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+          } else {
+            setFlowVariables([...flowVariables, item]);
+          }
+        }}
+        onUpdate={async (sc, oldName, item) => {
+          if (sc === 'global') {
+            const next = globalVariables.map((v) => (v.name === oldName ? item : v));
+            setGlobalVariables(next);
+            await fetch(`${API_BASE_URL}/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+          } else {
+            setFlowVariables(flowVariables.map((v) => (v.name === oldName ? item : v)));
+          }
+        }}
+        onDelete={async (sc, name) => {
+          if (sc === 'global') {
+            const next = globalVariables.filter((v) => v.name !== name);
+            setGlobalVariables(next);
+            await fetch(`${API_BASE_URL}/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+          } else {
+            setFlowVariables(flowVariables.filter((v) => v.name !== name));
+          }
+        }}
+        onOpenFlow={(flowId) => {
+          const target = flows.find((f) => f.id === flowId);
+          if (target) loadFlow(target);
+        }}
+      />
     </Box>
   );
 }

@@ -44,7 +44,7 @@ def _fn_substring(val: Any, start: int, length: int | None = None) -> str:
     return s[py_start : py_start + max(0, int(length))]
 
 
-def _eval_expression(expr: str, in_row: Dict[str, Any], out_row: Dict[str, Any], idx: int, flow_vars: Dict[str, Any] | None = None) -> Any:
+def _eval_expression(expr: str, in_row: Dict[str, Any], out_row: Dict[str, Any], idx: int, flow_vars: Dict[str, Any] | None = None, global_vars: Dict[str, Any] | None = None) -> Any:
     code = expr.strip().rstrip(";").strip()
     if not code:
         return None
@@ -54,6 +54,7 @@ def _eval_expression(expr: str, in_row: Dict[str, Any], out_row: Dict[str, Any],
         "row": _DotDict(in_row),
         "output": _DotDict(out_row),
         "vars": _DotDict(flow_vars or {}),
+        "global": _DotDict(global_vars or flow_vars or {}),
         "index": idx,
         "substring": _fn_substring,
         "substr": _fn_substring,
@@ -80,25 +81,34 @@ def _eval_expression(expr: str, in_row: Dict[str, Any], out_row: Dict[str, Any],
 
 
 def _apply_transformation_code(
-    code: str, in_row: Dict[str, Any], out_row: Dict[str, Any], idx: int, flow_vars: Dict[str, Any] | None = None
+    code: str, in_row: Dict[str, Any], out_row: Dict[str, Any], idx: int, flow_vars: Dict[str, Any] | None = None, global_vars: Dict[str, Any] | None = None
 ) -> List[str]:
     applied: List[str] = []
-    if not code or not code.strip():
-        return applied
-    for raw_line in code.splitlines():
-        line = raw_line.strip()
+    lines = (code or "").splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
         if not line or line.startswith("//") or line.startswith("#"):
+            i += 1
             continue
-        if line.endswith(";"):
-            line = line[:-1].strip()
-        m = re.match(r"^(?:output\.)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", line)
-        if not m:
+        if_m = re.match(r"^if\s*\((.+)\)\s*\{?$", line)
+        if if_m:
+            body: List[str] = []
+            if line.endswith("{"):
+                i += 1
+                while i < len(lines) and lines[i].strip() != "}":
+                    body.append(lines[i])
+                    i += 1
+            if bool(_eval_expression(if_m.group(1).strip(), in_row, out_row, idx, flow_vars)):
+                applied.extend(_apply_transformation_code("\n".join(body), in_row, out_row, idx, flow_vars))
+            i += 1
             continue
-        target_field, rhs = m.group(1), m.group(2)
-        out_row[target_field] = _eval_expression(rhs, in_row, out_row, idx, flow_vars)
-        applied.append(f"{target_field} = {rhs}")
+        m = re.match(r"^(?:output\.)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", line.rstrip(";").strip())
+        if m:
+            out_row[m.group(1)] = _eval_expression(m.group(2), in_row, out_row, idx, flow_vars)
+            applied.append(f"{m.group(1)} = {m.group(2)}")
+        i += 1
     return applied
-
 
 @register_component
 class DataTransformComponent(BaseComponent):
@@ -146,6 +156,7 @@ class DataTransformComponent(BaseComponent):
         selected = config.get("selected_fields") or []
         transform_code = str(config.get("transformation_code") or "")
         flow_vars = raw.get("_flow_variables") if isinstance(raw, dict) and isinstance(raw.get("_flow_variables"), dict) else {}
+        global_vars = raw.get("_global_variables") if isinstance(raw, dict) and isinstance(raw.get("_global_variables"), dict) else flow_vars
 
         if not mappings and blocks:
             for b in blocks:
@@ -158,6 +169,9 @@ class DataTransformComponent(BaseComponent):
             logs.append(f"[DEBUG] Active mappings: {mappings}")
             if transform_code.strip():
                 logs.append("[DEBUG] Transformation code: " + transform_code.strip().replace("\n", " | "))
+
+        if not records and (transform_code.strip() or mappings):
+            records = [{}]
 
         transformed: List[Dict[str, Any]] = []
         code_rules_logged: List[str] = []
