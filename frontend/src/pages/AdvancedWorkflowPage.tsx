@@ -9,6 +9,8 @@ import { Delete, Edit, Save, Download, AccountTree, ExpandMore, ExpandLess, Play
 import { Home as HomeIcon, Language as LanguageIcon } from '@mui/icons-material';
 import { componentRegistry, categories, getComponent } from '../components/workflow';
 import TransformDataDialog from '../components/workflow/TransformDataDialog';
+import { getComponentValidation, isComponentValid } from '../components/workflow/componentValidation';
+import SourceNodeDialog from '../components/workflow/SourceNodeDialog';
 import ConnectorSelect from '../components/workflow/ConnectorSelect';
 import ConnectorsSidebarTab from '../components/workflow/ConnectorsSidebarTab';
 import { API_BASE_URL } from '../config';
@@ -38,6 +40,7 @@ function ApiRequestDialog({
   inputNode = null,
   outputNode = null,
   upstreamNode = null,
+  upstreamNodes = [],
   onSave, 
   onClose 
 }: { 
@@ -49,11 +52,54 @@ function ApiRequestDialog({
   /** Vector Target wired downstream of this node (if any) */
   outputNode?: WorkflowNode | null;
   upstreamNode?: WorkflowNode | null;
+  upstreamNodes?: WorkflowNode[];
   onSave: (config: Record<string, any>) => void; 
   onClose: () => void;
 }) {
   const { t } = useLabels();
-  const fields: any[] = component.fields || [];
+const [config, setConfig] = useState<Record<string, any>>(() => {
+    const initial = { ...node.config };
+    if (node.type === 'merge' && upstreamNodes.length > 0) {
+      upstreamNodes.forEach((uNode, idx) => {
+        const key = `source${idx + 1}`;
+        if (!initial[key]) initial[key] = `{{${uNode.id}.output}}`;
+      });
+      }
+    return initial;
+  });
+  const fields: any[] = React.useMemo(() => {
+    const activeStrategy = config.strategy || 'Shallow Merge';
+    const base = (component.fields || []).filter((f: any) =>
+      f.name !== 'conflict_resolution' || ['Shallow Merge', 'Deep Merge', 'Object Assign'].includes(activeStrategy)
+    );
+    if (node.type === 'merge') {
+      const extraCount = Math.max(
+        upstreamNodes.length,
+        Object.keys(node.config || {}).filter(k => /^source\d+$/.test(k) && node.config[k]).length
+      );
+      const s2Idx = base.findIndex(f => f.name === 'source2');
+      const extraFields = [];
+      for (let i = 3; i <= extraCount; i++) {
+        extraFields.push({ name: `source${i}`, label: `Source ${i}`, type: 'upstream-source', placeholder: `{{step${i}.output}}` });
+      }
+      if (s2Idx !== -1 && extraFields.length > 0) base.splice(s2Idx + 1, 0, ...extraFields);
+      const out: any[] = [];
+      const srcCount = base.filter(f => /^source([0-9]+)$/.test(f.name)).length;
+      for (const f of base) {
+        out.push(f);
+        const m = /^source([0-9]+)$/.exec(f.name);
+        if (m) {
+          const i = Number(m[1]);
+          out.push({ name: `merge_fields_${i}`, label: `Source ${i} Output Fields`, type: 'merge-output-fields', sourceIdx: i, showWhen: { field: 'strategy', value: 'Custom Key' } });
+          if (i === srcCount) {
+            out.push({ name: 'merge_join_correlate', label: 'Join Key Correlation (Match Fields Across Sources)', type: 'merge-join-correlate', srcCount, required: true, showWhen: { field: 'strategy', value: 'Custom Key' } });
+          }
+        }
+      }
+      return out.filter((f: any) => !f.showWhen || f.showWhen.value === activeStrategy || f.showWhen.values?.includes(activeStrategy));
+    }
+    return base;
+  }, [component.fields, node.type, node.config, config.strategy, upstreamNodes.length]);
   const usesVectorLinks = fields.some((f) => f.type === 'model' || f.type === 'linked-connector');
   const usesModels = fields.some((f) => f.type === 'model');
 
@@ -88,7 +134,6 @@ function ApiRequestDialog({
     node.config.api_mode === 'External API' || node.config.api_mode === 'external' ? 'external' : 'internal'
   );
   const [externalTab, setExternalTab] = useState(0);
-  const [config, setConfig] = useState<Record<string, any>>(node.config);
 
   const [schemaPreview, setSchemaPreview] = useState<{
     connectorId: string;
@@ -97,6 +142,27 @@ function ApiRequestDialog({
     rows: Record<string, any>[];
   } | null>(null);
   const [schemaLoading, setSchemaLoading] = useState(false);
+  const [upstreamFieldMap, setUpstreamFieldMap] = useState<Record<string, string[]>>({});
+  useEffect(() => {
+    if (node.type !== 'merge' || upstreamNodes.length === 0) return;
+    upstreamNodes.forEach((u) => {
+      const saved = Array.isArray(u.config?.parsed_fields)
+        ? u.config.parsed_fields.map((f: any) => (typeof f === 'string' ? f : f?.name)).filter(Boolean)
+        : [];
+      if (saved.length > 0) {
+        setUpstreamFieldMap((prev) => ({ ...prev, [u.id]: saved }));
+      } else if (u.config?.connector_id) {
+        fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(u.config.connector_id)}?limit=1`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            const cols = Array.isArray(d?.columns) ? d.columns.map((c: any) => c.name).filter(Boolean) : [];
+            if (cols.length > 0) setUpstreamFieldMap((prev) => ({ ...prev, [u.id]: cols }));
+          })
+          .catch(() => {});
+      }
+    });
+  }, [node.type, upstreamNodes]);
+
   const [schemaError, setSchemaError] = useState<string | null>(null);
   const [showSampleRows, setShowSampleRows] = useState(true);
 
@@ -795,7 +861,7 @@ function ApiRequestDialog({
                     value={config.method || 'GET'} 
                     onChange={(e) => setConfig({ ...config, method: e.target.value })} 
                     sx={inputSx}
-                    MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
+                    MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
                   >
                     {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(m => <MenuItem key={m} value={m}>{m}</MenuItem>)}
                   </Select>
@@ -832,7 +898,7 @@ function ApiRequestDialog({
                     value={config.auth_type || 'None'} 
                     onChange={(e) => setConfig({ ...config, auth_type: e.target.value })} 
                     sx={inputSx}
-                    MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
+                    MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
                   >
                     {['None', 'Bearer Token', 'API Key', 'Basic Auth'].map(t => <MenuItem key={t} value={t}>{t}</MenuItem>)}
                   </Select>
@@ -1045,7 +1111,7 @@ function ApiRequestDialog({
                     onChange={(e) => setConfig({ ...config, output_variable: e.target.value })}
                     sx={inputSx}
                     displayEmpty
-                    MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
+                    MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
                   >
                     <MenuItem value="" sx={{ color: '#7070a0' }}>-- בחר משתנה --</MenuItem>
                     {(flowVariables || []).map((v) => (
@@ -1095,7 +1161,7 @@ function ApiRequestDialog({
                   },
                 }}
               />
-            ) : (component.fields || [])
+            ) : fields
               .filter((f: any) => {
                 if (component.type !== 'trigger-event') return true;
                 const src = config.platform || 'Local Folder (New File)';
@@ -1393,6 +1459,91 @@ function ApiRequestDialog({
                       </>
                     );
                   })()
+                ) : field.type === 'merge-join-correlate' ? (
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                    {Array.from({ length: field.srcCount || 2 }, (_, idx) => {
+                      const sNum = idx + 1;
+                      const m = /^\{\{([^.}]+)\.output\}\}$/.exec(String(config[`source${sNum}`] || ''));
+                      const uNode = m ? upstreamNodes.find((u) => u.id === m[1]) : upstreamNodes[idx];
+                      const cols = uNode ? (upstreamFieldMap[uNode.id] || []) : [];
+                      const keyName = `merge_key_${sNum}`;
+                      const curVal = config[keyName] || '';
+                      return (
+                        <React.Fragment key={keyName}>
+                          {idx > 0 && <Typography sx={{ fontWeight: 700, color: '#94a3b8' }}>=</Typography>}
+                          <FormControl size="small" sx={{ flex: 1, minWidth: 160 }}>
+                            <Select
+                              displayEmpty
+                              value={curVal}
+                              onChange={(e) => setConfig({ ...config, [keyName]: e.target.value })}
+                              sx={inputSx}
+                              MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
+                            >
+                              <MenuItem value=""><em style={{ color: '#94a3b8' }}>Source {sNum} field...</em></MenuItem>
+                              {cols.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                              {curVal && !cols.includes(curVal) && <MenuItem value={curVal}>{curVal}</MenuItem>}
+                            </Select>
+                          </FormControl>
+                        </React.Fragment>
+                      );
+                    })}
+                  </Box>
+                ) : field.type === 'merge-output-fields' ? (
+                  (() => {
+                    const sNum = field.sourceIdx || 1;
+                    const m = /^\{\{([^.}]+)\.output\}\}$/.exec(String(config[`source${sNum}`] || ''));
+                    const uNode = m ? upstreamNodes.find((u) => u.id === m[1]) : upstreamNodes[sNum - 1];
+                    const cols = uNode ? (upstreamFieldMap[uNode.id] || []) : [];
+                    const selected = String(config[field.name] || '').split(',').map((s) => s.trim()).filter(Boolean);
+                    return (
+                      <FormControl fullWidth size="small">
+                        <Select
+                          multiple
+                          displayEmpty
+                          value={selected}
+                          onChange={(e) => {
+                            const arr = typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value;
+                            setConfig({ ...config, [field.name]: arr.join(', ') });
+                          }}
+                          renderValue={(vals: any) => (vals as string[]).length === 0 ? <em style={{ color: '#94a3b8' }}>All fields</em> : (vals as string[]).join(', ')}
+                          sx={inputSx}
+                          MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
+                        >
+                          {cols.length === 0 && <MenuItem disabled value=""><em>No parsed fields found</em></MenuItem>}
+                          {cols.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
+                        </Select>
+                      </FormControl>
+                    );
+                  })()
+                ) : field.type === 'upstream-source' ? (
+                  <FormControl fullWidth size="small">
+                    <Select
+                      displayEmpty
+                      value={config[field.name] || ''}
+                      onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })}
+                      sx={inputSx}
+                      MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
+                    >
+                      <MenuItem value="">
+                        <em style={{ color: '#94a3b8' }}>
+                          {upstreamNodes.length === 0 ? 'No upstream node connected' : 'Select connected source...'}
+                        </em>
+                      </MenuItem>
+                      {upstreamNodes.map((uNode, idx) => {
+                        const uComp = getComponent(uNode.type);
+                        const label = uNode.config?.node_name?.trim() || uComp?.name || uNode.type;
+                        const val = `{{${uNode.id}.output}}`;
+                        return (
+                          <MenuItem key={uNode.id} value={val}>
+                            #{idx + 1} ? {label} ({val})
+                          </MenuItem>
+                        );
+                      })}
+                      {config[field.name] && !upstreamNodes.some(u => `{{${u.id}.output}}` === config[field.name]) && (
+                        <MenuItem value={config[field.name]}>{config[field.name]}</MenuItem>
+                      )}
+                    </Select>
+                  </FormControl>
                 ) : field.type === 'connector' ? (
                   <ConnectorSelect
                     value={config[field.name] || ''}
@@ -1406,7 +1557,7 @@ function ApiRequestDialog({
                       value={config[field.name] || field.default || ''}
                       onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })}
                       sx={inputSx}
-                      MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
+                      MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
                     >
                       {(field.options || []).map((opt: any) => {
                         const val = typeof opt === 'object' && opt !== null ? opt.value : opt;
@@ -1440,7 +1591,7 @@ function ApiRequestDialog({
                         value={config[field.name] ?? field.default ?? ''}
                         onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })}
                         sx={inputSx}
-                        MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', maxWidth: 520, '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
+                        MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', maxWidth: 520, '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
                       >
                         {field.allowEmpty && (
                           <MenuItem value="">
@@ -1676,7 +1827,7 @@ function ApiRequestDialog({
                       ) : (
                         <Box>
                           <FormControl fullWidth size="small">
-                            <Select value={config.split_by === '__split__' ? '' : (config.split_by ?? '')} displayEmpty onChange={(e) => setConfig({ ...config, split_by: e.target.value, filename: '' })} sx={inputSx} MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}>
+                            <Select value={config.split_by === '__split__' ? '' : (config.split_by ?? '')} displayEmpty onChange={(e) => setConfig({ ...config, split_by: e.target.value, filename: '' })} sx={inputSx} MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}>
                               <MenuItem value=""><em style={{ color: '#9090b0' }}>-- Select input field to name each file --</em></MenuItem>
                               {fList.map(fn => <MenuItem key={fn} value={fn}>{fn}</MenuItem>)}
                               {config.split_by && config.split_by !== '__split__' && !fList.includes(config.split_by) && <MenuItem value={config.split_by}>{config.split_by}</MenuItem>}
@@ -1947,6 +2098,7 @@ export default function AdvancedWorkflowPage() {
   const [runningNodeId, setRunningNodeId] = useState<string | null>(null);
   const isRunningRef = useRef(false);
   const lastNodeOutputRef = useRef<Record<string, any> | null>(null);
+  const nodeOutputsRef = useRef<Record<string, any>>({});
   const [flows, setFlows] = useState<FlowData[]>([]);
   const [selectedFlow, setSelectedFlow] = useState<FlowData | null>(null);
   const [newFlowName, setNewFlowName] = useState('');
@@ -2682,7 +2834,13 @@ export default function AdvancedWorkflowPage() {
         signal: controller.signal,
         body: JSON.stringify({
           component_type: node.type,
-          inputs: { ...(lastNodeOutputRef.current || {}), _flow_variables: Object.fromEntries(flowVariables.map(v => [v.name, v.currentValue !== '' ? v.currentValue : v.defaultValue])) },
+          inputs: {
+            ...(lastNodeOutputRef.current || {}),
+            ...(node.type === 'merge' ? Object.fromEntries(
+              Object.entries(config).filter(([k, v]) => /^source[0-9]+$/.test(k) && typeof v === 'string')
+                .map(([k, v]) => { const m = /^\{\{([^.}]+)\.output\}\}$/.exec(String(v)); return [k, m ? (nodeOutputsRef.current[m[1]] ?? null) : v]; })
+            ) : {}),
+            _flow_variables: Object.fromEntries(flowVariables.map(v => [v.name, v.currentValue !== '' ? v.currentValue : v.defaultValue])) },
           config,
         }),
       });
@@ -2706,7 +2864,8 @@ export default function AdvancedWorkflowPage() {
         return;
       }
 
-      lastNodeOutputRef.current = result.data || {};
+      lastNodeOutputRef.current = Array.isArray(result.data) ? { records: result.data, items: result.data } : (result.data || {});
+      nodeOutputsRef.current[node.id] = result.data || {};
       const lines = [...logs];
       const metrics = result.data?.metrics;
       if (metrics && typeof metrics.cosine_fidelity === 'number') {
@@ -3164,6 +3323,7 @@ export default function AdvancedWorkflowPage() {
     setSidebarTab(4);
     isRunningRef.current = true;
     lastNodeOutputRef.current = null;
+    nodeOutputsRef.current = {};
     setIsRunning(true);
     
     // Add system message to chat
@@ -3200,6 +3360,26 @@ export default function AdvancedWorkflowPage() {
       return;
     }
 
+    // Ask every component in the flow whether it is valid before running
+    const invalidComponents = nodes
+      .filter((n) => !isComponentValid(n))
+      .map((n) => {
+        const v = getComponentValidation(n);
+        const label = String(n.config?.node_name || '').trim() || n.type;
+        return `? "${label}": ${v.errors.join(', ')}`;
+      });
+    if (invalidComponents.length > 0) {
+      isRunningRef.current = false;
+      setIsRunning(false);
+      setChatMessages(prev => [...prev, {
+        id: `msg-${Date.now()}`,
+        sender: 'system',
+        text: `\u26a0\ufe0f Cannot execute workflow because one or more components are invalid:\n${invalidComponents.join('\n')}`,
+        timestamp: new Date(),
+      }]);
+      return;
+    }
+
     // Apply initial variable values configured on Start node
     const initVars: Array<{ name: string; value: any }> = Array.isArray(manualTrigger.config?.initial_variables)
       ? manualTrigger.config.initial_variables
@@ -3212,10 +3392,30 @@ export default function AdvancedWorkflowPage() {
     }
 
     // Execute flow starting strictly from Manual Trigger
-    await executeFlowFromNode(manualTrigger.id);
+    // Topological execution so fan-out branches (e.g. Start -> Source 1 & Source 2 -> Merge -> Target) all run in order
+    const visited = new Set<string>();
+    const order: string[] = [];
+    const visit = (id: string) => {
+      if (visited.has(id)) return;
+      visited.add(id);
+      edges.filter(e => e.source === id).forEach(e => visit(e.target));
+      order.push(id);
+    };
+    visit(manualTrigger.id);
+    order.reverse();
+    for (const nid of order) {
+      if (!isRunningRef.current) break;
+      await executeFlowFromNode(nid, true);
+    }
+    if (isRunningRef.current) {
+      setChatMessages(prev => [...prev, { id: `msg-${Date.now()}`, sender: 'system', text: '? Workflow finished successfully!', timestamp: new Date() }]);
+      isRunningRef.current = false;
+      setIsRunning(false);
+      setRunningNodeId(null);
+    }
   };
 
-  const executeFlowFromNode = async (nodeId: string): Promise<void> => {
+  const executeFlowFromNode = async (nodeId: string, singleStep = false): Promise<void> => {
     if (!isRunningRef.current) return;
     
     const node = nodes.find(n => n.id === nodeId);
@@ -3274,6 +3474,7 @@ export default function AdvancedWorkflowPage() {
       return;
     }
     
+    if (singleStep) return;
     // Find next node(s) via edges
     const outgoingEdges = edges.filter(e => e.source === nodeId);
     
@@ -4500,8 +4701,8 @@ export default function AdvancedWorkflowPage() {
                   {displayComponent?.icon || '📋'}
                 </Box>
                 <Box sx={{ flex: 1 }}>
-                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#e0e0e0' }}>{displayComponent?.name || 'Unknown'}</Typography>
-                  <Typography sx={{ fontSize: 10, color: '#707090' }}>{displayComponent?.category || 'unknown'}</Typography>
+                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#e0e0e0' }}>{node.config?.node_name?.trim() || displayComponent?.name || 'Unknown'}</Typography>
+                  <Typography sx={{ fontSize: 10, color: '#707090' }}>{node.config?.node_name?.trim() ? `${displayComponent?.name} ? ${displayComponent?.category || 'unknown'}` : (displayComponent?.category || 'unknown')}</Typography>
                 </Box>
                 <IconButton size="small" onClick={(e) => { e.stopPropagation(); deleteNode(node.id); }}
                   sx={{ color: '#707090', '&:hover': { color: '#ef4444', bgcolor: 'rgba(239,68,68,0.1)' } }}>
@@ -4522,11 +4723,23 @@ export default function AdvancedWorkflowPage() {
                     <Typography sx={{ fontSize: 9, textTransform: 'uppercase', color: '#707090', mb: 0.5, fontWeight: 600 }}>
                       Configuration
                     </Typography>
-                    {hasConfig ? (
-                      <Typography sx={{ fontSize: 10, color: '#22c55e' }}>✓ מוגדר</Typography>
-                    ) : (
-                      <Typography sx={{ fontSize: 10 }}>לחיצה כפולה להגדרה</Typography>
-                    )}
+                    {(() => {
+                      const compVal = getComponentValidation(node);
+                      if (!compVal.valid) {
+                        return (
+                          <Tooltip title={compVal.errors.join(' ? ')} arrow>
+                            <Typography sx={{ fontSize: 10, color: '#ef4444', fontWeight: 700 }}>
+                              ! Invalid ({compVal.errors[0]})
+                            </Typography>
+                          </Tooltip>
+                        );
+                      }
+                      return hasConfig ? (
+                        <Typography sx={{ fontSize: 10, color: '#22c55e' }}>? Configured</Typography>
+                      ) : (
+                        <Typography sx={{ fontSize: 10 }}>Double-click to configure</Typography>
+                      );
+                    })()}
                   </Box>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
                     <Tooltip title={expandedCardIds[node.id] ? 'הסתר שדות' : 'הצג שדות קלט / פלט'} arrow>
@@ -4581,7 +4794,7 @@ export default function AdvancedWorkflowPage() {
                   (c.external_api_fields || []).forEach((f: any) => f && targetSet.add(String(f)));
                   (c.external_output_mappings || []).forEach((m: any) => m?.field && targetSet.add(String(m.field)));
                   const cid = c.connectorId || c.connector_id;
-                  if (cid && Array.isArray(connectorFieldsCache[cid])) {
+                  if (targetSet.size === 0 && cid && Array.isArray(connectorFieldsCache[cid])) {
                     connectorFieldsCache[cid].forEach((k) => targetSet.add(k));
                   }
                   const rawSample = c.input_sample || c.sample_message || c.sample_data;
@@ -4631,9 +4844,12 @@ export default function AdvancedWorkflowPage() {
                   inSet.forEach((f) => { if (!f.startsWith(outVecCol + ' (')) outSet.add(f); });
                   outSet.add(tgtDims ? `${outVecCol} (${tgtDims}D)` : `${outVecCol} (projected)`);
                 } else if (node.type === 'data-transform') {
-                  (cfg.output_mappings || []).forEach((m: any) => { const n = m?.output || m?.target || m?.to || m?.field; if (n) outSet.add(String(n)); });
-                  (cfg.output_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) outSet.add(String(n)); });
-                  if (outSet.size === 0) inSet.forEach((f) => outSet.add(f));
+                  const activeMaps = (cfg.output_mappings || []).filter((m: any) => m?.output || m?.target || m?.to || m?.field);
+                  if (activeMaps.length > 0) {
+                    activeMaps.forEach((m: any) => { const n = m?.output || m?.target || m?.to || m?.field; if (n) outSet.add(String(n)); });
+                  } else {
+                    (cfg.output_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) outSet.add(String(n)); });
+                  }
                 } else if (node.type === 'file-target') {
                   if (cfg.split_by && cfg.split_by !== '__split__') outSet.add(String(cfg.split_by));
                 } else if (Array.isArray(cfg.output_fields)) {
@@ -4740,10 +4956,25 @@ export default function AdvancedWorkflowPage() {
         }}
       >
         {configNode && configComponent && (
-          (configNode.type === 'data-transform' || configNode.type === 'file-source') ? (
+          (configNode.type === 'file-source' || configNode.type === 'rdb-source') ? (
+            <SourceNodeDialog
+              node={configNode}
+              component={configComponent}
+              onSave={(config) => {
+                setNodes(prev => prev.map(n =>
+                  n.id === configNodeId ? { ...n, config } : n
+                ));
+                closeConfigDialog();
+              }}
+              onClose={() => {
+                setIsDialogMaximized(false);
+                closeConfigDialog();
+              }}
+            />
+          ) : configNode.type === 'data-transform' ? (
             <TransformDataDialog
               node={configNode}
-              mode={configNode.type === 'file-source' ? 'source' : 'transform'}
+              mode="transform" 
               upstreamNode={(() => {
                 const inEdge = edges.find(e => e.target === configNode.id);
                 return inEdge ? nodes.find(n => n.id === inEdge.source) : undefined;
@@ -4774,10 +5005,22 @@ export default function AdvancedWorkflowPage() {
                 const inEdge = edges.find(e => e.target === configNode.id);
                 return inEdge ? (nodes.find(n => n.id === inEdge.source) || null) : null;
               })()}
+              upstreamNodes={edges
+                .filter(e => e.target === configNode.id)
+                .map(e => nodes.find(n => n.id === e.source))
+                .filter((n): n is WorkflowNode => Boolean(n))}
               onSave={(config) => {
                 setNodes(prev => prev.map(n => 
                   n.id === configNodeId ? { ...n, config } : n
                 ));
+                if (configNode?.type === 'merge') {
+                  const chosen = Object.keys(config).filter(k => /^merge_fields_[0-9]+$/.test(k))
+                    .flatMap(k => String(config[k] || '').split(',').map(s => s.trim()).filter(Boolean));
+                  if (chosen.length > 0) {
+                    const uniq = Array.from(new Set(chosen));
+                    setNodes(prev => prev.map(n => n.id === configNodeId ? { ...n, config: { ...config, output_fields: uniq, selected_fields: uniq } } : n));
+                  }
+                }
                 // Auto-add ApiResult variable if it doesn't exist (for Internal API)
                 if (config.api_mode === 'Internal API') {
                   setFlowVariables(prev => {

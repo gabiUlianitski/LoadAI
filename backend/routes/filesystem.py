@@ -1,9 +1,18 @@
+﻿import json
+import sys
+from pathlib import Path as _Path
+_BACKEND_DIR = str(_Path(__file__).resolve().parents[1])
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
+from typing import Any
 import os
 import string
 from pathlib import Path
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import Body, APIRouter, Depends, HTTPException, Query
+from auth import ProjectContext, require_permission
+from storage_provider import StorageProvider
 from pydantic import BaseModel
 
 router = APIRouter()
@@ -26,15 +35,24 @@ def _list_roots():
 
 
 @router.get("/browse")
-async def browse_folders(path: Optional[str] = Query(default=None)):
-    if not path or not path.strip():
-        return {
-            "current_path": "",
-            "parent_path": None,
-            "folders": _list_roots(),
-        }
+async def browse_folders(
+    path: Optional[str] = Query(default=None),
+    ctx: ProjectContext = Depends(require_permission("files:read")),
+):
+    sp = StorageProvider(ctx)
+    clean_path = (path or "").strip()
 
-    target = Path(path).expanduser().resolve()
+    if sp.mode == "self_hosted":
+        if not clean_path:
+            return {
+                "current_path": "",
+                "parent_path": None,
+                "folders": _list_roots(),
+            }
+        target = Path(clean_path).expanduser().resolve()
+    else:
+        target = sp.resolve_path(clean_path or None)
+
     if not target.exists() or not target.is_dir():
         raise HTTPException(status_code=404, detail=f"Folder not found: {path}")
 
@@ -42,29 +60,55 @@ async def browse_folders(path: Optional[str] = Query(default=None)):
     try:
         for entry in sorted(target.iterdir(), key=lambda e: e.name.lower()):
             if entry.is_dir() and not entry.name.startswith("."):
-                folders.append({"name": entry.name, "path": str(entry)})
+                entry_path = (
+                    str(entry)
+                    if sp.mode == "self_hosted"
+                    else entry.relative_to(sp.root).as_posix()
+                )
+                folders.append({"name": entry.name, "path": entry_path})
     except PermissionError:
         raise HTTPException(status_code=403, detail="Permission denied for this folder")
 
-    parent = str(target.parent) if target.parent != target else ""
+    if sp.mode == "self_hosted":
+        current_path = str(target)
+        parent = str(target.parent) if target.parent != target else ""
+    else:
+        current_path = "" if target == sp.root else target.relative_to(sp.root).as_posix()
+        parent = (
+            None
+            if target == sp.root
+            else ("" if target.parent == sp.root else target.parent.relative_to(sp.root).as_posix())
+        )
+
     return {
-        "current_path": str(target),
+        "current_path": current_path,
         "parent_path": parent,
         "folders": folders,
     }
 
 
 @router.post("/mkdir")
-async def create_folder(body: MkdirRequest):
-    parent = Path(body.parent_path).expanduser().resolve()
+async def create_folder(
+    body: MkdirRequest,
+    ctx: ProjectContext = Depends(require_permission("files:write")),
+):
+    sp = StorageProvider(ctx)
+    clean_parent = (body.parent_path or "").strip()
+
+    if sp.mode == "self_hosted":
+        parent = Path(clean_parent).expanduser().resolve()
+    else:
+        parent = sp.resolve_path(clean_parent or None)
+
     if not parent.exists() or not parent.is_dir():
         raise HTTPException(status_code=404, detail="Parent folder does not exist")
-    clean_name = body.folder_name.strip().replace("/", "_").replace("\\", "_")
-    if not clean_name:
+    clean_name = body.folder_name.strip().replace("/", "_").replace(chr(92), "_")
+    if not clean_name or clean_name in (".", ".."):
         raise HTTPException(status_code=400, detail="Folder name is required")
     new_dir = parent / clean_name
     new_dir.mkdir(parents=True, exist_ok=True)
-    return {"name": new_dir.name, "path": str(new_dir)}
+    out_path = str(new_dir) if sp.mode == "self_hosted" else new_dir.relative_to(sp.root).as_posix()
+    return {"name": new_dir.name, "path": out_path}
 
 
 @router.get("/connector-preview/{connector_id}")
@@ -72,12 +116,13 @@ async def preview_connector_schema(
     connector_id: str,
     limit: int = Query(default=5, ge=1, le=20),
     file_name: Optional[str] = Query(default=None),
+    ctx: ProjectContext = Depends(require_permission("files:read")),
 ):
     import csv
     import json
     from vector_pipeline.connectors import load_connector
 
-    connector = await load_connector(connector_id)
+    connector = await load_connector(connector_id, org_id=ctx.org_id, project_id=ctx.project_id)
     if not connector:
         raise HTTPException(status_code=404, detail="Connector not found")
 
@@ -228,3 +273,123 @@ async def preview_connector_schema(
         "columns": columns,
         "rows": rows,
     }
+
+
+def _discover_json_candidates(obj: Any, prefix: str = "", out: list | None = None) -> list:
+    if out is None:
+        out = []
+    if isinstance(obj, list):
+        label = prefix or "$ (Root Array)"
+        sample_keys = list(obj[0].keys())[:4] if obj and isinstance(obj[0], dict) else []
+        out.append({"path": prefix, "label": label, "count": len(obj), "kind": "array", "keys": sample_keys})
+        if obj and isinstance(obj[0], (dict, list)):
+            _discover_json_candidates(obj[0], prefix, out)
+    elif isinstance(obj, dict):
+        if not prefix:
+            out.append({"path": "", "label": "$ (Root Object)", "count": 1, "kind": "object", "keys": list(obj.keys())[:5]})
+        for k, v in obj.items():
+            child_path = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, list):
+                sample_keys = list(v[0].keys())[:4] if v and isinstance(v[0], dict) else []
+                out.append({"path": child_path, "label": child_path, "count": len(v), "kind": "array", "keys": sample_keys})
+                if v and isinstance(v[0], (dict, list)):
+                    _discover_json_candidates(v[0], child_path, out)
+            elif isinstance(v, dict):
+                out.append({"path": child_path, "label": child_path, "count": 1, "kind": "object", "keys": list(v.keys())[:4]})
+                _discover_json_candidates(v, child_path, out)
+    return out
+
+
+@router.api_route("/json-structure/{connector_id}", methods=["GET", "POST"])
+async def inspect_json_structure(
+    connector_id: str,
+    file_name: str = "",
+    json_parser: str = "auto",
+    root_path: str = "",
+    limit: int = 10,
+    payload: dict | None = Body(default=None),
+    ctx: ProjectContext = Depends(require_permission("files:read")),
+):
+    from vector_pipeline.connectors import load_connector
+    from workflow_components.vector.data_io import _parse_json_with_engine, _strip_json_comments_and_trailing_commas
+
+    body = payload or {}
+    pasted_text = str(body.get("sample_json") or "").strip()
+    if body.get("file_name"):
+        file_name = str(body["file_name"]).strip()
+    if body.get("json_parser"):
+        json_parser = str(body["json_parser"]).strip()
+    if "root_path" in body and body["root_path"] is not None:
+        root_path = str(body["root_path"])
+
+    available_files: list[str] = []
+    conn = await load_connector(connector_id, org_id=ctx.org_id, project_id=ctx.project_id)
+    if not conn and not pasted_text:
+        raise HTTPException(status_code=404, detail="Connector not found")
+
+    cc = (conn or {}).get("config") or {}
+    folder_str = str(cc.get("directory") or "").strip()
+    direct_str = str(cc.get("file_path") or "").strip()
+    target: Path | None = None
+
+    if direct_str and Path(direct_str).is_file():
+        target = Path(direct_str)
+        available_files = [target.name]
+    elif folder_str and Path(folder_str).is_dir():
+        folder = Path(folder_str)
+        all_json = sorted(f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in (".json", ".jsonl", ".json5", ".ndjson"))
+        available_files = [f.name for f in all_json]
+        if not pasted_text:
+            if file_name and not any(ch in file_name for ch in "*?[]") and not file_name.startswith("re:"):
+                cand = folder / file_name
+                if cand.is_file():
+                    target = cand
+            if target is None:
+                glob_pat = file_name if (file_name and any(ch in file_name for ch in "*?[]")) else "*"
+                matches = sorted(f for f in folder.glob(glob_pat) if f.is_file() and f.suffix.lower() in (".json", ".jsonl", ".json5", ".ndjson"))
+                if matches:
+                    target = matches[0]
+
+    if pasted_text:
+        raw_txt = pasted_text
+        resolved_name = "Pasted Sample JSON"
+    else:
+        if target is None or not target.is_file():
+            raise HTTPException(status_code=404, detail="No matching JSON sample file found in connector folder")
+        enc = str(cc.get("encoding") or "utf-8-sig")
+        raw_txt = target.read_text(encoding=enc).strip()
+        resolved_name = target.name
+
+    cleaned = _strip_json_comments_and_trailing_commas(raw_txt)
+    raw_sample: Any = None
+    try:
+        raw_sample = json.loads(cleaned)
+    except Exception:
+        dec = json.JSONDecoder()
+        idx_pos, n, objs = 0, len(cleaned), []
+        while idx_pos < n:
+            while idx_pos < n and cleaned[idx_pos] in " \t\r\n,":
+                idx_pos += 1
+            if idx_pos >= n:
+                break
+            obj, idx_pos = dec.raw_decode(cleaned, idx_pos)
+            objs.append(obj)
+            if len(objs) >= 5:
+                break
+        raw_sample = objs if len(objs) != 1 else objs[0]
+
+    candidates = _discover_json_candidates(raw_sample)
+    try:
+        records = _parse_json_with_engine(raw_txt, json_parser, root_path)[:limit]
+    except Exception as parse_err:
+        raise HTTPException(status_code=400, detail=f"Parser / query error: {parse_err}")
+    return {
+        "file_name": resolved_name,
+        "available_files": available_files,
+        "raw_sample": raw_sample,
+        "candidates": candidates,
+        "records": records,
+    }
+
+
+

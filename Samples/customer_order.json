@@ -1,0 +1,11 @@
+﻿{
+  "customer_id": "CUST-1042",
+  "order_id": "ORD-8891",
+  "total_amount": 249.50,
+  "currency": "ILS",
+  "settings": {
+    "currency_display": "symbol",
+    "notifications": false
+  },
+  "tags": ["express-shipping"]
+}

@@ -1,0 +1,75 @@
+import { ComponentConfig } from '../types';
+
+export const LLMRecordEnricherConfig: ComponentConfig = {
+  type: 'llm-record-enricher',
+  category: 'ai',
+  name: 'LLM Record Enricher',
+  description: 'Enrich ETL records with structured JSON fields using a configured LLM Connector',
+  icon: '?',
+  tabs: [
+    { id: 'connection', label: 'LLM Connector' },
+    { id: 'schema', label: 'Prompt & JSON Schema' },
+    { id: 'execution', label: 'Batch & Merge' },
+  ],
+  fields: [
+    {
+      name: 'connector_id',
+      label: 'LLM Connector',
+      type: 'connector',
+      connectorCategories: ['llm'],
+      required: true,
+      tab: 'connection',
+    },
+    {
+      name: 'model_override',
+      label: 'Model Override (optional)',
+      type: 'text',
+      default: '',
+      placeholder: 'Leave blank to use connector default model',
+      tab: 'connection',
+    },
+    {
+      name: 'temperature',
+      label: 'Temperature',
+      type: 'number',
+      default: 0.1,
+      tab: 'connection',
+    },
+    {
+      name: 'system_prompt',
+      label: 'System Instructions',
+      type: 'textarea',
+      default: 'You are a strict ETL extraction engine. Return ONLY a valid JSON object matching the requested schema.',
+      tab: 'schema',
+    },
+    {
+      name: 'user_prompt',
+      label: 'Extraction Prompt (supports {{record.text}}, {{record.section}})',
+      type: 'textarea',
+      placeholder: 'Extract summary, keywords, and category from: {{record.text}}',
+      required: true,
+      tab: 'schema',
+    },
+    {
+      name: 'json_schema',
+      label: 'Expected JSON Output Schema',
+      type: 'textarea',
+      default: '{"summary": "1-sentence summary", "keywords": ["tag1", "tag2"], "category": "topic"}',
+      tab: 'schema',
+    },
+    {
+      name: 'max_records',
+      label: 'Max Records to Enrich (0 = all)',
+      type: 'number',
+      default: 25,
+      tab: 'execution',
+    },
+    {
+      name: 'merge_into_record',
+      label: 'Merge Extracted JSON Fields into Input Record',
+      type: 'boolean',
+      default: true,
+      tab: 'execution',
+    },
+  ],
+};

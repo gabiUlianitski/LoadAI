@@ -73,6 +73,7 @@ const CATEGORY_ICON: Record<ConnectorCategory, ReactElement> = {
   rdb: <Dns fontSize="small" />,
   storage: <FolderOpen fontSize="small" />,
   mcp: <Storage fontSize="small" />,
+  llm: <Psychology fontSize="small" />,
 };
 
 const STATUS_STYLE: Record<ConnectorStatus, { bg: string; fg: string; dot: string }> = {
@@ -89,7 +90,53 @@ interface FieldDef {
   half?: boolean;
   required?: boolean;
   helpKey?: string;
+  options?: Array<{ value: string; label: string }>;
+  defaultValue?: string;
+  visibleWhen?: (cfg: Record<string, any>) => boolean;
 }
+
+const JSON_PARSER_OPTIONS = [
+  { value: 'auto', label: 'Auto (5-Stage Cascading: Strict -> Lenient -> Multi-Object)' },
+  { value: 'stdlib', label: 'json (Python stdlib + raw_decode)' },
+  { value: 'orjson', label: 'orjson (High-speed RFC-8259)' },
+  { value: 'json5', label: 'json5 / pyjson5 (Comments & trailing commas)' },
+  { value: 'ijson', label: 'ijson (Streaming large JSON files)' },
+  { value: 'jsonata', label: 'JSONata (Query & projection expression)' },
+];
+
+const HEADER_OPTIONS = [
+  { value: 'true', label: 'Yes (First row contains column names)' },
+  { value: 'false', label: 'No (Generate col_0, col_1, ...)' },
+];
+
+const FORMAT_OPTIONS = [
+  { value: 'auto', label: 'Auto-detect by file extension' },
+  { value: 'json', label: 'JSON (Object / Array / Multi-object)' },
+  { value: 'jsonl', label: 'JSONL / NDJSON (Line-delimited)' },
+  { value: 'csv', label: 'CSV / Delimited Text' },
+  { value: 'pdf', label: 'PDF Document (.pdf)' },
+];
+
+const PDF_MODE_OPTIONS = [
+  { value: 'per_page', label: 'Per Page (1 record per page)' },
+  { value: 'full_document', label: 'Full Document (1 record per PDF)' },
+  { value: 'paragraphs', label: 'Chunked / Paragraphs' },
+];
+
+const ENCODING_OPTIONS = [
+  { value: 'utf-8-sig', label: 'UTF-8 (Auto-strip BOM)' },
+  { value: 'utf-8', label: 'UTF-8 (Strict)' },
+  { value: 'utf-16', label: 'UTF-16 (LE / BE)' },
+  { value: 'cp1255', label: 'Windows-1255 (Hebrew)' },
+  { value: 'latin-1', label: 'ISO-8859-1 / Latin-1' },
+];
+
+const DELIMITER_OPTIONS = [
+  { value: ',', label: 'Comma (,)' },
+  { value: ';', label: 'Semicolon (;)' },
+  { value: '\t', label: 'Tab (\t)' },
+  { value: '|', label: 'Pipe (|)' },
+];
 
 interface ProviderForm {
   config: FieldDef[];
@@ -107,6 +154,7 @@ const DIMENSIONS: FieldDef = {
 const API_KEY: FieldDef = { key: 'api_key', labelKey: 'connectors.field.api_key' };
 const RECORD_FILE_FIELDS = (placeholder: string): FieldDef[] => [
   { key: 'file_path', labelKey: 'connectors.field.file_path', placeholder, required: true, helpKey: 'connectors.file_hint' },
+  { key: 'encoding', labelKey: 'Encoding', options: ENCODING_OPTIONS, defaultValue: 'utf-8-sig', half: true },
   { key: 'vector_field', labelKey: 'connectors.field.vector_field', placeholder: 'vector', half: true },
   { key: 'id_field', labelKey: 'connectors.field.id_field', placeholder: 'id', half: true },
   DIMENSIONS,
@@ -142,14 +190,61 @@ const PROVIDER_FORMS: Record<string, ProviderForm> = {
     config: [{ key: 'file_path', labelKey: 'connectors.field.db_path', placeholder: 'C:\\data\\app.db', required: true }],
     credentials: [],
   },
+  openai_llm: {
+    config: [{ key: 'default_model', labelKey: 'Default Model', options: [{ value: 'gpt-4o-mini', label: 'gpt-4o-mini' }, { value: 'gpt-4o', label: 'gpt-4o' }, { value: 'gpt-4.1-mini', label: 'gpt-4.1-mini' }, { value: 'gpt-4.1', label: 'gpt-4.1' }, { value: 'gpt-5-mini', label: 'gpt-5-mini' }], defaultValue: 'gpt-4o-mini' }],
+    credentials: [{ ...API_KEY, required: true }],
+  },
+  anthropic_llm: {
+    config: [{ key: 'default_model', labelKey: 'Default Model', options: [{ value: 'claude-sonnet-4-5', label: 'claude-sonnet-4-5' }, { value: 'claude-haiku-4-5', label: 'claude-haiku-4-5' }, { value: 'claude-opus-4-5', label: 'claude-opus-4-5' }], defaultValue: 'claude-sonnet-4-5' }],
+    credentials: [{ ...API_KEY, required: true }],
+  },
+  gemini_llm: {
+    config: [{ key: 'default_model', labelKey: 'Default Model', options: [{ value: 'gemini-2.5-flash', label: 'gemini-2.5-flash' }, { value: 'gemini-2.5-pro', label: 'gemini-2.5-pro' }], defaultValue: 'gemini-2.5-flash' }],
+    credentials: [{ ...API_KEY, required: true }],
+  },
   local_files: {
     config: [
       { key: 'directory', labelKey: 'connectors.field.directory', placeholder: 'C:\\data\\incoming', required: true },
+      { key: 'file_format', labelKey: 'File Format', options: FORMAT_OPTIONS, defaultValue: 'auto', half: true },
       {
-        key: 'file_pattern',
-        labelKey: 'connectors.field.file_pattern',
-        placeholder: '*.csv',
-        helpKey: 'connectors.pattern_hint',
+        key: 'encoding',
+        labelKey: 'Encoding',
+        options: ENCODING_OPTIONS,
+        defaultValue: 'utf-8-sig',
+        half: true,
+        visibleWhen: (c) => String(c.file_format || '').toLowerCase() !== 'pdf',
+      },
+      {
+        key: 'pdf_mode',
+        labelKey: 'PDF Extraction Mode',
+        options: PDF_MODE_OPTIONS,
+        defaultValue: 'per_page',
+        half: true,
+        visibleWhen: (c) => String(c.file_format || '').toLowerCase() === 'pdf',
+      },
+      {
+        key: 'json_parser',
+        labelKey: 'JSON Parser Technology',
+        options: JSON_PARSER_OPTIONS,
+        defaultValue: 'auto',
+        half: true,
+        visibleWhen: (c) => ['json', 'jsonl'].includes(String(c.file_format || '').toLowerCase()),
+      },
+      {
+        key: 'delimiter',
+        labelKey: 'CSV Delimiter',
+        options: DELIMITER_OPTIONS,
+        defaultValue: ',',
+        half: true,
+        visibleWhen: (c) => String(c.file_format || '').toLowerCase() === 'csv',
+      },
+      {
+        key: 'has_header',
+        labelKey: 'Header Row',
+        options: HEADER_OPTIONS,
+        defaultValue: 'true',
+        half: true,
+        visibleWhen: (c) => String(c.file_format || '').toLowerCase() === 'csv',
       },
     ],
     credentials: [],
@@ -268,7 +363,7 @@ const providerDefaults = (provider: string): Record<string, string> =>
   provider === 'pgvector' ? { hosting: PG_DEFAULTS.hosting, port: PG_DEFAULTS.port, database: PG_DEFAULTS.database } : {};
 
 const emptyForm = (category: ConnectorCategory): FormState => {
-  const provider = PROVIDERS[category][0].id;
+  const provider = (PROVIDERS[category] || PROVIDERS.db)[0].id;
   return { name: '', category, provider, config: providerDefaults(provider), credentials: {} };
 };
 
@@ -472,10 +567,82 @@ export default function ConnectorsPage() {
   const formatDate = (value: string | null) =>
     value ? new Date(value).toLocaleString(language === 'he' ? 'he-IL' : 'en-US') : t('connectors.never_tested');
 
+  const handleDetectSampleFile = async (file: File | undefined) => {
+    if (!file) return;
+    const lowerName = file.name.toLowerCase();
+    const buf = new Uint8Array(await file.arrayBuffer());
+    const isPdfHeader = buf.length >= 4 && buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46;
+    if (lowerName.endsWith('.pdf') || isPdfHeader) {
+      setForm((prev) => ({
+        ...prev,
+        config: {
+          ...prev.config,
+          file_format: 'pdf',
+          pdf_mode: prev.config.pdf_mode || 'per_page',
+        },
+      }));
+      return;
+    }
+    let detectedEncoding = 'utf-8-sig';
+    if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+      detectedEncoding = 'utf-8-sig';
+    } else if (buf.length >= 2 && ((buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff))) {
+      detectedEncoding = 'utf-16';
+    } else {
+      try {
+        new TextDecoder('utf-8', { fatal: true }).decode(buf);
+        detectedEncoding = 'utf-8-sig';
+      } catch {
+        detectedEncoding = 'cp1255';
+      }
+    }
+    const textPreview = new TextDecoder(detectedEncoding === 'utf-8-sig' ? 'utf-8' : detectedEncoding).decode(buf.slice(0, 4096)).trim();
+    let detectedFormat = lowerName.endsWith('.csv') ? 'csv' : lowerName.endsWith('.jsonl') ? 'jsonl' : lowerName.endsWith('.json') ? 'json' : 'auto';
+    if (detectedFormat === 'auto') {
+      if (textPreview.startsWith('{') || textPreview.startsWith('[')) detectedFormat = 'json';
+      else if (textPreview.includes(',') || textPreview.includes(';') || textPreview.includes('\t')) detectedFormat = 'csv';
+    }
+    let detectedDelimiter = form.config.delimiter || ',';
+    if (detectedFormat === 'csv') {
+      const firstLine = textPreview.split(/\r?\n/)[0] || '';
+      const counts: Array<[string, number]> = [[',', (firstLine.match(/,/g) || []).length], [';', (firstLine.match(/;/g) || []).length], ['\t', (firstLine.match(/\t/g) || []).length], ['|', (firstLine.match(/\|/g) || []).length]];
+      counts.sort((a, b) => b[1] - a[1]);
+      if (counts[0][1] > 0) detectedDelimiter = counts[0][0];
+    }
+    setForm((prev) => ({
+      ...prev,
+      config: {
+        ...prev.config,
+        encoding: detectedEncoding,
+        file_format: detectedFormat,
+        delimiter: detectedDelimiter,
+      },
+    }));
+  };
+
   const renderConfigField = (field: FieldDef) => {
-    const value = form.config[field.key] ?? '';
+    const value = form.config[field.key] ?? field.defaultValue ?? '';
     const label = `${t(field.labelKey)}${field.required ? ' *' : ''}`;
     const helperText = field.helpKey ? t(field.helpKey) : undefined;
+
+    if (field.options) {
+      return (
+        <FormControl fullWidth size="small">
+          <InputLabel>{label}</InputLabel>
+          <Select
+            label={label}
+            value={value}
+            onChange={(e) => setConfigValue(field.key, String(e.target.value))}
+          >
+            {field.options.map((opt) => (
+              <MenuItem key={opt.value} value={opt.value}>
+                {opt.label}
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+      );
+    }
 
     return (
       <TextField
@@ -531,7 +698,7 @@ export default function ConnectorsPage() {
               iconPosition="start"
               label={
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  {category === 'db' ? 'DB' : t(`connectors.tab.${category}`)}
+                  {category === 'db' ? 'DB' : category === 'llm' ? 'AI / LLM' : t(`connectors.tab.${category}`)}
                   <Chip
                     label={(category === 'db' ? (counts.db || 0) + (counts.rdb || 0) : counts[category])}
                     size="small"
@@ -701,7 +868,7 @@ export default function ConnectorsPage() {
                     <MenuItem key={category} value={category}>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                         {CATEGORY_ICON[category]}
-                        {t(`connectors.tab.${category}`)}
+                        {category === 'llm' ? 'AI / LLM' : t(`connectors.tab.${category}`)}
                       </Box>
                     </MenuItem>
                   ))}
@@ -772,11 +939,28 @@ export default function ConnectorsPage() {
                 patchCredentials={patchCredentials}
               />
             ) : (
-              providerForm.config.map((field) => (
-                <Grid key={field.key} size={{ xs: 12, md: field.half ? 6 : 12 }}>
-                  {renderConfigField(field)}
-                </Grid>
-              ))
+              <>
+                {(form.category === 'file' || form.category === 'storage') && (
+                  <Grid size={{ xs: 12 }}>
+                    <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', p: 1.25, borderRadius: 1.5, bgcolor: 'rgba(139, 92, 246, 0.08)', border: '1px dashed rgba(139, 92, 246, 0.45)' }}>
+                      <Typography variant="body2" color="text.secondary">
+                        Attach a sample file to auto-detect encoding, file format, and delimiter
+                      </Typography>
+                      <Button component="label" size="small" variant="outlined" startIcon={<InsertDriveFile />}>
+                        Detect from Sample File
+                        <input type="file" hidden onChange={(e) => { handleDetectSampleFile(e.target.files?.[0]); e.target.value = ''; }} />
+                      </Button>
+                    </Box>
+                  </Grid>
+                )}
+                {providerForm.config
+                  .filter((field) => !field.visibleWhen || field.visibleWhen(form.config))
+                  .map((field) => (
+                    <Grid key={field.key} size={{ xs: 12, md: field.half ? 6 : 12 }}>
+                      {renderConfigField(field)}
+                    </Grid>
+                  ))}
+              </>
             )}
 
             {!isPgvector && providerForm.credentials.length > 0 && (

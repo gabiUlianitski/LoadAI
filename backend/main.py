@@ -1,4 +1,4 @@
-"""
+﻿"""
 LoadAI - Flow builder API (state flows + workflow components)
 
 Run:  uvicorn main:app --reload --port 8000
@@ -23,6 +23,8 @@ from routes.filesystem import router as filesystem_router
 from routes.playground import router as playground_router
 from routes.mcp_client import router as mcp_client_router
 from routes.variables import router as variables_router
+from routes.auth import router as auth_router
+from routes.org_admin import router as org_admin_router
 from vector_pipeline.embedding_models import import_legacy_model_connectors
 
 SQL_DIR = Path(__file__).resolve().parent / "sql"
@@ -31,6 +33,7 @@ STARTUP_SQL_FILES = (
     "004_connectors_schema.sql",
     "005_connectors_more_categories.sql",
     "006_embedding_models_schema.sql",
+    "007_multitenant_schema.sql", "008_custom_roles_schema.sql",
 )
 
 
@@ -78,6 +81,8 @@ app.include_router(filesystem_router, prefix="/api/filesystem", tags=["Filesyste
 app.include_router(playground_router, prefix="/api/playground", tags=["Playground"])
 app.include_router(mcp_client_router, prefix="/api/mcp", tags=["MCP Client"])
 app.include_router(variables_router, prefix="/api/variables", tags=["Global Variables"])
+app.include_router(auth_router)
+app.include_router(org_admin_router)
 
 
 @app.get("/")
@@ -96,3 +101,8 @@ async def health():
         return {"status": "ok", "database": "up"}
     finally:
         await conn.close()
+
+
+
+
+

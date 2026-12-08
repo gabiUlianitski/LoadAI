@@ -1,22 +1,14 @@
-"""
-Connector catalog, persistence helpers and secret masking.
-
-A connector row stores non-secret settings in `config_json` and secrets in
-`credentials_json`. Anything returned to the browser goes through
-`row_to_public()`, which masks every credential value and any password embedded
-in a connection URI.
-"""
-import json
+﻿import json
 import re
+import uuid
 from typing import Any, Dict, Optional
 
+from credential_vault import decrypt_secrets, split_and_encrypt_config
 from database import get_connection
 
-# db = vector databases, file = vector files / S3, rdb = relational databases, storage = local files
-CATEGORIES = ("db", "model", "file", "rdb", "storage", "mcp")
+CATEGORIES = ("db", "model", "file", "rdb", "storage", "mcp", "llm")
 
 PROVIDERS: Dict[str, Dict[str, str]] = {
-    # Unified Databases (Relational + Vector + Supabase HTTPS)
     "pgvector": {"category": "db", "label": "PostgreSQL / Supabase (TCP & HTTPS)"},
     "oracle": {"category": "db", "label": "Oracle"},
     "mssql": {"category": "db", "label": "Microsoft SQL Server"},
@@ -27,23 +19,22 @@ PROVIDERS: Dict[str, Dict[str, str]] = {
     "pinecone": {"category": "db", "label": "Pinecone"},
     "weaviate": {"category": "db", "label": "Weaviate"},
     "sqlite_vec": {"category": "db", "label": "SQLite-vec"},
-    # Embedding models
     "huggingface": {"category": "model", "label": "Hugging Face"},
     "openai": {"category": "model", "label": "OpenAI"},
     "cohere": {"category": "model", "label": "Cohere"},
     "voyage": {"category": "model", "label": "Voyage AI"},
     "custom_model": {"category": "model", "label": "Custom / Legacy Model"},
-    # Vector files & object storage
     "json_jsonl": {"category": "file", "label": "JSON / JSONL"},
     "csv": {"category": "file", "label": "CSV"},
     "npy": {"category": "file", "label": "NumPy (.npy)"},
     "pdf": {"category": "file", "label": "PDF Document (.pdf)"},
     "s3": {"category": "file", "label": "AWS S3 Bucket"},
-    # Legacy alias kept for existing PostgreSQL rows
     "postgresql": {"category": "db", "label": "PostgreSQL (Legacy)"},
-    # Local file storage
     "local_files": {"category": "storage", "label": "Local files"},
     "mcp_server": {"category": "mcp", "label": "MCP Server (HTTP / SSE / Stdio)"},
+    "openai_llm": {"category": "llm", "label": "OpenAI (GPT)"},
+    "anthropic_llm": {"category": "llm", "label": "Anthropic (Claude)"},
+    "gemini_llm": {"category": "llm", "label": "Google (Gemini)"},
 }
 
 MASK_PREFIX = "****"
@@ -58,7 +49,6 @@ def mask_secret(value: Any) -> str:
     text = str(value or "")
     if not text:
         return ""
-    # Long secrets keep their last 4 chars so users can tell keys apart.
     return MASK_PREFIX + (text[-4:] if len(text) >= 12 else "")
 
 
@@ -71,7 +61,6 @@ def mask_uri(uri: str) -> str:
 
 
 def merge_credentials(existing: Dict[str, Any], incoming: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Masked values coming back from the UI mean "unchanged"; empty values remove the secret."""
     if incoming is None:
         return dict(existing)
     merged: Dict[str, Any] = {}
@@ -85,7 +74,6 @@ def merge_credentials(existing: Dict[str, Any], incoming: Optional[Dict[str, Any
 
 
 def merge_config(existing: Dict[str, Any], incoming: Dict[str, Any]) -> Dict[str, Any]:
-    """Keep the stored connection URI when the UI sends back its masked form."""
     merged = dict(incoming)
     uri = merged.get("connection_uri")
     old_uri = existing.get("connection_uri")
@@ -114,7 +102,16 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     return clean
 
 
-def _loads(text: Optional[str]) -> Dict[str, Any]:
+def encrypt_credentials_blob(credentials: Dict[str, Any]) -> Optional[bytes]:
+    if not credentials:
+        return None
+    _, blob = split_and_encrypt_config(credentials)
+    return blob
+
+
+def _loads(text: Any) -> Dict[str, Any]:
+    if isinstance(text, dict):
+        return text
     if not text:
         return {}
     try:
@@ -129,15 +126,18 @@ def _iso(value: Any) -> Optional[str]:
 
 
 def row_to_internal(row: Any) -> Dict[str, Any]:
-    """Full connector including secrets - server side only."""
     config = _loads(row["config_json"])
+    enc_blob = row["encrypted_secrets"] if "encrypted_secrets" in row else None
+    creds = decrypt_secrets(enc_blob) if enc_blob else _loads(row["credentials_json"])
     return {
         "id": row["id"],
+        "org_id": str(row["org_id"]) if "org_id" in row and row["org_id"] else None,
+        "project_id": str(row["project_id"]) if "project_id" in row and row["project_id"] else None,
         "name": row["name"],
         "category": row["category"],
         "provider": row["provider"],
         "config": config,
-        "credentials": _loads(row["credentials_json"]),
+        "credentials": creds,
         "dimensions": None,
         "status": row["status"] or "untested",
         "status_message": row["status_message"],
@@ -158,18 +158,29 @@ def row_to_public(row: Any) -> Dict[str, Any]:
 
 
 SELECT_COLUMNS = """
-    id, name, category, provider, config_json, credentials_json,
+    id, org_id, project_id, name, category, provider, config_json, credentials_json, encrypted_secrets,
     status, status_message, last_tested_at, created_at, updated_at
 """
 
 
-async def load_connector(connector_id: str) -> Optional[Dict[str, Any]]:
-    """Connector with unmasked credentials (for test / workflow execution)."""
+async def load_connector(
+    connector_id: str,
+    org_id: Optional[uuid.UUID] = None,
+    project_id: Optional[uuid.UUID] = None,
+) -> Optional[Dict[str, Any]]:
     if not connector_id:
         return None
     conn = await get_connection()
     try:
-        row = await conn.fetchrow(f"SELECT {SELECT_COLUMNS} FROM connectors WHERE id = $1", str(connector_id))
+        if org_id and project_id:
+            row = await conn.fetchrow(
+                f"SELECT {SELECT_COLUMNS} FROM connectors WHERE id = $1 AND org_id = $2 AND project_id = $3",
+                str(connector_id),
+                org_id,
+                project_id,
+            )
+        else:
+            row = await conn.fetchrow(f"SELECT {SELECT_COLUMNS} FROM connectors WHERE id = $1", str(connector_id))
         return row_to_internal(row) if row else None
     finally:
         await conn.close()

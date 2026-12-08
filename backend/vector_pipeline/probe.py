@@ -295,6 +295,35 @@ async def _probe_mcp(connector: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
+async def _probe_llm(connector: Dict[str, Any]) -> Dict[str, Any]:
+    prov = str(connector.get("provider") or "").strip().lower()
+    creds = connector.get("credentials") or {}
+    conf = connector.get("config") or {}
+    api_key = str(creds.get("api_key") or conf.get("api_key") or "").strip()
+    model = str(conf.get("default_model") or "").strip()
+    if not api_key:
+        return _result("error", "API key is required in connector credentials")
+    async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+        if prov == "anthropic_llm":
+            r = await client.get(
+                "https://anthropic.com",
+                headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+            )
+        elif prov == "gemini_llm":
+            r = await client.get(
+                f"https://googleapis.com{quote(api_key)}",
+            )
+        else:
+            r = await client.get(
+                "https://openai.com",
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+        if r.status_code >= 400:
+            return _result("error", f"LLM API returned HTTP {r.status_code}: {r.text[:180]}")
+    label = f" ({model})" if model else ""
+    return _result("connected", f"Authenticated with {connector.get('provider_label') or prov}{label}")
+
+
 async def probe_connector(connector: Dict[str, Any]) -> Dict[str, Any]:
     try:
         if connector["category"] == "model":
@@ -307,6 +336,8 @@ async def probe_connector(connector: Dict[str, Any]) -> Dict[str, Any]:
             result = await probe_storage(connector)
         elif connector["category"] == "mcp":
             result = await _probe_mcp(connector)
+        elif connector["category"] == "llm":
+            result = await _probe_llm(connector)
         elif connector["provider"] in _PROBES:
             result = await _PROBES[connector["provider"]](connector)
         else:

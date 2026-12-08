@@ -23,11 +23,15 @@ def _chunk_text(text: str, chunk_size: int, overlap: int) -> List[str]:
     return chunks
 
 def _resolve_file(cfg: Dict[str, Any]) -> Optional[Path]:
-    raw = (
-        cfg.get("file_path") or cfg.get("path")
-        or (str(Path(cfg["directory"]) / cfg["file_pattern"]) if cfg.get("directory") and cfg.get("file_pattern") else "")
-        or (str(Path(cfg["directory"]) / cfg["filename"]) if cfg.get("directory") and cfg.get("filename") else "")
-    )
+    folder = str(cfg.get("directory") or cfg.get("folder_path") or cfg.get("base_path") or "").strip()
+    pat = str(cfg.get("file_pattern") or cfg.get("filename") or cfg.get("source_file") or "").strip()
+    if folder and Path(folder).is_dir():
+        if pat and not any(ch in pat for ch in "*?[]") and not pat.startswith("re:"):
+            cand = Path(folder) / pat
+            if cand.exists():
+                return cand
+        return Path(folder)
+    raw = str(cfg.get("file_path") or cfg.get("path") or folder or "").strip()
     if not raw:
         return None
     p = Path(raw)

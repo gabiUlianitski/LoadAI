@@ -90,14 +90,15 @@ export default function ConnectorSelect({ value, categories, onChange, onFilenam
     }
   };
 
-  const missing = Boolean(value) && !loading && !connectors.some((c) => c.id === value);
+  const hasMatch = Boolean(value) && connectors.some((c) => c.id === value);
+  const missing = Boolean(value) && !loading && !hasMatch;
 
   return (
     <Box>
       <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
         <FormControl fullWidth size="small">
           <Select
-            value={missing ? '' : value || ''}
+            value={hasMatch ? value : ''}
             displayEmpty
             onChange={(e) => {
               const val = String(e.target.value);

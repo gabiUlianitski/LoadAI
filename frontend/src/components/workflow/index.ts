@@ -16,12 +16,7 @@ import { LoopEndConfig } from './configs/LoopEndConfig';
 import { TransformConfig } from './configs/TransformConfig';
 import { MergeConfig } from './configs/MergeConfig';
 import { DelayConfig } from './configs/DelayConfig';
-import { GptConfig } from './configs/GptConfig';
-import { ClaudeConfig } from './configs/ClaudeConfig';
-import { GeminiConfig } from './configs/GeminiConfig';
-import { PerplexityConfig } from './configs/PerplexityConfig';
-import { ImageGenConfig } from './configs/ImageGenConfig';
-import { VideoGenConfig } from './configs/VideoGenConfig';
+import { LLMRecordEnricherConfig } from './configs/LLMRecordEnricherConfig';
 import { FirecrawlConfig } from './configs/FirecrawlConfig';
 import { ChromeExtConfig } from './configs/ChromeExtConfig';
 import { WebAgentConfig } from './configs/WebAgentConfig';
@@ -64,12 +59,7 @@ export const componentRegistry: Record<string, ComponentConfig> = {
   'merge': MergeConfig,
   'delay': DelayConfig,
   // AI/LLM
-  'llm-gpt': GptConfig,
-  'llm-claude': ClaudeConfig,
-  'llm-gemini': GeminiConfig,
-  'llm-perplexity': PerplexityConfig,
-  'image-gen': ImageGenConfig,
-  'video-gen': VideoGenConfig,
+  'llm-record-enricher': LLMRecordEnricherConfig,
   // Scraping
   'firecrawl': FirecrawlConfig,
   'chrome-ext': ChromeExtConfig,

@@ -8,6 +8,7 @@ export const VectorTargetConfig: ComponentConfig = {
   icon: '📤',
   tabs: [{ id: 'basic', label: 'Target' }],
   fields: [
+    { name: 'node_name', label: 'Node Name (Display Label)', type: 'text', placeholder: 'e.g. Customer Profile Source', tab: 'basic' },
     {
       name: 'connector_id',
       label: 'Target Connector',

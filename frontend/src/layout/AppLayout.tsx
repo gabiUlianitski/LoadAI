@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { Outlet, NavLink, useLocation } from 'react-router-dom';
-import { Box, IconButton, List, ListItemButton, ListItemIcon, ListItemText, Tooltip, Typography } from '@mui/material';
-import { Schema, AccountTree, ViewModule, Api, Hub, Psychology, Translate, AutoAwesome, ChevronLeft, ChevronRight } from '@mui/icons-material';
+﻿import { useState } from 'react';
+import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Box, Button, Chip, IconButton, List, ListItemButton, ListItemIcon, ListItemText, MenuItem, Select, Tooltip, Typography } from '@mui/material';
+import { useAuth } from '../contexts/AuthContext';
+import { Schema, AccountTree, ViewModule, Api, Hub, Psychology, Translate, AdminPanelSettings, AutoAwesome, ChevronLeft, ChevronRight, Logout } from '@mui/icons-material';
 import type { ReactNode } from 'react';
 import { useLabels } from '../contexts/LabelsContext';
 
@@ -40,9 +41,13 @@ const NAV_ITEMS: NavItem[] = [
 
 export default function AppLayout() {
   const location = useLocation();
+  const navigate = useNavigate();
   const [navCollapsed, setNavCollapsed] = useState(false);
   const { t, language, direction, setLanguage } = useLabels();
+  const { deploymentMode, user, orgs, projects, activeOrgId, activeProjectId, setActiveOrg, setActiveProject, createProject, logout } = useAuth();
   const current = NAV_ITEMS.find((n) => location.pathname.startsWith(n.path));
+  const activeOrg = orgs.find((o) => o.id === activeOrgId) || orgs[0];
+  const isAdmin = activeOrg?.role === 'admin';
 
   return (
     <Box sx={{ display: 'flex', minHeight: '100vh', bgcolor: dark.background }}>
@@ -134,9 +139,39 @@ export default function AppLayout() {
             borderBottom: `1px solid ${dark.border}`,
           }}
         >
-          <Typography variant="h6" sx={{ color: dark.text }}>
-            {current ? t(current.labelKey) : t('app.name')}
+          <Typography variant="h6" sx={{ color: dark.text, flex: 1 }}>
+            {current ? (current.labelKey.startsWith('nav.') ? t(current.labelKey) : current.labelKey) : t('app.name')}
           </Typography>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+            {activeOrg && deploymentMode === 'saas' && (
+              <Chip
+                label={`${activeOrg.name} (${activeOrg.role})`}
+                size="small"
+                sx={{ bgcolor: 'rgba(255,255,255,0.08)', color: '#e2e8f0' }}
+              />
+            )}
+            {isAdmin && (
+              <Button
+                size="small"
+                variant="outlined"
+                startIcon={<AdminPanelSettings />}
+                onClick={() => navigate('/admin')}
+                sx={{ color: '#e9d5ff', borderColor: 'rgba(139,92,246,0.6)', '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139,92,246,0.18)' } }}
+              >
+                Admin Portal
+              </Button>
+            )}
+            {deploymentMode === 'saas' && user && (
+              <Button
+                size="small"
+                startIcon={<Logout />}
+                onClick={logout}
+                sx={{ color: '#cbd5e1', '&:hover': { bgcolor: 'rgba(255,255,255,0.08)' } }}
+              >
+                Sign Out
+              </Button>
+            )}
+          </Box>
         </Box>
 
         <Box component="main" dir={direction} sx={{ flex: 1, minHeight: 0, overflow: 'auto', bgcolor: '#f5f5f5' }}>
@@ -146,3 +181,8 @@ export default function AppLayout() {
     </Box>
   );
 }
+
+
+
+
+

@@ -31,3 +31,14 @@ APP_CONFIG = {
 
 # Used when the backend calls itself (API registry "fields" discovery, sample requests)
 API_BASE_URL = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
+
+import os
+DEPLOYMENT_MODE: str = os.getenv("DEPLOYMENT_MODE", "self_hosted")
+SELF_HOSTED_AUTO_LOGIN: bool = os.getenv("SELF_HOSTED_AUTO_LOGIN", "true").lower() == "true"
+STORAGE_ROOT: str = os.getenv("STORAGE_ROOT", r"C:\python\LoadAI\data")
+
+JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "dev-local-loadai-secret-change-in-prod")
+JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
+
+ENCRYPTION_KEY: str = os.getenv("ENCRYPTION_KEY", "QgJytzZNDxCs4T-aMaWYnHLyFXpgHCyVYX2n-GPZC3I=")
+DATA_DIR: str = os.getenv("DATA_DIR", r"C:\python\LoadAI\Samples")

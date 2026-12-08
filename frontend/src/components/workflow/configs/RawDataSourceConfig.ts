@@ -8,6 +8,7 @@ export const RawDataSourceConfig: ComponentConfig = {
   icon: '📄',
   tabs: [{ id: 'basic', label: 'Source' }],
   fields: [
+    { name: 'node_name', label: 'Node Name (Display Label)', type: 'text', placeholder: 'e.g. Customer Profile Source', tab: 'basic' },
     { name: 'connector_id', label: 'Raw Data Connector', type: 'connector', connectorCategories: ['file', 'storage', 'rdb'], required: true, tab: 'basic' },
     { name: 'max_records', label: 'Max Source Records (0 = all)', type: 'number', default: 0, placeholder: '0', tab: 'basic' },
   ],

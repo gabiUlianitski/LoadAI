@@ -1,3 +1,4 @@
+import { runComponentValidation } from './componentValidation';
 import React, { useEffect, useState } from 'react';
 import { connectorsApi } from '../../lib/connectors';
 import ConnectorSelect from './ConnectorSelect';
@@ -80,50 +81,83 @@ export default function TransformDataDialog({
 }: TransformDataDialogProps) {
   const [activeTab, setActiveTab] = useState(0);
   const [locationSubTab, setLocationSubTab] = useState(0); // 0 = Input Location, 1 = Output Location
-  const [config, setConfig] = useState<Record<string, any>>({
-    input_source: (node.config || {}).input_source || 'message',
-    input_format: (node.config || {}).input_format || 'json',
-    input_delimiter: (node.config || {}).input_delimiter || ',',
-    input_sample: (node.config || {}).input_sample || '',
-    input_file_path: (node.config || {}).input_file_path || '',
-    input_path_prefix: (node.config || {}).input_path_prefix || 'C:\\',
-    sample_records: (node.config || {}).sample_records || 10,
-    has_header: (node.config || {}).has_header !== false,
-    parsed_fields: (() => {
-      const rawPf = (node.config || {}).parsed_fields || [];
-      const uCfg = upstreamNode?.config;
-      if (!uCfg) return rawPf;
-      const allowed = Array.isArray(uCfg.output_fields)
-        ? new Set(uCfg.output_fields.map((f: any) => (typeof f === 'string' ? f : f?.name || f?.field)))
-        : Array.isArray(uCfg.selected_fields)
-          ? new Set(uCfg.selected_fields)
-          : null;
-      return allowed ? rawPf.filter((f: any) => allowed.has(typeof f === 'string' ? f : f?.name)) : rawPf;
-    })(),
-    selected_fields: (() => {
-      const rawSf = (node.config || {}).selected_fields || [];
-      const uCfg = upstreamNode?.config;
-      if (!uCfg) return rawSf;
-      const allowed = Array.isArray(uCfg.output_fields)
-        ? new Set(uCfg.output_fields.map((f: any) => (typeof f === 'string' ? f : f?.name || f?.field)))
-        : Array.isArray(uCfg.selected_fields)
-          ? new Set(uCfg.selected_fields)
-          : null;
-      return allowed ? rawSf.filter((f: any) => allowed.has(String(f))) : rawSf;
-    })(),
-    transformation_mode: (node.config || {}).transformation_mode || 'blocks',
-    transformation_blocks: (node.config || {}).transformation_blocks || [],
-    transformation_code: (node.config || {}).transformation_code || '',
-    output_format: (node.config || {}).output_format || 'json',
-    output_delimiter: (node.config || {}).output_delimiter || ',',
-    output_destination: (node.config || {}).output_destination || 'variable',
-    output_file_path: (node.config || {}).output_file_path || '',
-    output_path_prefix: (node.config || {}).output_path_prefix || 'C:\\',
-    output_variable_name: (node.config || {}).output_variable_name || 'TransformResult',
-    output_mappings: (node.config || {}).output_mappings || [],
-    output_fields: (node.config || {}).output_fields || [],
-    ...node.config,
+  const [config, setConfig] = useState<Record<string, any>>(() => {
+    const base = { ...(node.config || {}) };
+    const uCfg = upstreamNode?.config;
+    let resolvedParsed: ParsedField[] = Array.isArray(base.parsed_fields) ? base.parsed_fields : [];
+    let resolvedSelected: string[] = Array.isArray(base.selected_fields) ? base.selected_fields : [];
+
+    if (mode === 'transform' && uCfg) {
+      const uParsedList: ParsedField[] = Array.isArray(uCfg.parsed_fields) ? uCfg.parsed_fields : [];
+      const uMetaByName = new Map<string, ParsedField>(
+        uParsedList.map((f: any) => {
+          const name = typeof f === 'string' ? f : String(f?.name || '');
+          return [name, typeof f === 'object' && f ? f : { name, type: 'string', sample: '' }];
+        }),
+      );
+      const uOutNames: string[] = Array.isArray(uCfg.output_fields) && uCfg.output_fields.length > 0
+        ? uCfg.output_fields.map((f: any) => (typeof f === 'string' ? f : String(f?.name || f?.field || ''))).filter(Boolean)
+        : Array.isArray(uCfg.selected_fields) && uCfg.selected_fields.length > 0
+          ? uCfg.selected_fields.map((f: any) => String(f)).filter(Boolean)
+          : uParsedList.map((f: any) => (typeof f === 'string' ? f : String(f?.name || ''))).filter(Boolean);
+
+      if (uOutNames.length > 0) {
+        resolvedParsed = uOutNames.map((name) => uMetaByName.get(name) || { name, type: 'string', sample: '' });
+        const allowedSet = new Set(uOutNames);
+        const kept = resolvedSelected.filter((name) => allowedSet.has(String(name)));
+        resolvedSelected = kept.length > 0 ? kept : uOutNames;
+      }
+    }
+
+    return {
+      ...base,
+      input_source: base.input_source || 'message',
+      input_format: base.input_format || 'json',
+      input_delimiter: base.input_delimiter || ',',
+      input_sample: base.input_sample || '',
+      input_file_path: base.input_file_path || '',
+      input_path_prefix: base.input_path_prefix || 'C:\\',
+      sample_records: base.sample_records || 10,
+      has_header: base.has_header !== false,
+      parsed_fields: resolvedParsed,
+      selected_fields: resolvedSelected,
+      transformation_mode: base.transformation_mode || 'blocks',
+      transformation_blocks: base.transformation_blocks || [],
+      transformation_code: base.transformation_code || '',
+      output_format: base.output_format || 'json',
+      output_delimiter: base.output_delimiter || ',',
+      output_destination: base.output_destination || 'variable',
+      output_file_path: base.output_file_path || '',
+      output_path_prefix: base.output_path_prefix || 'C:\\',
+      output_variable_name: base.output_variable_name || 'TransformResult',
+      output_mappings: base.output_mappings || [],
+      output_fields: base.output_fields || [],
+    };
   });
+  const [connectorMeta, setConnectorMeta] = useState<any>(null);
+  useEffect(() => {
+    if (mode !== 'source' || !config.connector_id) { setConnectorMeta(null); return; }
+    fetch(`${API_BASE_URL}/connectors/${encodeURIComponent(config.connector_id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c) => {
+        if (!c) return;
+        setConnectorMeta(c);
+        const cat = String(c.category || '').toLowerCase();
+        const cc = c.config || {};
+        const nextSrc = (cat === 'file' || cat === 'storage') ? 'file' : (cat === 'rdb' || cat === 'db') ? 'db' : 'message';
+        const fmtRaw = String(cc.file_format || (c.provider === 'csv' ? 'csv' : 'json')).toLowerCase();
+        const nextFmt = fmtRaw === 'csv' ? 'delimited' : 'json';
+        setConfig((prev) => ({
+          ...prev,
+          input_source: nextSrc,
+          input_format: nextFmt,
+          input_delimiter: cc.delimiter || prev.input_delimiter || ',',
+          encoding: cc.encoding || prev.encoding || 'utf-8-sig',
+          root_path: cc.root_path ?? prev.root_path ?? '',
+        }));
+      })
+      .catch(() => {});
+  }, [mode, config.connector_id]);
 
   const [parseError, setParseError] = useState<string | null>(null);
   const [isLoadingFile, setIsLoadingFile] = useState(false);
@@ -210,25 +244,47 @@ export default function TransformDataDialog({
     }
   };
 
+  const syncFromBlocks = (blocks: TransformBlock[], prevConfig: Record<string, any>) => {
+    const code = blocksToCode(blocks);
+    const topAssignments = (blocks || []).filter((b) => b.type === 'set_value' && b.config?.target);
+    const nextMappings = topAssignments.length > 0
+      ? topAssignments.map((b) => {
+          const expr = String(b.config?.expression || (b.config?.source ? `input.${b.config.source}` : '')).trim();
+          const srcMatch = expr.match(/^input\.([A-Za-z0-9_.]+)$/);
+          return {
+            source: b.config?.source || (srcMatch ? srcMatch[1] : ''),
+            target: String(b.config.target).trim(),
+          };
+        })
+      : (prevConfig.output_mappings || []);
+    const nextOutFields = topAssignments.length > 0
+      ? topAssignments.map((b) => String(b.config.target).trim())
+      : (prevConfig.output_fields || []);
+    return {
+      transformation_blocks: blocks,
+      transformation_code: code,
+      _auto_mapping_code: code,
+      output_mappings: nextMappings,
+      output_fields: nextOutFields,
+    };
+  };
+
   const buildTransformFromMappings = (mappings: Array<{ source: string; target: string }>, prevConfig: Record<string, any>) => {
     const valid = (mappings || []).filter((m) => m?.source?.trim() && m?.target?.trim());
     const manualBlocks = (prevConfig.transformation_blocks || []).filter(
-      (b: TransformBlock) => !String(b.id || '').startsWith('map-block-')
+      (b: TransformBlock) => !String(b.id || '').startsWith('map-block-') && !String(b.id || '').startsWith('code-block-')
     );
     const mappedBlocks: TransformBlock[] = valid.map((m, idx) => ({
       id: `map-block-${idx}-${m.source}-${m.target}`,
       type: 'set_value',
       config: { source: m.source.trim(), target: m.target.trim(), autoMapped: true },
     }));
-    const generatedCode = valid.length > 0
-      ? valid.map((m) => `output.${m.target.trim()} = input.${m.source.trim()};`).join('\n')
-      : '';
-    const prevAutoCode = prevConfig._auto_mapping_code || '';
-    const currentCode = (prevConfig.transformation_code || '').trim();
-    const shouldReplaceCode = !currentCode || currentCode === prevAutoCode.trim();
+    const nextBlocks = [...mappedBlocks, ...manualBlocks];
+    const generatedCode = blocksToCode(nextBlocks);
     return {
-      transformation_blocks: [...mappedBlocks, ...manualBlocks],
-      transformation_code: shouldReplaceCode ? generatedCode : prevConfig.transformation_code,
+      output_fields: valid.map((m) => m.target.trim()),
+      transformation_blocks: nextBlocks,
+      transformation_code: generatedCode,
       _auto_mapping_code: generatedCode,
     };
   };
@@ -370,9 +426,15 @@ export default function TransformDataDialog({
       return;
     }
 
-    const connId = upstreamNode?.config?.connector_id;
+    const uCfg = upstreamNode?.config || {};
+    const hasUpstreamSchema =
+      (Array.isArray(uCfg.parsed_fields) && uCfg.parsed_fields.length > 0) ||
+      (Array.isArray(uCfg.output_fields) && uCfg.output_fields.length > 0) ||
+      (Array.isArray(uCfg.selected_fields) && uCfg.selected_fields.length > 0);
+    if (hasUpstreamSchema) return;
+    const connId = uCfg.connector_id;
     if (!connId) return;
-    loadSampleFromConnector(connId);
+    loadSampleFromConnector(connId, uCfg.source_file || undefined);
   }, [upstreamNode?.id, upstreamNode?.type, upstreamNode?.config?.connector_id, upstreamNode?.config?.external_api_sample, upstreamNode?.config?.external_api_fields]);
 
   const toggleNode = (path: string) => {
@@ -547,12 +609,28 @@ export default function TransformDataDialog({
     useEffect(() => {
     if (mode !== 'transform' || !upstreamNode) return;
     const uc = upstreamNode.config || {};
-    const up: ParsedField[] = Array.isArray(uc.parsed_fields) && uc.parsed_fields.length > 0 ? uc.parsed_fields
+    const rawUp: ParsedField[] = Array.isArray(uc.parsed_fields) && uc.parsed_fields.length > 0 ? uc.parsed_fields
+      : Array.isArray(uc.output_fields) && uc.output_fields.length > 0 ? uc.output_fields.map((n: any) => ({ name: typeof n === 'string' ? n : String(n?.name || ''), type: 'string' as const }))
       : Array.isArray(uc.selected_fields) && uc.selected_fields.length > 0 ? uc.selected_fields.map((n: string) => ({ name: n, type: 'string' as const }))
       : Array.isArray(uc.external_api_fields) ? uc.external_api_fields.map((n: string) => ({ name: n, type: 'string' as const })) : [];
-    if (up.length > 0) {
-      const sel = Array.isArray(uc.selected_fields) && uc.selected_fields.length > 0 ? uc.selected_fields : up.map(f => f.name);
-      setConfig(prev => ({ ...prev, parsed_fields: up, selected_fields: prev.selected_fields?.length ? prev.selected_fields : sel }));
+    const allowedOut: string[] = Array.isArray(uc.output_fields) && uc.output_fields.length > 0
+      ? uc.output_fields.map((f: any) => (typeof f === 'string' ? f : String(f?.name || f?.field || ''))).filter(Boolean)
+      : Array.isArray(uc.selected_fields) && uc.selected_fields.length > 0
+        ? uc.selected_fields.map((f: any) => String(f)).filter(Boolean)
+        : rawUp.map((f) => f.name);
+    const allowedSet = new Set(allowedOut);
+    const up = allowedOut.length > 0 ? rawUp.filter((f) => allowedSet.has(f.name)) : rawUp;
+    const finalUp = up.length > 0 ? up : allowedOut.map((n) => ({ name: n, type: 'string' as const }));
+    if (finalUp.length > 0) {
+      const validSet = new Set(finalUp.map((f) => f.name));
+      setConfig((prev) => {
+        const kept = (prev.selected_fields || []).filter((n: string) => validSet.has(n));
+        return {
+          ...prev,
+          parsed_fields: finalUp,
+          selected_fields: kept.length > 0 ? kept : finalUp.map((f) => f.name),
+        };
+      });
     }
   }, [mode, upstreamNode]);
 
@@ -655,21 +733,25 @@ export default function TransformDataDialog({
   const addBlock = (type: TransformBlock['type']) => {
     const cfg = type === 'condition' ? { condition: 'vars.index >= 0', then_code: 'output.OutIndex = vars.index' } : type === 'set_value' ? { target: 'OutIndex', expression: 'vars.index' } : { code: '' };
     const next = [...config.transformation_blocks, { id: `block-${Date.now()}`, type, config: cfg }];
-    setConfig({ ...config, transformation_blocks: next, transformation_code: blocksToCode(next) });
+    setConfig({ ...config, ...syncFromBlocks(next, config) });
   };
   const updateBlock = (id: string, patch: Record<string, any>) => {
     const next = config.transformation_blocks.map((b: TransformBlock) => b.id === id ? { ...b, config: { ...(b.config || {}), ...patch } } : b);
-    setConfig({ ...config, transformation_blocks: next, transformation_code: blocksToCode(next) });
+    setConfig({ ...config, ...syncFromBlocks(next, config) });
   };
   const removeBlock = (id: string) => {
     const next = config.transformation_blocks.filter((b: TransformBlock) => b.id !== id);
-    setConfig({ ...config, transformation_blocks: next, transformation_code: blocksToCode(next) });
+    setConfig({ ...config, ...syncFromBlocks(next, config) });
   };
 
   const handleSave = () => {
     if (mode === 'source') {
       const sel = Array.isArray(config.selected_fields) ? config.selected_fields : [];
-      onSave({ ...config, parsed_fields: config.parsed_fields || [], output_fields: sel });
+      {
+      const nextCfg = { ...config, parsed_fields: config.parsed_fields || [], output_fields: sel };
+      const vRes = runComponentValidation(node.type, nextCfg);
+      onSave({ ...nextCfg, is_valid: vRes.valid, validation_errors: vRes.errors });
+    }
     } else {
       onSave(config);
     }
@@ -843,8 +925,8 @@ export default function TransformDataDialog({
             🔄
           </Box>
           <Box>
-            <Typography sx={{ fontSize: 14, fontWeight: 600 }}>Configure Transform Data</Typography>
-            <Typography sx={{ fontSize: 13.5, color: '#e2e8f0' }}>Input → Transform → Output</Typography>
+            <Typography sx={{ fontSize: 14, fontWeight: 600 }}>Configure {component?.name || 'Transform Data'}</Typography>
+            <Typography sx={{ fontSize: 12.5, color: '#cbd5e1' }}>{component?.description || 'Configure node input and output'}</Typography>
           </Box>
         </Box>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
@@ -946,17 +1028,86 @@ export default function TransformDataDialog({
             </Box>
           ) : (
             <Box>
+            <Box sx={{ p: 1.5, mb: 1.5, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #3a3a5a' }}>
+              <Typography sx={{ fontSize: 12.5, color: '#f8fafc', mb: 0.5, fontWeight: 500 }}>Node Name (Display Label)</Typography>
+              <TextField
+                size="small"
+                fullWidth
+                placeholder={`e.g. ${component?.name || 'Source'} 1`}
+                value={config.node_name || ''}
+                onChange={(e) => setConfig({ ...config, node_name: e.target.value })}
+                sx={{
+                  '& .MuiOutlinedInput-root': {
+                    bgcolor: '#252540',
+                    color: '#fff',
+                    fontSize: 13,
+                    '& fieldset': { borderColor: '#3a3a5a' },
+                    '&:hover fieldset': { borderColor: '#6366f1' },
+                  },
+                }}
+              />
+            </Box>
             <Box sx={{ p: 1.5, mb: 2, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #3a3a5a', display: 'flex', gap: 1.5, alignItems: 'flex-end', flexWrap: 'wrap' }}>
               <Box sx={{ flex: 2, minWidth: 220 }}>
                 <Typography sx={{ fontSize: 12.5, color: '#f8fafc', mb: 0.5, fontWeight: 500 }}>File / Storage Connector <span style={{ color: '#ef4444' }}>*</span></Typography>
                 <ConnectorSelect value={config.connector_id || ''} categories={['file', 'storage']} onChange={(id) => setConfig({ ...config, connector_id: id })} sx={{ bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } }} />
               </Box>
+              <Box sx={{ flex: 1.4, minWidth: 200 }}>
+                <Typography sx={{ fontSize: 12.5, color: '#f8fafc', mb: 0.5, fontWeight: 500 }}>File Name / Mask / Regex</Typography>
+                <TextField
+                  fullWidth
+                  size="small"
+                  placeholder="e.g. customer_order.json, *.json, re:^order_.*\.json$"
+                  value={config.source_file || ''}
+                  onChange={(e) => setConfig({ ...config, source_file: e.target.value })}
+                  sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }}
+                />
+              </Box>
+              {(config.input_format === 'json' || connectorMeta?.config?.file_format === 'json' || connectorMeta?.config?.file_format === 'jsonl') && (() => {
+                const parser = String(connectorMeta?.config?.json_parser || 'auto').toLowerCase();
+                const label = parser === 'jsonata'
+                  ? 'JSONata Query Expression (optional)'
+                  : parser === 'ijson'
+                    ? 'ijson Stream Prefix (optional)'
+                    : 'JSON Root Path (optional)';
+                const placeholder = parser === 'jsonata'
+                  ? 'e.g. payload.orders[amount > 0]'
+                  : parser === 'ijson'
+                    ? 'e.g. records.item or item'
+                    : 'e.g. records or payload.items';
+                return (
+                  <Box sx={{ flex: 1.2, minWidth: 190 }}>
+                    <Typography sx={{ fontSize: 12.5, color: '#f8fafc', mb: 0.5, fontWeight: 500 }}>{label}</Typography>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      placeholder={placeholder}
+                      value={config.root_path || ''}
+                      onChange={(e) => setConfig({ ...config, root_path: e.target.value })}
+                      sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }}
+                    />
+                  </Box>
+                );
+              })()}
               <Box sx={{ flex: 1, minWidth: 130 }}>
                 <Typography sx={{ fontSize: 12.5, color: '#f8fafc', mb: 0.5, fontWeight: 500 }}>Max Records (0 = all)</Typography>
                 <TextField fullWidth size="small" type="number" value={config.max_records ?? 0} onChange={(e) => setConfig({ ...config, max_records: parseInt(e.target.value, 10) || 0 })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
               </Box>
             </Box>
-            {/* Source Type */}
+            {/* Inherited Connector Context or Manual Source Switcher */}
+            {mode === 'source' && connectorMeta ? (
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 2, px: 1.5, py: 1, bgcolor: 'rgba(99, 102, 241, 0.12)', borderRadius: 2, border: '1px solid rgba(139, 92, 246, 0.4)' }}>
+                <Typography sx={{ fontSize: 12.5, color: '#e2e8f0', fontWeight: 500 }}>
+                  Inherited from <strong>{connectorMeta.name}</strong> ({connectorMeta.provider_label || connectorMeta.provider})
+                </Typography>
+                <Box sx={{ display: 'flex', gap: 0.75, flexWrap: 'wrap' }}>
+                  {connectorMeta.config?.directory && <Chip size="small" label={`Folder: ${connectorMeta.config.directory}`} sx={{ bgcolor: '#252540', color: '#cbd5e1', fontSize: 11.5 }} />}
+                  <Chip size="small" label={`Format: ${(connectorMeta.config?.file_format || (connectorMeta.provider === 'csv' ? 'CSV' : 'JSON')).toUpperCase()}`} sx={{ bgcolor: '#252540', color: '#a5b4fc', fontSize: 11.5 }} />
+                  <Chip size="small" label={`Encoding: ${connectorMeta.config?.encoding || 'utf-8-sig'}`} sx={{ bgcolor: '#252540', color: '#cbd5e1', fontSize: 11.5 }} />
+                  {connectorMeta.config?.json_parser && <Chip size="small" label={`Parser: ${connectorMeta.config.json_parser}`} sx={{ bgcolor: '#252540', color: '#c4b5fd', fontSize: 11.5 }} />}
+                </Box>
+              </Box>
+            ) : (
             <Box sx={{ display: 'flex', bgcolor: '#1a1a2e', borderRadius: 2, p: 0.5, mb: 2, border: '1px solid #3a3a5a' }}>
               {[
                 { value: 'message', label: 'Message', icon: <Message sx={{ fontSize: 14 }} /> },
@@ -978,7 +1129,9 @@ export default function TransformDataDialog({
                   <Typography sx={{ fontSize: 12.5, fontWeight: config.input_source === opt.value ? 600 : 400, color: config.input_source === opt.value ? '#fff' : '#e2e8f0' }}>{opt.label}</Typography>
                 </Box>
               ))}
+  
             </Box>
+            )}
 
             {(config.input_source === 'message' || config.input_source === 'file') && (
               <>
@@ -1238,9 +1391,10 @@ export default function TransformDataDialog({
                 {[{ value: 'blocks', label: 'Blocks', icon: <ViewModule sx={{ fontSize: 12 }} /> }, { value: 'code', label: 'Code', icon: <Code sx={{ fontSize: 12 }} /> }].map(opt => (
                   <Box key={opt.value} onClick={() => {
                     if (opt.value === 'blocks') {
-                      setConfig({ ...config, transformation_mode: 'blocks', transformation_blocks: parseCodeToBlocks(config.transformation_code, config.transformation_blocks) });
+                      const parsed = parseCodeToBlocks(config.transformation_code, config.transformation_blocks);
+                      setConfig({ ...config, transformation_mode: 'blocks', ...syncFromBlocks(parsed, config) });
                     } else {
-                      setConfig({ ...config, transformation_mode: opt.value });
+                      setConfig({ ...config, transformation_mode: opt.value, transformation_code: blocksToCode(config.transformation_blocks) || config.transformation_code });
                     }
                   }}
                     sx={{
@@ -1306,7 +1460,7 @@ export default function TransformDataDialog({
                         }
                         return [b];
                       });
-                    const applyTree = (nextTree: TransformBlock[]) => setConfig({ ...config, transformation_blocks: nextTree, transformation_code: blocksToCode(nextTree) });
+                    const applyTree = (nextTree: TransformBlock[]) => setConfig({ ...config, ...syncFromBlocks(nextTree, config) });
                     const renderCard = (block: TransformBlock, depth = 0): React.ReactNode => {
                       const kids = block.type === 'condition' ? getChildren(block) : [];
                       const pickerOpen = !!expandedNodes[`add_${block.id}`];

@@ -6,4 +6,4 @@
 ALTER TABLE connectors DROP CONSTRAINT IF EXISTS connectors_category_check;
 ALTER TABLE connectors
     ADD CONSTRAINT connectors_category_check
-    CHECK (category IN ('db', 'model', 'file', 'rdb', 'storage'));
+    CHECK (category IN ('db', 'model', 'file', 'rdb', 'storage', 'mcp', 'llm'));

@@ -1,8 +1,9 @@
-import numpy as np
+﻿import numpy as np
 from typing import Any, Dict, List, Optional
 import json, os, urllib.request
 from pathlib import Path
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from auth import ProjectContext, require_permission
 from pydantic import BaseModel
 from database import get_connection
 
@@ -120,7 +121,7 @@ async def list_playground_targets():
 
 
 @router.post("/chat")
-async def playground_chat(req: PlaygroundChatRequest):
+async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depends(require_permission("flows:run"))):
     query = (req.message or "").strip()
     if not query:
         raise HTTPException(status_code=400, detail="Message is required")
@@ -130,7 +131,7 @@ async def playground_chat(req: PlaygroundChatRequest):
         model_path = "sentence-transformers/all-mpnet-base-v2"
         model_label = model_path
         if req.model_id:
-            mrow = await conn.fetchrow("SELECT name, model_id FROM embedding_models WHERE id = $1 OR model_id = $1", req.model_id)
+            mrow = await conn.fetchrow("SELECT name, model_id FROM embedding_models WHERE (id = $1 OR model_id = $1) AND org_id = $2 AND project_id = $3", req.model_id, ctx.org_id, ctx.project_id)
             if mrow:
                 model_path = mrow["model_id"]
                 model_label = mrow["name"]
@@ -144,7 +145,7 @@ async def playground_chat(req: PlaygroundChatRequest):
             from vector_pipeline.io import cfg as vcfg, http_base, quote_ident
             from vector_pipeline.pgconn import close_connection, connect as pg_connect
 
-            vconn = await load_connector(req.connector_id)
+            vconn = await load_connector(req.connector_id, org_id=ctx.org_id, project_id=ctx.project_id)
             if not vconn:
                 raise HTTPException(status_code=404, detail="Vector DB connector not found")
 
@@ -257,3 +258,6 @@ async def playground_chat(req: PlaygroundChatRequest):
         return {"model": model_label, "source": frow["name"], "matches": matches, "synthesized_answer": ans, "synthesis_engine": eng}
     finally:
         await conn.close()
+
+
+
