@@ -111,10 +111,11 @@ def raise_for_status(response: httpx.Response, what: str) -> None:
 
 
 def point_uuid(source_id: str) -> str:
+    clean_id = str(source_id or "").strip()
     try:
-        return str(uuid.UUID(source_id))
+        return str(uuid.UUID(clean_id))
     except ValueError:
-        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"loadai:{source_id}"))
+        return str(uuid.uuid5(uuid.NAMESPACE_URL, f"loadai:{clean_id}"))
 
 
 def file_location(connector: Dict[str, Any]) -> str:

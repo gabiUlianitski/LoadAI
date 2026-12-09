@@ -21,9 +21,6 @@ pymysql>=1.1
 # Optional connector extras:
 # boto3        # S3 file connectors
 # sqlite-vec   # sqlite-vec virtual tables (plain JSON / BLOB columns work without it)
-sentence-transformers>=3.0.0
-datasets>=2.18.0
-accelerate>=1.1.0
 
 # JSON parser & query engines (Auto, orjson, json5, ijson, JSONata)
 orjson>=3.10.0
@@ -34,3 +31,6 @@ pypdf>=4.0.0
 bcrypt>=4.0.0
 PyJWT>=2.8.0
 cryptography>=42.0.0
+
+# Lightweight ONNX embeddings (~80MB RAM, zero PyTorch for 1-2GB cloud instances)
+fastembed>=0.3.6

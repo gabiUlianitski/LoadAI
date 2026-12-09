@@ -42,3 +42,32 @@ JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
 
 ENCRYPTION_KEY: str = os.getenv("ENCRYPTION_KEY", "QgJytzZNDxCs4T-aMaWYnHLyFXpgHCyVYX2n-GPZC3I=")
 DATA_DIR: str = os.getenv("DATA_DIR", r"C:\python\LoadAI\Samples")
+
+
+APP_SECRET_KEY: str = os.getenv("APP_SECRET_KEY", JWT_SECRET_KEY)
+
+def validate_security_config() -> None:
+    if DEPLOYMENT_MODE.strip().lower() == "saas":
+        insecure_secrets = {
+            "",
+            "dev-local-loadai-secret-change-in-prod",
+            "changeme",
+            "secret",
+            "default",
+        }
+        insecure_enc = {
+            "",
+            "[Credentials]",
+            "dev-local-encryption-key",
+            "changeme",
+        }
+        if not JWT_SECRET_KEY or JWT_SECRET_KEY.strip() in insecure_secrets or len(JWT_SECRET_KEY.strip()) < 16:
+            raise RuntimeError(
+                "SECURITY ERROR: DEPLOYMENT_MODE=saas requires a strong JWT_SECRET_KEY / APP_SECRET_KEY (min 16 chars)."
+            )
+        if not ENCRYPTION_KEY or ENCRYPTION_KEY.strip() in insecure_enc or len(ENCRYPTION_KEY.strip()) < 16:
+            raise RuntimeError(
+                "SECURITY ERROR: DEPLOYMENT_MODE=saas requires a valid ENCRYPTION_KEY (Fernet 32-byte base64 key)."
+            )
+
+validate_security_config()

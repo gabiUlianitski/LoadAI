@@ -131,7 +131,8 @@ class DocumentEmbedderComponent(BaseComponent):
         ConfigField(name="batch_size", label="Batch Size", type=FieldType.NUMBER, default=64, tab="chunking"),
     ]
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from sentence_transformers import SentenceTransformer
+        import hashlib
+        from vector_pipeline.embeddings import embed_texts_sync
         from vector_pipeline.connectors import load_connector
         from vector_pipeline.io import ConnectorIOError, VectorBatch
         from vector_pipeline.streams import VectorStream, register_stream
@@ -146,7 +147,12 @@ class DocumentEmbedderComponent(BaseComponent):
                 for idx, item in enumerate(candidates, 1):
                     txt = _row_to_text(item, str(config.get("text_column") or "").strip())
                     if txt.strip():
-                        rid = str(item.get("id") or f"up_{idx}") if isinstance(item, dict) else f"up_{idx}"
+                        raw_pk = (item.get("id") or item.get("_id") or item.get("uuid") or item.get("doc_id")) if isinstance(item, dict) else None
+                        if raw_pk not in (None, ""):
+                            rid = str(raw_pk).strip()
+                        else:
+                            norm_txt = " ".join(txt.split())
+                            rid = "doc_" + hashlib.sha256(norm_txt.encode("utf-8")).hexdigest()[:24]
                         rec = {"id": rid, "text": txt, "row": idx}
                         if isinstance(item, dict):
                             for k, v in item.items():
@@ -192,19 +198,22 @@ class DocumentEmbedderComponent(BaseComponent):
             except Exception as exc:
                 return ExecutionResult(success=False, error=f"{exc.__class__.__name__}: {exc}")
 
+        org_scope = str(raw_in.get("_org_id") or "default")
+        proj_scope = str(raw_in.get("_project_id") or "default")
         chunk_items: List[Dict[str, Any]] = []
         for rec in records:
             pieces = _chunk_text(rec["text"], chunk_size, chunk_overlap)
             for c_idx, piece in enumerate(pieces):
-                cid = f"{rec['id']}_c{c_idx}" if len(pieces) > 1 else str(rec["id"])
+                base_id = f"{org_scope}:{proj_scope}:{rec['id']}"
+                cid = f"{base_id}:c{c_idx}" if len(pieces) > 1 else base_id
                 pl = {k: v for k, v in rec.items() if k not in ("id", "text")}
                 pl.update({"text": piece, "source": connector["name"], "chunk_index": c_idx})
                 chunk_items.append({"id": cid, "text": piece, "payload": pl})
         if not chunk_items:
             return ExecutionResult(success=False, error=f"No text chunks extracted from '{connector['name']}'")
 
-        embedder = await asyncio.to_thread(SentenceTransformer, model_path)
-        sample_vec = await asyncio.to_thread(embedder.encode, [chunk_items[0]["text"]], normalize_embeddings=True)
+        target_dims = (model_info or {}).get("dimensions")
+        sample_vec = await asyncio.to_thread(embed_texts_sync, model_path, [chunk_items[0]["text"]], target_dims, batch_size)
         dimensions = int(sample_vec.shape[1])
 
         class EmbeddedDocumentStream(VectorStream):
@@ -212,7 +221,7 @@ class DocumentEmbedderComponent(BaseComponent):
                 items = chunk_items[: self.limit] if self.limit else chunk_items
                 for start in range(0, len(items), self.batch_size):
                     sl = items[start : start + self.batch_size]
-                    vecs = await asyncio.to_thread(embedder.encode, [x["text"] for x in sl], normalize_embeddings=True)
+                    vecs = await asyncio.to_thread(embed_texts_sync, model_path, [x["text"] for x in sl], dimensions, self.batch_size)
                     mat = np.asarray(vecs, dtype=np.float32)
                     for engine, normalize in self.projections:
                         mat = engine.project(mat, normalize=normalize)

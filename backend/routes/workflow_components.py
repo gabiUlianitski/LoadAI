@@ -1,3 +1,6 @@
+from fastapi import Depends
+from auth import ProjectContext
+from permissions import require_permission
 """
 Workflow Components API Routes
 API endpoints for workflow component management
@@ -111,7 +114,11 @@ async def get_component_defaults(component_type: str):
 
 
 @router.post("/{component_type}/execute")
-async def execute_component(component_type: str, request: ComponentExecuteRequest):
+async def execute_component(
+    component_type: str,
+    request: ComponentExecuteRequest,
+    ctx: ProjectContext = Depends(require_permission("flows:run")),
+):
     """Execute a component with given inputs and config"""
     comp_class = get_component(component_type)
     
@@ -134,6 +141,8 @@ async def execute_component(component_type: str, request: ComponentExecuteReques
     except Exception:
         global_map = {}
     exec_inputs = dict(request.inputs or {})
+    exec_inputs["_org_id"] = ctx.org_id
+    exec_inputs["_project_id"] = ctx.project_id
     wf_vars = exec_inputs.get("_flow_variables") if isinstance(exec_inputs.get("_flow_variables"), dict) else {}
     in_globals = exec_inputs.get("_global_variables") if isinstance(exec_inputs.get("_global_variables"), dict) else {}
     merged_globals = {**global_map, **in_globals}

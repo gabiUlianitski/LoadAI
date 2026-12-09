@@ -104,12 +104,21 @@ def _resolve_connector_file(cfg: Dict[str, Any]) -> Optional[Path]:
 
 
 @router.get("/targets")
-async def list_playground_targets():
+async def list_playground_targets(ctx: ProjectContext = Depends(require_permission("flows:read"))):
     conn = await get_connection()
     try:
-        models = await conn.fetch("SELECT id, name, model_id, provider, dimensions, notes FROM embedding_models ORDER BY created_at DESC")
-        conns = await conn.fetch("SELECT id, name, category, provider, status, status_message FROM connectors ORDER BY created_at DESC")
-        flows = await conn.fetch("SELECT id, name, description FROM state_flows ORDER BY updated_at DESC")
+        models = await conn.fetch(
+            "SELECT id, name, model_id, provider, dimensions, notes FROM embedding_models WHERE org_id = $1 AND project_id = $2 ORDER BY created_at DESC",
+            ctx.org_id, ctx.project_id,
+        )
+        conns = await conn.fetch(
+            "SELECT id, name, category, provider, status, status_message FROM connectors WHERE org_id = $1 AND project_id = $2 ORDER BY created_at DESC",
+            ctx.org_id, ctx.project_id,
+        )
+        flows = await conn.fetch(
+            "SELECT id, name, description FROM state_flows WHERE org_id = $1 AND project_id = $2 ORDER BY updated_at DESC",
+            ctx.org_id, ctx.project_id,
+        )
         return {
             "models": [dict(r) for r in models],
             "vector_dbs": [dict(r) for r in conns if r["category"] == "db"],
@@ -136,9 +145,9 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
                 model_path = mrow["model_id"]
                 model_label = mrow["name"]
 
-        from sentence_transformers import SentenceTransformer, util
-        embedder = SentenceTransformer(model_path)
-        q_emb = embedder.encode(query, convert_to_tensor=True)
+        from vector_pipeline.embeddings import embed_texts_sync, cosine_sim_scores
+        q_emb = await asyncio.to_thread(embed_texts_sync, model_path, [query])
+        q_emb = q_emb[0]
 
         if req.mode == "vectordb" and req.connector_id:
             from vector_pipeline.connectors import load_connector
@@ -220,9 +229,17 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
         # Default: search connected training/corpus file using the selected trained model
         frow = None
         if req.file_connector_id:
-            frow = await conn.fetchrow("SELECT name, config_json FROM connectors WHERE id = $1", req.file_connector_id)
-        if not frow:
-            frow = await conn.fetchrow("SELECT name, config_json FROM connectors WHERE category IN ('storage', 'file') ORDER BY created_at DESC LIMIT 1")
+            frow = await conn.fetchrow(
+                "SELECT name, config_json FROM connectors WHERE id = $1 AND org_id = $2 AND project_id = $3",
+                req.file_connector_id, ctx.org_id, ctx.project_id,
+            )
+            if not frow:
+                raise HTTPException(status_code=404, detail="File connector not found in current project")
+        else:
+            frow = await conn.fetchrow(
+                "SELECT name, config_json FROM connectors WHERE category IN ('storage', 'file') AND org_id = $1 AND project_id = $2 ORDER BY created_at DESC LIMIT 1",
+                ctx.org_id, ctx.project_id,
+            )
         if not frow:
             raise HTTPException(status_code=400, detail="No data file connector found to search against")
 
@@ -240,9 +257,8 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
         if not corpus_texts:
             return {"model": model_label, "source": frow["name"], "matches": []}
 
-        c_emb = embedder.encode(corpus_texts, convert_to_tensor=True)
-        scores = util.cos_sim(q_emb, c_emb)[0]
-        score_list = scores.tolist()[0] if hasattr(scores, 'ndim') and scores.ndim == 2 else scores.tolist()
+        c_emb = await asyncio.to_thread(embed_texts_sync, model_path, corpus_texts)
+        score_list = cosine_sim_scores(q_emb, c_emb)
         ranked_all = sorted(enumerate(score_list), key=lambda x: x[1], reverse=True)
         matches = []
         seen_texts = set()

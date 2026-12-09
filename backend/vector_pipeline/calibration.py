@@ -118,16 +118,9 @@ def infer_provider(model_id: str) -> str:
 
 
 def _embed_sentence_transformers(model_id: str, texts: List[str]) -> np.ndarray:
+    from .embeddings import embed_texts_sync
     try:
-        from sentence_transformers import SentenceTransformer
-    except ImportError:
-        raise CalibrationError(
-            "sentence-transformers is not installed. Run `pip install sentence-transformers` in the backend "
-            "environment (it downloads each model on first use), or create the matrix with scripts/calibrate_projection.py."
-        )
-    try:
-        model = _st_models.get(model_id) or _st_models.setdefault(model_id, SentenceTransformer(model_id))
-        return np.asarray(model.encode(texts, batch_size=EMBED_BATCH, convert_to_numpy=True, show_progress_bar=False), dtype=np.float32)
+        return embed_texts_sync(model_id, texts, batch_size=EMBED_BATCH)
     except Exception as exc:
         raise CalibrationError(f"Could not embed with '{model_id}': {exc.__class__.__name__}: {exc}")
 
