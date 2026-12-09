@@ -6,7 +6,7 @@ import {
   Tooltip, Typography,
 } from '@mui/material';
 import {
-  Add, AdminPanelSettings, Business, Delete, Edit, FolderSpecial, Group, PersonAdd, Security,
+  Add, AdminPanelSettings, Business, ContentCopy, Delete, Edit, FolderSpecial, Group, PersonAdd, Security,
 } from '@mui/icons-material';
 import { API_BASE_URL } from '../config';
 import { useAuth } from '../contexts/AuthContext';
@@ -100,6 +100,109 @@ export default function OrganizationPage() {
 
   // New Project input
   const [newProjName, setNewProjName] = useState('');
+  const [editingProject, setEditingProject] = useState<{ id: string; name: string; slug: string } | null>(null);
+  const [editProjName, setEditProjName] = useState('');
+  const [editProjDesc, setEditProjDesc] = useState('');
+  const [editProjEnv, setEditProjEnv] = useState('');
+  const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+
+  // Styled Confirmation & Prompt Modals (replaces native browser confirm/prompt)
+  const [confirmRemoveMember, setConfirmRemoveMember] = useState<{ id: string; email: string } | null>(null);
+  const [confirmDeleteRole, setConfirmDeleteRole] = useState<RoleItem | null>(null);
+  const [renameOrgOpen, setRenameOrgOpen] = useState(false);
+  const [renameOrgValue, setRenameOrgValue] = useState('');
+  const [dupProjectTarget, setDupProjectTarget] = useState<{ id: string; name: string } | null>(null);
+  const [dupProjectName, setDupProjectName] = useState('');
+  const [confirmDeleteProject, setConfirmDeleteProject] = useState<{ id: string; name: string } | null>(null);
+  const [deletingProjId, setDeletingProjId] = useState<string | null>(null);
+
+  const executeDeleteProject = async () => {
+    if (!confirmDeleteProject) return;
+    const target = confirmDeleteProject;
+    setConfirmDeleteProject(null);
+    setError('');
+    setDeletingProjId(target.id);
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${target.id}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Failed to delete project');
+      window.location.reload();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setDeletingProjId(null);
+    }
+  };
+
+  const openEditProject = (p: { id: string; name: string; slug: string }) => {
+    setEditingProject(p);
+    setEditProjName(p.name);
+    setEditProjDesc('');
+    setEditProjEnv('');
+  };
+
+  const handleSaveProject = async () => {
+    if (!editingProject || !editProjName.trim()) return;
+    setError('');
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${editingProject.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: editProjName.trim(),
+          description: editProjDesc,
+          environment: editProjEnv,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Failed to update project');
+      setEditingProject(null);
+      window.location.reload();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const openDuplicateProject = (p: { id: string; name: string }) => {
+    setDupProjectTarget(p);
+    setDupProjectName(`${p.name} (Copy)`);
+  };
+
+  const executeDuplicateProject = async () => {
+    if (!dupProjectTarget || !dupProjectName.trim()) return;
+    const p = dupProjectTarget;
+    const targetName = dupProjectName.trim();
+    setDupProjectTarget(null);
+    setError('');
+    setDuplicatingId(p.id);
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${p.id}/duplicate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: targetName }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Failed to duplicate project');
+      window.location.reload();
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setDuplicatingId(null);
+    }
+  };
+
+  const executeRenameOrg = async () => {
+    if (!activeOrg || !renameOrgValue.trim() || renameOrgValue.trim() === activeOrg.name) {
+      setRenameOrgOpen(false);
+      return;
+    }
+    const res = await fetch(`${API_BASE_URL}/orgs/${activeOrg.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: renameOrgValue.trim() }),
+    });
+    if (res.ok) window.location.reload();
+  };
 
   const loadAll = useCallback(async () => {
     if (!activeOrgId) return;
@@ -162,8 +265,10 @@ export default function OrganizationPage() {
     }
   };
 
-  const handleRemoveMember = async (memberId: string, email: string) => {
-    if (!window.confirm(`Remove ${email} from this organization?`)) return;
+  const executeRemoveMember = async () => {
+    if (!confirmRemoveMember) return;
+    const { id: memberId, email } = confirmRemoveMember;
+    setConfirmRemoveMember(null);
     setError('');
     try {
       const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/members/${memberId}`, { method: 'DELETE' });
@@ -212,8 +317,10 @@ export default function OrganizationPage() {
     }
   };
 
-  const handleDeleteRole = async (role: RoleItem) => {
-    if (!window.confirm(`Delete custom role "${role.name}"?`)) return;
+  const executeDeleteRole = async () => {
+    if (!confirmDeleteRole) return;
+    const role = confirmDeleteRole;
+    setConfirmDeleteRole(null);
     setError('');
     try {
       const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/roles/${role.id}`, { method: 'DELETE' });
@@ -239,15 +346,9 @@ export default function OrganizationPage() {
               <Tooltip title="Rename Organization">
                 <IconButton
                   size="small"
-                  onClick={async () => {
-                    const nextName = window.prompt('Enter new Organization Name:', activeOrg.name);
-                    if (!nextName || !nextName.trim() || nextName.trim() === activeOrg.name) return;
-                    const res = await fetch(`${API_BASE_URL}/orgs/${activeOrg.id}`, {
-                      method: 'PATCH',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({ name: nextName.trim() }),
-                    });
-                    if (res.ok) window.location.reload();
+                  onClick={() => {
+                    setRenameOrgValue(activeOrg.name);
+                    setRenameOrgOpen(true);
                   }}
                 >
                   <Edit fontSize="small" />
@@ -344,7 +445,7 @@ export default function OrganizationPage() {
                           </Tooltip>
                           <Tooltip title="Remove user from organization">
                             <span>
-                              <IconButton size="small" color="error" disabled={m.user_id === user?.id} onClick={() => handleRemoveMember(m.member_id, m.email)}>
+                              <IconButton size="small" color="error" disabled={m.user_id === user?.id} onClick={() => setConfirmRemoveMember({ id: m.member_id, email: m.email })}>
                                 <Delete fontSize="small" />
                               </IconButton>
                             </span>
@@ -399,7 +500,7 @@ export default function OrganizationPage() {
                         </Tooltip>
                         {!r.is_system && (
                           <Tooltip title="Delete custom role">
-                            <IconButton size="small" color="error" onClick={() => handleDeleteRole(r)}><Delete fontSize="small" /></IconButton>
+                            <IconButton size="small" color="error" onClick={() => setConfirmDeleteRole(r)}><Delete fontSize="small" /></IconButton>
                           </Tooltip>
                         )}
                       </Stack>
@@ -439,11 +540,44 @@ export default function OrganizationPage() {
             </Box>
             <Stack spacing={1}>
               {projects.map(p => (
-                <Paper key={p.id} variant="outlined" sx={{ p: 1.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Paper key={p.id} variant="outlined" sx={{ p: 1.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2 }}>
                   <Box>
                     <Typography fontWeight={600}>{p.name}</Typography>
                     <Typography variant="caption" color="text.secondary">Slug: {p.slug} • ID: {p.id}</Typography>
                   </Box>
+                  {isAdmin && (
+                    <Stack direction="row" spacing={0.5} alignItems="center">
+                      <Tooltip title="Edit project">
+                        <IconButton size="small" color="primary" onClick={() => openEditProject(p)}>
+                          <Edit fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                      <Tooltip title="Duplicate project and all its components">
+                        <span>
+                          <IconButton
+                            size="small"
+                            color="secondary"
+                            disabled={duplicatingId === p.id}
+                            onClick={() => openDuplicateProject(p)}
+                          >
+                            <ContentCopy fontSize="small" />
+                          </IconButton>
+                        </span>
+                      </Tooltip>
+                      <Tooltip title={projects.length <= 1 ? 'At least one project is required' : 'Delete project'}>
+                        <span>
+                          <IconButton
+                            size="small"
+                            color="error"
+                            disabled={projects.length <= 1 || deletingProjId === p.id}
+                            onClick={() => setConfirmDeleteProject({ id: p.id, name: p.name })}
+                          >
+                            <Delete fontSize="small" />
+                          </IconButton>
+                        </span>
+                      </Tooltip>
+                    </Stack>
+                  )}
                 </Paper>
               ))}
             </Stack>
@@ -603,6 +737,129 @@ export default function OrganizationPage() {
         <DialogActions>
           <Button onClick={() => setEditingMember(null)}>Cancel</Button>
           <Button variant="contained" onClick={handleSaveEditMember} disabled={!editEmail.trim()}>Save Changes</Button>
+        </DialogActions>
+      </Dialog>
+      {/* Edit Project Dialog */}
+      <Dialog open={Boolean(editingProject)} onClose={() => setEditingProject(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>Edit Project: {editingProject?.name}</DialogTitle>
+        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '12px !important' }}>
+          <TextField
+            label="Project Name"
+            size="small"
+            required
+            fullWidth
+            value={editProjName}
+            onChange={e => setEditProjName(e.target.value)}
+          />
+          <TextField
+            label="Environment Tag (optional)"
+            placeholder="e.g. Production, Staging, QA, Sandbox"
+            size="small"
+            fullWidth
+            value={editProjEnv}
+            onChange={e => setEditProjEnv(e.target.value)}
+          />
+          <TextField
+            label="Project Description (optional)"
+            placeholder="Describe what pipelines or datasets belong to this project"
+            size="small"
+            multiline
+            rows={2}
+            fullWidth
+            value={editProjDesc}
+            onChange={e => setEditProjDesc(e.target.value)}
+          />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setEditingProject(null)}>Cancel</Button>
+          <Button variant="contained" onClick={handleSaveProject} disabled={!editProjName.trim()}>Save Project</Button>
+        </DialogActions>
+      </Dialog>
+      {/* Styled Remove User Confirmation Dialog */}
+      <Dialog open={Boolean(confirmRemoveMember)} onClose={() => setConfirmRemoveMember(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700 }}>Remove User from Organization</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Are you sure you want to remove <strong>{confirmRemoveMember?.email}</strong> from <strong>{activeOrg?.name}</strong>? They will immediately lose access to all projects in this workspace.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setConfirmRemoveMember(null)}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={executeRemoveMember}>Remove User</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Styled Delete Custom Role Confirmation Dialog */}
+      <Dialog open={Boolean(confirmDeleteRole)} onClose={() => setConfirmDeleteRole(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700 }}>Delete Custom Role</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Are you sure you want to delete the custom role <strong>{confirmDeleteRole?.name}</strong>? This action cannot be undone.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setConfirmDeleteRole(null)}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={executeDeleteRole}>Delete Role</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Styled Rename Organization Dialog */}
+      <Dialog open={renameOrgOpen} onClose={() => setRenameOrgOpen(false)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700 }}>Rename Organization</DialogTitle>
+        <DialogContent sx={{ pt: '12px !important' }}>
+          <TextField
+            label="Organization Name"
+            size="small"
+            fullWidth
+            autoFocus
+            value={renameOrgValue}
+            onChange={e => setRenameOrgValue(e.target.value)}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setRenameOrgOpen(false)}>Cancel</Button>
+          <Button variant="contained" onClick={executeRenameOrg} disabled={!renameOrgValue.trim()} sx={{ bgcolor: '#6366f1' }}>
+            Save Name
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Styled Duplicate Project Dialog */}
+      <Dialog open={Boolean(dupProjectTarget)} onClose={() => setDupProjectTarget(null)} maxWidth="sm" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700 }}>Duplicate Project: {dupProjectTarget?.name}</DialogTitle>
+        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '12px !important' }}>
+          <Typography variant="body2" color="text.secondary">
+            Creates a new project with copies of all workflows, state flows, connectors, embedding models, templates, and custom APIs from <strong>{dupProjectTarget?.name}</strong>.
+          </Typography>
+          <TextField
+            label="New Project Name"
+            size="small"
+            fullWidth
+            autoFocus
+            value={dupProjectName}
+            onChange={e => setDupProjectName(e.target.value)}
+          />
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setDupProjectTarget(null)}>Cancel</Button>
+          <Button variant="contained" color="secondary" onClick={executeDuplicateProject} disabled={!dupProjectName.trim()}>
+            Duplicate Project
+          </Button>
+        </DialogActions>
+      </Dialog>
+      {/* Styled Delete Project Confirmation Dialog */}
+      <Dialog open={Boolean(confirmDeleteProject)} onClose={() => setConfirmDeleteProject(null)} maxWidth="xs" fullWidth>
+        <DialogTitle sx={{ fontWeight: 700 }}>Delete Project: {confirmDeleteProject?.name}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary">
+            Are you sure you want to permanently delete <strong>{confirmDeleteProject?.name}</strong>? All workflows, state flows, connectors, embedding models, templates, and custom APIs inside this project will be permanently removed.
+          </Typography>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setConfirmDeleteProject(null)}>Cancel</Button>
+          <Button variant="contained" color="error" onClick={executeDeleteProject}>
+            Delete Project
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

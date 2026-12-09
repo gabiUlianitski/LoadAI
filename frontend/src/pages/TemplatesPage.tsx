@@ -1,3 +1,4 @@
+import { confirmDialog, promptDialog, showToast } from '../components/UiDialogProvider';
 import { useState, useEffect } from 'react';
 import { useLabels } from '../contexts/LabelsContext';
 import {
@@ -216,7 +217,7 @@ export default function TemplatesPage() {
   };
 
   const handleDelete = async (id: number) => {
-    if (!confirm('האם למחוק את התבנית?')) return;
+    if (!await confirmDialog('האם למחוק את התבנית?')) return;
     
     try {
       const response = await fetch(`${API_BASE_URL}/state-templates/${id}`, {

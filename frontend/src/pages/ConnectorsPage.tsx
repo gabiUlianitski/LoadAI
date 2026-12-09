@@ -1,3 +1,4 @@
+import { confirmDialog, promptDialog, showToast } from '../components/UiDialogProvider';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
@@ -479,7 +480,7 @@ export default function ConnectorsPage() {
   };
 
   const handleDelete = async (connector: Connector) => {
-    if (!window.confirm(t('connectors.confirm_delete').replace('{name}', connector.name))) return;
+    if (!await confirmDialog(t('connectors.confirm_delete').replace('{name}', connector.name))) return;
     try {
       await connectorsApi.remove(connector.id);
       setConnectors((prev) => prev.filter((c) => c.id !== connector.id));

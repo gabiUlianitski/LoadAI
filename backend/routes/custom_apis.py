@@ -652,7 +652,7 @@ async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any) -> Dict[
     from workflow_components import get_component
 
     row = await conn.fetchrow(
-        "SELECT id, flow_name, states, edges FROM flw_state_machine WHERE id = $1",
+        "SELECT id, flow_name, states, edges, COALESCE(properties, '{}'::jsonb) AS properties FROM flw_state_machine WHERE id = $1",
         flow_id
     )
     if not row:
@@ -660,6 +660,11 @@ async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any) -> Dict[
 
     states = _unwrap_json(row["states"]) or []
     edges = _unwrap_json(row["edges"]) or []
+    wf_props = _unwrap_json(row["properties"]) or {}
+    wf_logging = wf_props.get("logging") if isinstance(wf_props, dict) else {}
+    wf_logging = wf_logging if isinstance(wf_logging, dict) else {}
+    wf_override_mode = wf_logging.get("override_mode", "component")
+    wf_override_level = wf_logging.get("level", "normal")
 
     nodes_by_id = {n["id"]: n for n in states if isinstance(n, dict) and "id" in n}
     adj: Dict[str, list] = {nid: [] for nid in nodes_by_id}
@@ -694,7 +699,9 @@ async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any) -> Dict[
         node = nodes_by_id[nid]
         data = node.get("data") or {}
         comp_type = data.get("nodeType") or node.get("type")
-        cfg = data.get("config") or {}
+        cfg = dict(data.get("config") or {})
+        if wf_override_mode == "override":
+            cfg["log_level"] = wf_override_level
 
         upstream_ids = [
             e.get("source") for e in edges

@@ -1,3 +1,4 @@
+import { confirmDialog, promptDialog, showToast } from '../components/UiDialogProvider';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import ReactFlow, {
   MiniMap,
@@ -425,16 +426,16 @@ export default function StateMachinePage() {
         ));
         // Also update selectedFlow
         setSelectedFlow(prev => prev ? { ...prev, states: nodes, edges: edges, variables: flowVariables } : null);
-        alert('התרשים נשמר בהצלחה!');
+        showToast('התרשים נשמר בהצלחה!');
       }
     } catch (error) {
       console.error('Error saving flow:', error);
-      alert('שגיאה בשמירת התרשים');
+      showToast('שגיאה בשמירת התרשים');
     }
   };
 
   const createNewFlow = async () => {
-    const flowName = prompt('שם התרשים החדש:');
+    const flowName = await promptDialog('שם התרשים החדש:');
     if (!flowName) return;
     
     try {
@@ -460,7 +461,7 @@ export default function StateMachinePage() {
 
   const deleteFlow = async () => {
     if (!selectedFlow) return;
-    if (!confirm(`האם למחוק את התרשים "${selectedFlow.flow_name}"?`)) return;
+    if (!await confirmDialog(`האם למחוק את התרשים "${selectedFlow.flow_name}"?`)) return;
     
     try {
       const response = await fetch(`${API_BASE_URL}/state-flows/${selectedFlow.id}`, {

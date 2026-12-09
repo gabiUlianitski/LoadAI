@@ -1,4 +1,4 @@
-﻿import json
+import json
 import re
 from typing import Any, Optional
 
@@ -106,6 +106,7 @@ class FlowCreate(BaseModel):
     states: Optional[Any] = []
     edges: Optional[Any] = []
     variables: Optional[Any] = []
+    properties: Optional[Any] = {}
 
 
 class FlowUpdate(BaseModel):
@@ -115,6 +116,7 @@ class FlowUpdate(BaseModel):
     states: Optional[Any] = None
     edges: Optional[Any] = None
     variables: Optional[Any] = None
+    properties: Optional[Any] = None
 
 
 @router.get("")
@@ -122,13 +124,13 @@ async def get_flows(ctx: ProjectContext = Depends(require_permission("flows:read
     conn = await get_connection()
     try:
         rows = await conn.fetch(
-            "SELECT id, flow_name, description, is_main, states, edges, variables, created_at, updated_at FROM flw_state_machine WHERE org_id = $1 AND project_id = $2 ORDER BY is_main DESC, flow_name",
+            "SELECT id, flow_name, description, is_main, states, edges, variables, COALESCE(properties, '{}'::jsonb) AS properties, created_at, updated_at FROM flw_state_machine WHERE org_id = $1 AND project_id = $2 ORDER BY is_main DESC, flow_name",
             ctx.org_id, ctx.project_id,
         )
         flows = []
         for row in rows:
             flow = dict(row)
-            for field in ["states", "edges", "variables"]:
+            for field in ["states", "edges", "variables", "properties"]:
                 if flow[field] and isinstance(flow[field], str):
                     try:
                         flow[field] = json.loads(flow[field])
@@ -144,13 +146,13 @@ async def get_flow(flow_id: int, ctx: ProjectContext = Depends(require_permissio
     conn = await get_connection()
     try:
         row = await conn.fetchrow(
-            "SELECT id, flow_name, description, is_main, states, edges, variables, created_at, updated_at FROM flw_state_machine WHERE id = $1 AND org_id = $2 AND project_id = $3",
+            "SELECT id, flow_name, description, is_main, states, edges, variables, COALESCE(properties, '{}'::jsonb) AS properties, created_at, updated_at FROM flw_state_machine WHERE id = $1 AND org_id = $2 AND project_id = $3",
             flow_id, ctx.org_id, ctx.project_id,
         )
         if not row:
             raise HTTPException(status_code=404, detail="Flow not found")
         flow = dict(row)
-        for field in ["states", "edges", "variables"]:
+        for field in ["states", "edges", "variables", "properties"]:
             if flow[field] and isinstance(flow[field], str):
                 try:
                     flow[field] = json.loads(flow[field])
@@ -166,11 +168,11 @@ async def create_flow(flow: FlowCreate, ctx: ProjectContext = Depends(require_pe
     conn = await get_connection()
     try:
         result = await conn.fetchrow(
-            "INSERT INTO flw_state_machine (org_id, project_id, flow_name, description, is_main, states, edges, variables) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+            "INSERT INTO flw_state_machine (org_id, project_id, flow_name, description, is_main, states, edges, variables, properties) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb) RETURNING id",
             ctx.org_id, ctx.project_id, flow.flow_name, flow.description, flow.is_main,
             json.dumps(flow.states) if flow.states else "[]",
             json.dumps(flow.edges) if flow.edges else "[]",
-            json.dumps(flow.variables) if flow.variables else "[]",
+            json.dumps(flow.variables) if flow.variables else "[]", json.dumps(flow.properties) if flow.properties else "{}",
         )
         await _sync_webhook_api_registry(conn, ctx, result["id"], flow.flow_name, flow.states)
         await _sync_event_trigger_registry(conn, ctx, result["id"], flow.flow_name, flow.states)
@@ -187,7 +189,7 @@ async def update_flow(flow_id: int, flow: FlowUpdate, ctx: ProjectContext = Depe
         for col, val, is_json in [
             ("flow_name", flow.flow_name, False), ("description", flow.description, False),
             ("is_main", flow.is_main, False), ("states", flow.states, True),
-            ("edges", flow.edges, True), ("variables", flow.variables, True),
+            ("edges", flow.edges, True), ("variables", flow.variables, True), ("properties", flow.properties, True),
         ]:
             if val is not None:
                 updates.append(f"{col} = ${idx}")
@@ -224,5 +226,53 @@ async def delete_flow(flow_id: int, ctx: ProjectContext = Depends(require_permis
         await conn.execute("DELETE FROM flw_api_registry WHERE api_key = $1 AND org_id = $2 AND project_id = $3", f"webhook_flow_{flow_id}", ctx.org_id, ctx.project_id)
         await conn.execute("DELETE FROM flw_event_triggers WHERE flow_id = $1 AND org_id = $2 AND project_id = $3", flow_id, ctx.org_id, ctx.project_id)
         return {"deleted": True}
+    finally:
+        await conn.close()
+
+
+class FlowLogCreate(BaseModel):
+    status: str = "completed"
+    payload: Optional[Any] = {}
+
+
+@router.post("/{flow_id}/logs")
+async def record_flow_execution_log(flow_id: int, body: FlowLogCreate, ctx: ProjectContext = Depends(require_permission("flows:read"))):
+    import os
+    conn = await get_connection()
+    try:
+        row = await conn.fetchrow(
+            "SELECT flow_name, COALESCE(properties, '{}'::jsonb) AS properties FROM flw_state_machine WHERE id = $1 AND org_id = $2 AND project_id = $3",
+            flow_id, ctx.org_id, ctx.project_id,
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="Flow not found")
+        props = row["properties"] if isinstance(row["properties"], dict) else json.loads(row["properties"] or "{}")
+        logging_cfg = props.get("logging") if isinstance(props.get("logging"), dict) else {}
+        storage_target = logging_cfg.get("storage_target", "database")
+        override_mode = logging_cfg.get("override_mode", "component")
+        effective_level = logging_cfg.get("level", "normal") if override_mode == "override" else "component"
+        if effective_level == "off" or storage_target == "none":
+            return {"logged": False, "reason": "disabled"}
+
+        record = {
+            "flow_id": flow_id,
+            "flow_name": row["flow_name"],
+            "status": body.status,
+            "log_level": effective_level,
+            "storage_target": storage_target,
+            "payload": body.payload or {},
+        }
+        if storage_target in ("database", "both"):
+            await conn.execute(
+                "INSERT INTO flw_execution_logs (flow_id, flow_name, status, log_level, storage_target, payload) VALUES ($1, $2, $3, $4, $5, $6::jsonb)",
+                flow_id, row["flow_name"], body.status, effective_level, storage_target, json.dumps(record["payload"], default=str),
+            )
+        if storage_target in ("file", "both") and logging_cfg.get("file_path"):
+            fp = str(logging_cfg["file_path"]).strip()
+            if os.path.dirname(fp):
+                os.makedirs(os.path.dirname(fp), exist_ok=True)
+            with open(fp, "a", encoding="utf-8") as lf:
+                lf.write(json.dumps(record, default=str) + "\n")
+        return {"logged": True, "storage_target": storage_target, "log_level": effective_level}
     finally:
         await conn.close()

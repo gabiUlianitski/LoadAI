@@ -402,3 +402,192 @@ async def update_organization(body: OrgUpdateRequest, ctx: OrgContext = Depends(
     finally:
         await conn.close()
     return {"id": str(row["id"]), "name": row["name"], "slug": row["slug"]}
+class ProjectUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    environment: str | None = Field(default=None, max_length=60)
+
+
+class ProjectDuplicateRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+
+
+@router.patch("/projects/{project_id}")
+async def update_project(project_id: str, body: ProjectUpdateRequest, ctx: OrgContext = Depends(get_current_org)):
+    _require_admin(ctx)
+    pid = uuid.UUID(project_id)
+    conn = await get_connection()
+    try:
+        row = await conn.fetchrow("SELECT id, name, slug, storage_config FROM projects WHERE id = $1 AND org_id = $2", pid, ctx.org_id)
+        if not row:
+            raise HTTPException(status_code=404, detail="Project not found")
+        new_name = body.name.strip() if body.name and body.name.strip() else row["name"]
+        cfg = row["storage_config"] if isinstance(row["storage_config"], dict) else json.loads(row["storage_config"] or "{}")
+        if body.description is not None:
+            cfg["description"] = body.description.strip()
+        if body.environment is not None:
+            cfg["environment"] = body.environment.strip()
+        updated = await conn.fetchrow(
+            "UPDATE projects SET name = $1, storage_config = $2::jsonb, updated_at = NOW() WHERE id = $3 AND org_id = $4 RETURNING id, name, slug, storage_config",
+            new_name, json.dumps(cfg), pid, ctx.org_id,
+        )
+    finally:
+        await conn.close()
+    return {"id": str(updated["id"]), "name": updated["name"], "slug": updated["slug"], "storage_config": cfg}
+
+
+@router.post("/projects/{project_id}/duplicate", status_code=201)
+async def duplicate_project(project_id: str, body: ProjectDuplicateRequest, ctx: OrgContext = Depends(get_current_org)):
+    _require_admin(ctx)
+    src_pid = uuid.UUID(project_id)
+    conn = await get_connection()
+    try:
+        async with conn.transaction():
+            src = await conn.fetchrow("SELECT id, name, storage_config FROM projects WHERE id = $1 AND org_id = $2", src_pid, ctx.org_id)
+            if not src:
+                raise HTTPException(status_code=404, detail="Source project not found")
+            new_name = body.name.strip() if body.name and body.name.strip() else f"{src['name']} (Copy)"
+            new_slug = f"{_slugify(new_name)}-{uuid.uuid4().hex[:6]}"
+            cfg_json = src["storage_config"] if isinstance(src["storage_config"], str) else json.dumps(src["storage_config"] or {})
+            new_pid = await conn.fetchval(
+                "INSERT INTO projects (org_id, name, slug, storage_config) VALUES ($1, $2, $3, $4::jsonb) RETURNING id",
+                ctx.org_id, new_name, new_slug, cfg_json,
+            )
+
+            # 1. Clone Connectors and track old_id -> new_id map for workflow remapping
+            conn_id_map: dict[str, str] = {}
+            connectors = await conn.fetch("SELECT * FROM connectors WHERE org_id = $1 AND project_id = $2", ctx.org_id, src_pid)
+            for c in connectors:
+                old_cid = str(c["id"])
+                new_cid = f"conn_{uuid.uuid4().hex[:12]}"
+                conn_id_map[old_cid] = new_cid
+                cols = [k for k in c.keys() if k not in ("id", "project_id", "created_at", "updated_at")]
+                vals = [c[k] for k in cols]
+                placeholders = ", ".join(f"${i+3}" for i in range(len(cols)))
+                col_sql = ", ".join(["id", "project_id"] + cols)
+                await conn.execute(f"INSERT INTO connectors ({col_sql}) VALUES ($1, $2, {placeholders})", new_cid, new_pid, *vals)
+
+            # 2. Clone Embedding Models
+            models = await conn.fetch("SELECT * FROM embedding_models WHERE org_id = $1 AND project_id = $2", ctx.org_id, src_pid)
+            for m in models:
+                new_mid = f"mdl_{uuid.uuid4().hex[:12]}"
+                cols = [k for k in m.keys() if k not in ("id", "project_id", "created_at", "updated_at")]
+                vals = [m[k] for k in cols]
+                placeholders = ", ".join(f"${i+3}" for i in range(len(cols)))
+                col_sql = ", ".join(["id", "project_id"] + cols)
+                await conn.execute(f"INSERT INTO embedding_models ({col_sql}) VALUES ($1, $2, {placeholders})", new_mid, new_pid, *vals)
+
+            # 3. Clone Workflows & State Flows (remapping cloned connector IDs inside states JSON)
+            flows = await conn.fetch("SELECT * FROM flw_state_machine WHERE org_id = $1 AND project_id = $2", ctx.org_id, src_pid)
+            for f in flows:
+                cols = [k for k in f.keys() if k not in ("id", "project_id", "created_at", "updated_at")]
+                vals = []
+                for k in cols:
+                    v = f[k]
+                    if k == "states" and v is not None:
+                        s_text = v if isinstance(v, str) else json.dumps(v)
+                        for old_cid, new_cid in conn_id_map.items():
+                            s_text = s_text.replace(old_cid, new_cid)
+                        v = s_text if isinstance(v, str) else json.loads(s_text)
+                    vals.append(v)
+                placeholders = ", ".join(f"${i+2}" for i in range(len(cols)))
+                col_sql = ", ".join(["project_id"] + cols)
+                await conn.execute(f"INSERT INTO flw_state_machine ({col_sql}) VALUES ($1, {placeholders})", new_pid, *vals)
+
+            # 4. Clone Templates, API Registry & Global Variables
+            for tbl in ("flw_state_templates", "flw_api_registry", "flw_global_variables"):
+                rows = await conn.fetch(f"SELECT * FROM {tbl} WHERE org_id = $1 AND project_id = $2", ctx.org_id, src_pid)
+                for r in rows:
+                    cols = [k for k in r.keys() if k not in ("id", "project_id", "created_at", "updated_at")]
+                    vals = [r[k] for k in cols]
+                    placeholders = ", ".join(f"${i+2}" for i in range(len(cols)))
+                    col_sql = ", ".join(["project_id"] + cols)
+                    await conn.execute(f"INSERT INTO {tbl} ({col_sql}) VALUES ($1, {placeholders})", new_pid, *vals)
+    finally:
+        await conn.close()
+    return {"id": str(new_pid), "org_id": str(ctx.org_id), "name": new_name, "slug": new_slug, "cloned_connectors": len(connectors), "cloned_flows": len(flows)}
+@router.delete("/projects/{project_id}")
+async def delete_project(project_id: str, ctx: OrgContext = Depends(get_current_org)):
+    _require_admin(ctx)
+    pid = uuid.UUID(project_id)
+    conn = await get_connection()
+    try:
+        total = await conn.fetchval("SELECT COUNT(*) FROM projects WHERE org_id = $1", ctx.org_id)
+        if (total or 0) <= 1:
+            raise HTTPException(status_code=400, detail="Cannot delete the only project in the organization")
+        deleted = await conn.fetchval(
+            "DELETE FROM projects WHERE id = $1 AND org_id = $2 RETURNING id",
+            pid, ctx.org_id,
+        )
+        if not deleted:
+            raise HTTPException(status_code=404, detail="Project not found")
+    finally:
+        await conn.close()
+    return {"deleted": True, "id": project_id}
+class MoveFlowRequest(BaseModel):
+    target_project_id: str
+
+
+@router.post("/flows/{flow_id}/move")
+async def move_flow_to_project(flow_id: int, body: MoveFlowRequest, ctx: OrgContext = Depends(get_current_org)):
+    target_pid = uuid.UUID(body.target_project_id)
+    conn = await get_connection()
+    try:
+        async with conn.transaction():
+            proj_ok = await conn.fetchval("SELECT 1 FROM projects WHERE id = $1 AND org_id = $2", target_pid, ctx.org_id)
+            if not proj_ok:
+                raise HTTPException(status_code=404, detail="Target project not found")
+
+            flow = await conn.fetchrow("SELECT * FROM flw_state_machine WHERE id = $1 AND org_id = $2", flow_id, ctx.org_id)
+            if not flow:
+                raise HTTPException(status_code=404, detail="Workflow not found")
+
+            if flow["project_id"] == target_pid:
+                return {"copied": False, "detail": "Workflow is already in this project"}
+
+            raw_states = flow["states"]
+            states_str = raw_states if isinstance(raw_states, str) else json.dumps(raw_states or [])
+
+            # Clone any connectors referenced by this workflow into the target project and remap IDs
+            conn_refs = set(re.findall(r"conn_[a-f0-9]{12}", states_str))
+            for old_cid in conn_refs:
+                src_conn = await conn.fetchrow("SELECT * FROM connectors WHERE id = $1 AND org_id = $2", old_cid, ctx.org_id)
+                if src_conn and src_conn["project_id"] != target_pid:
+                    new_cid = f"conn_{uuid.uuid4().hex[:12]}"
+                    cols = [k for k in src_conn.keys() if k not in ("id", "project_id", "created_at", "updated_at")]
+                    vals = [src_conn[k] for k in cols]
+                    placeholders = ", ".join(f"${i+3}" for i in range(len(cols)))
+                    col_sql = ", ".join(["id", "project_id"] + cols)
+                    await conn.execute(f"INSERT INTO connectors ({col_sql}) VALUES ($1, $2, {placeholders})", new_cid, target_pid, *vals)
+                    states_str = states_str.replace(old_cid, new_cid)
+
+            updated_states = states_str if isinstance(raw_states, str) else json.loads(states_str)
+            flow_cols = [k for k in flow.keys() if k not in ("id", "project_id", "created_at", "updated_at")]
+            flow_vals = [updated_states if k == "states" else flow[k] for k in flow_cols]
+            placeholders = ", ".join(f"${i+2}" for i in range(len(flow_cols)))
+            col_sql = ", ".join(["project_id"] + flow_cols)
+            new_flow_id = await conn.fetchval(
+                f"INSERT INTO flw_state_machine ({col_sql}) VALUES ($1, {placeholders}) RETURNING id",
+                target_pid, *flow_vals,
+            )
+
+            # Also clone any event trigger or webhook API entry linked to this workflow
+            ev_row = await conn.fetchrow("SELECT * FROM flw_event_triggers WHERE flow_id = $1 AND org_id = $2", flow_id, ctx.org_id)
+            if ev_row:
+                ev_cols = [k for k in ev_row.keys() if k not in ("id", "flow_id", "project_id", "created_at", "updated_at")]
+                ev_vals = [ev_row[k] for k in ev_cols]
+                ev_ph = ", ".join(f"${i+3}" for i in range(len(ev_cols)))
+                ev_sql = ", ".join(["flow_id", "project_id"] + ev_cols)
+                await conn.execute(f"INSERT INTO flw_event_triggers ({ev_sql}) VALUES ($1, $2, {ev_ph})", new_flow_id, target_pid, *ev_vals)
+
+            api_row = await conn.fetchrow("SELECT * FROM flw_api_registry WHERE api_key = $1 AND org_id = $2", f"webhook_flow_{flow_id}", ctx.org_id)
+            if api_row:
+                api_cols = [k for k in api_row.keys() if k not in ("id", "api_key", "project_id", "created_at", "updated_at")]
+                api_vals = [api_row[k] for k in api_cols]
+                api_ph = ", ".join(f"${i+3}" for i in range(len(api_cols)))
+                api_sql = ", ".join(["api_key", "project_id"] + api_cols)
+                await conn.execute(f"INSERT INTO flw_api_registry ({api_sql}) VALUES ($1, $2, {api_ph})", f"webhook_flow_{new_flow_id}", target_pid, *api_vals)
+    finally:
+        await conn.close()
+    return {"copied": True, "flow_id": new_flow_id, "flow_name": flow["flow_name"], "target_project_id": str(target_pid)}
+

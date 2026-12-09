@@ -1,3 +1,4 @@
+import { confirmDialog, promptDialog, showToast } from '../components/UiDialogProvider';
 import { useState, useEffect } from 'react';
 import {
   Box,
@@ -190,7 +191,7 @@ export default function ApiBuilderPage() {
   };
 
   const handleDelete = async (apiKey: string) => {
-    if (!confirm(`האם למחוק את ה-API "${apiKey}"?`)) return;
+    if (!await confirmDialog(`האם למחוק את ה-API "${apiKey}"?`)) return;
     
     try {
       const response = await fetch(`${API_BASE_URL}/custom-apis/${apiKey}`, {

@@ -1,3 +1,4 @@
+import { confirmDialog, promptDialog, showToast } from '../components/UiDialogProvider';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Alert,
@@ -128,7 +129,7 @@ export default function EmbeddingModelsPage() {
   };
 
   const handleDelete = async (model: EmbeddingModel) => {
-    if (!window.confirm(t('models.confirm_delete').replace('{name}', model.name))) return;
+    if (!await confirmDialog(t('models.confirm_delete').replace('{name}', model.name))) return;
     try {
       await modelsApi.remove(model.id);
       setModels((prev) => prev.filter((m) => m.id !== model.id));

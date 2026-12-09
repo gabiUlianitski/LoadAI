@@ -1,9 +1,11 @@
+import { DialogTitle, DialogContent, DialogActions } from '@mui/material';
+import { confirmDialog, promptDialog, showToast } from '../components/UiDialogProvider';
 import { StartScheduleTab } from '../components/workflow/StartScheduleTab';
 import { VariablesManagerDialog, ManagedVariable } from '../components/workflow/VariablesManagerDialog';
 import { FieldMapperEditor } from '../components/workflow/FieldMapperEditor';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Box, Typography, TextField, Button, Paper, IconButton, Dialog, Tabs, Tab, Select, MenuItem, FormControl, Chip, CircularProgress, Switch, Divider, Tooltip, InputLabel, Radio, RadioGroup, FormControlLabel } from '@mui/material';
-import { Delete, Edit, Save, Download, AccountTree, ExpandMore, ExpandLess, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronLeft, ChevronRight, Functions, Input, Output, KeyboardArrowUp,
+import { Delete, Edit, Save, Download, AccountTree, Tune, ExpandMore, ExpandLess, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronLeft, ChevronRight, Functions, Input, Output, KeyboardArrowUp,
   KeyboardArrowDown,
 } from '@mui/icons-material';
 import { Home as HomeIcon, Language as LanguageIcon } from '@mui/icons-material';
@@ -2097,11 +2099,17 @@ export default function AdvancedWorkflowPage() {
   const [isRunning, setIsRunning] = useState(false);
   const [runningNodeId, setRunningNodeId] = useState<string | null>(null);
   const isRunningRef = useRef(false);
+  const runTraceRef = useRef<any[]>([]);
+  const chatMessagesRef = useRef<ChatMessage[]>([]);
+  useEffect(() => { chatMessagesRef.current = chatMessages; }, [chatMessages]);
   const lastNodeOutputRef = useRef<Record<string, any> | null>(null);
   const nodeOutputsRef = useRef<Record<string, any>>({});
   const [flows, setFlows] = useState<FlowData[]>([]);
   const [selectedFlow, setSelectedFlow] = useState<FlowData | null>(null);
   const [newFlowName, setNewFlowName] = useState('');
+  const [wfPropsOpen, setWfPropsOpen] = useState(false);
+  const [wfPropsTab, setWfPropsTab] = useState<'logging' | 'general'>('logging');
+  const [wfProperties, setWfProperties] = useState<{ logging: { storage_target: 'database' | 'file' | 'both' | 'none'; file_path: string; retention_days: number; override_mode: 'component' | 'override'; level: 'off' | 'error' | 'normal' | 'verbose' } }>({ logging: { storage_target: 'database', file_path: 'logs/workflow_executions.jsonl', retention_days: 30, override_mode: 'component', level: 'normal' } });
   const canvasRef = useRef<HTMLDivElement>(null);
   const nodeIdCounter = useRef(0);
 
@@ -2189,6 +2197,8 @@ export default function AdvancedWorkflowPage() {
       }
       setFlowVariables(finalVars);
       setSelectedFlow(flow);
+    const p = (flow as any).properties || {};
+    setWfProperties({ logging: { storage_target: p.logging?.storage_target || 'database', file_path: p.logging?.file_path || 'logs/workflow_executions.jsonl', retention_days: p.logging?.retention_days ?? 30, override_mode: p.logging?.override_mode || 'component', level: p.logging?.level || 'normal' } });
       console.log('Loaded flow:', flow.flow_name, 'with', loadedEdges.length, 'edges and', normalizedVariables.length, 'variables');
       
       // Update node counter
@@ -2284,7 +2294,7 @@ export default function AdvancedWorkflowPage() {
 
   const saveCurrentFlow = async () => {
     if (!selectedFlow && !newFlowName.trim()) {
-      alert('נא להזין שם לתרשים');
+      showToast('נא להזין שם לתרשים');
       return;
     }
     
@@ -2300,6 +2310,7 @@ export default function AdvancedWorkflowPage() {
       }))),
       edges: JSON.stringify(edges),
       variables: JSON.stringify(flowVariables),
+      properties: wfProperties,
     };
     
     try {
@@ -2315,21 +2326,21 @@ export default function AdvancedWorkflowPage() {
       });
       
       if (response.ok) {
-        alert('התרשים נשמר בהצלחה!');
+        showToast('התרשים נשמר בהצלחה!');
         fetchFlows();
         setNewFlowName('');
       } else {
-        alert('שגיאה בשמירת התרשים');
+        showToast('שגיאה בשמירת התרשים');
       }
     } catch (err) {
       console.error('Failed to save flow:', err);
-      alert('שגיאה בשמירת התרשים');
+      showToast('שגיאה בשמירת התרשים');
     }
   };
 
   const deleteFlow = async (flow: FlowData, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
-    if (!window.confirm(`Delete flow "${flow.flow_name}"?`)) return;
+    if (!await confirmDialog(`Delete flow "${flow.flow_name}"?`)) return;
     try {
       const response = await fetch(`${API_BASE_URL}/state-flows/${flow.id}`, {
         method: 'DELETE',
@@ -2344,11 +2355,11 @@ export default function AdvancedWorkflowPage() {
         }
         fetchFlows();
       } else {
-        alert('Failed to delete flow');
+        showToast('Failed to delete flow');
       }
     } catch (err) {
       console.error('Failed to delete flow:', err);
-      alert('Failed to delete flow');
+      showToast('Failed to delete flow');
     }
   };
 
@@ -2515,7 +2526,7 @@ export default function AdvancedWorkflowPage() {
     if (!chatInput.trim()) return;
     
     const userMessage: ChatMessage = {
-      id: `msg-${Date.now()}`,
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       sender: 'user',
       text: chatInput,
       timestamp: new Date(),
@@ -2526,7 +2537,7 @@ export default function AdvancedWorkflowPage() {
     // Simulate bot response
     setTimeout(() => {
       const botResponse: ChatMessage = {
-        id: `msg-${Date.now() + 1}`,
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'bot',
         text: `קיבלתי: "${userMessage.text}"\n\nזהו סימולטור צ'אט לבדיקת התרשים. כשתרשים יופעל, ההודעות יעברו דרך הרכיבים שהגדרת.`,
         timestamp: new Date(),
@@ -2572,7 +2583,7 @@ export default function AdvancedWorkflowPage() {
       
       if (!templateConfig) {
         const errorMsg: ChatMessage = {
-          id: `msg-${Date.now()}`,
+          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'system',
           text: `⚠️ ${templateName}: לא נמצאה תצורת Template`,
           timestamp: new Date(),
@@ -2596,7 +2607,7 @@ export default function AdvancedWorkflowPage() {
         
         // Create interactive message with options
         const interactiveMsg: ChatMessage = {
-          id: `msg-${Date.now()}`,
+          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'bot',
           text: displayText,
           timestamp: new Date(),
@@ -2664,7 +2675,7 @@ export default function AdvancedWorkflowPage() {
         // API-based template (default)
         if (!templateConfig.api_key) {
           const errorMsg: ChatMessage = {
-            id: `msg-${Date.now()}`,
+            id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             sender: 'system',
             text: `⚠️ ${templateName}: לא נמצא API בהגדרות ה-Template (סוג: api_based)`,
             timestamp: new Date(),
@@ -2681,7 +2692,7 @@ export default function AdvancedWorkflowPage() {
         
         if (!selectedApi) {
           const errorMsg: ChatMessage = {
-            id: `msg-${Date.now()}`,
+            id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             sender: 'system',
             text: `âŒ API לא נמצא: ${templateConfig.api_key}`,
             timestamp: new Date(),
@@ -2692,7 +2703,7 @@ export default function AdvancedWorkflowPage() {
         
         // Execute the API
         const apiMsg: ChatMessage = {
-          id: `msg-${Date.now()}`,
+          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'bot',
           text: `🔄 קורא ל-API: ${selectedApi.display_name || selectedApi.endpoint}...`,
           timestamp: new Date(),
@@ -2742,7 +2753,7 @@ export default function AdvancedWorkflowPage() {
       }
       
       const resultMsg: ChatMessage = {
-        id: `msg-${Date.now()}`,
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'bot',
         text: displayText,
         timestamp: new Date(),
@@ -2751,7 +2762,7 @@ export default function AdvancedWorkflowPage() {
       
     } catch (error) {
       const errorMsg: ChatMessage = {
-        id: `msg-${Date.now()}`,
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'system',
         text: `âŒ שגיאה בהרצת Template: ${error}`,
         timestamp: new Date(),
@@ -2922,7 +2933,7 @@ export default function AdvancedWorkflowPage() {
           
           // Add success message
           const successMsg: ChatMessage = {
-            id: `msg-${Date.now()}`,
+            id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             sender: 'bot',
             text: `✅ API הוחזר בהצלחה!\n📊 ${Array.isArray(data) ? data.length : Object.keys(data).length} פריטים`,
             timestamp: new Date(),
@@ -2956,7 +2967,7 @@ export default function AdvancedWorkflowPage() {
           }
         } else {
           const errorMsg: ChatMessage = {
-            id: `msg-${Date.now()}`,
+            id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             sender: 'system',
             text: `âŒ שגיאה ב-API: ${response.status} ${response.statusText}`,
             timestamp: new Date(),
@@ -2965,7 +2976,7 @@ export default function AdvancedWorkflowPage() {
         }
       } catch (error) {
         const errorMsg: ChatMessage = {
-          id: `msg-${Date.now()}`,
+          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'system',
           text: `âŒ שגיאת תקשורת: ${error}`,
           timestamp: new Date(),
@@ -3087,7 +3098,7 @@ export default function AdvancedWorkflowPage() {
         }
         
         const successMsg: ChatMessage = {
-          id: `msg-${Date.now()}`,
+          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'bot',
           text: `✅ External API הצליח!\n📊 ${Array.isArray(data) ? data.length + ' פריטים' : Object.keys(data).length + ' שדות'}`,
           timestamp: new Date(),
@@ -3096,7 +3107,7 @@ export default function AdvancedWorkflowPage() {
       } catch (error: any) {
         console.error('External API error:', error);
         const errorMsg: ChatMessage = {
-          id: `msg-${Date.now()}`,
+          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'system',
           text: `âŒ שגיאת External API: ${error.message || error}`,
           timestamp: new Date(),
@@ -3272,8 +3283,8 @@ export default function AdvancedWorkflowPage() {
     if (connectingFrom === nodeId) setConnectingFrom(null);
   };
 
-  const clearCanvas = () => {
-    if (window.confirm('האם למחוק את כל הרכיבים?')) {
+  const clearCanvas = async () => {
+    if (await confirmDialog('האם למחוק את כל הרכיבים?')) {
       setNodes([]);
       setEdges([]);
       setConnectingFrom(null);
@@ -3281,9 +3292,9 @@ export default function AdvancedWorkflowPage() {
     }
   };
 
-  const closeCurrentFlow = () => {
+  const closeCurrentFlow = async () => {
     if (nodes.length > 0 || edges.length > 0) {
-      if (!window.confirm('האם לסגור את התרשים? שינויים שלא נשמרו יאבדו.')) {
+      if (!await confirmDialog('האם לסגור את התרשים? שינויים שלא נשמרו יאבדו.')) {
         return;
       }
     }
@@ -3300,7 +3311,7 @@ export default function AdvancedWorkflowPage() {
 
   const runFlow = async () => {
     if (nodes.length === 0) {
-      alert('אין רכיבים בתרשים להרצה');
+      showToast('אין רכיבים בתרשים להרצה');
       return;
     }
     
@@ -3310,7 +3321,7 @@ export default function AdvancedWorkflowPage() {
       setIsRunning(false);
       setRunningNodeId(null);
       const stopMessage: ChatMessage = {
-        id: `msg-${Date.now()}`,
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'system',
         text: '⏹️ הריצה הופסקה.',
         timestamp: new Date(),
@@ -3322,13 +3333,14 @@ export default function AdvancedWorkflowPage() {
     // Switch to variables tab to see chat
     setSidebarTab(4);
     isRunningRef.current = true;
+    runTraceRef.current = [];
     lastNodeOutputRef.current = null;
     nodeOutputsRef.current = {};
     setIsRunning(true);
     
     // Add system message to chat
     const systemMessage: ChatMessage = {
-      id: `msg-${Date.now()}`,
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       sender: 'system',
       text: `🚀 מריץ תרשים "${selectedFlow?.flow_name || newFlowName || 'ללא שם'}"...\n\nנמצאו ${nodes.length} רכיבים ו-${edges.length} חיבורים.`,
       timestamp: new Date(),
@@ -3341,7 +3353,7 @@ export default function AdvancedWorkflowPage() {
       isRunningRef.current = false;
       setIsRunning(false);
       setChatMessages(prev => [...prev, {
-        id: `msg-${Date.now()}`,
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'system',
         text: '\u26a0\ufe0f Cannot execute workflow: Add a Start node and connect it to the start of your flow.',
         timestamp: new Date(),
@@ -3352,7 +3364,7 @@ export default function AdvancedWorkflowPage() {
       isRunningRef.current = false;
       setIsRunning(false);
       setChatMessages(prev => [...prev, {
-        id: `msg-${Date.now()}`,
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'system',
         text: '\u26a0\ufe0f Cannot execute workflow: Connect the Start node to your first step.',
         timestamp: new Date(),
@@ -3372,7 +3384,7 @@ export default function AdvancedWorkflowPage() {
       isRunningRef.current = false;
       setIsRunning(false);
       setChatMessages(prev => [...prev, {
-        id: `msg-${Date.now()}`,
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'system',
         text: `\u26a0\ufe0f Cannot execute workflow because one or more components are invalid:\n${invalidComponents.join('\n')}`,
         timestamp: new Date(),
@@ -3408,7 +3420,48 @@ export default function AdvancedWorkflowPage() {
       await executeFlowFromNode(nid, true);
     }
     if (isRunningRef.current) {
-      setChatMessages(prev => [...prev, { id: `msg-${Date.now()}`, sender: 'system', text: '? Workflow finished successfully!', timestamp: new Date() }]);
+      setChatMessages(prev => [...prev, { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, sender: 'system', text: 'Workflow finished successfully!', timestamp: new Date() }]);
+      if (selectedFlow?.id && wfProperties.logging.storage_target !== 'none') {
+        const effLevel = wfProperties.logging.override_mode === 'override' ? wfProperties.logging.level : 'component';
+        if (effLevel !== 'off') {
+          const activeProjId = localStorage.getItem('loadai_active_project_id') || '';
+          fetch(`${API_BASE_URL}/state-flows/${selectedFlow.id}/logs`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(activeProjId ? { 'X-Project-Id': activeProjId } : {}),
+            },
+            body: JSON.stringify({
+              status: 'completed',
+              payload: (() => {
+                const rawSteps = runTraceRef.current;
+                const shapedSteps = rawSteps
+                  .filter(s => effLevel !== 'error' || s.status === 'error')
+                  .map(s => {
+                    const effectiveStepLevel = effLevel === 'component' ? s.component_log_level : effLevel;
+                    if (effectiveStepLevel === 'verbose') {
+                      return s;
+                    }
+                    return {
+                      node_id: s.node_id,
+                      node_type: s.node_type,
+                      name: s.name,
+                      status: s.status,
+                      duration_ms: s.duration_ms,
+                    };
+                  });
+                return {
+                  steps_executed: order.length,
+                  override_mode: wfProperties.logging.override_mode,
+                  log_level: effLevel,
+                  steps: shapedSteps,
+                };
+              })(),
+            }),
+          }).catch((e) => console.error('Failed to record flow log:', e));
+        }
+      }
       isRunningRef.current = false;
       setIsRunning(false);
       setRunningNodeId(null);
@@ -3434,7 +3487,7 @@ export default function AdvancedWorkflowPage() {
     
     // Add message about running this node
     const nodeMessage: ChatMessage = {
-      id: `msg-${Date.now()}`,
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       sender: 'bot',
       text: `▶️ מריץ: ${componentName}`,
       timestamp: new Date(),
@@ -3443,6 +3496,7 @@ export default function AdvancedWorkflowPage() {
     
     // Execute node based on type
     const startTime = Date.now();
+    const msgStartIdx = chatMessagesRef.current.length;
     
     // Execute based on node type
     if (node.type === 'api-request') {
@@ -3462,8 +3516,22 @@ export default function AdvancedWorkflowPage() {
       return;
     }
     
-    // Ensure minimum 1 second highlight
     const elapsed = Date.now() - startTime;
+    const stepMsgs = chatMessagesRef.current.slice(msgStartIdx).map(m => ({ sender: m.sender, text: m.text }));
+    const stepFailed = !isRunningRef.current || stepMsgs.some(m => m.text.includes('שגיאה') || m.text.toLowerCase().includes('error'));
+    runTraceRef.current.push({
+      node_id: node.id,
+      node_type: node.type,
+      name: componentName,
+      status: stepFailed ? 'error' : 'completed',
+      duration_ms: elapsed,
+      component_log_level: node.config?.log_level || 'normal',
+      config: node.config || {},
+      incoming_edges: edges.filter(e => e.target === node.id).map(e => e.source),
+      outgoing_edges: edges.filter(e => e.source === node.id).map(e => e.target),
+      output_messages: stepMsgs,
+    });
+    // Ensure minimum 1 second highlight
     if (elapsed < 1000) {
       await new Promise(resolve => setTimeout(resolve, 1000 - elapsed));
     }
@@ -3481,7 +3549,7 @@ export default function AdvancedWorkflowPage() {
     if (outgoingEdges.length === 0) {
       // End of flow
       const endMessage: ChatMessage = {
-        id: `msg-${Date.now()}`,
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'system',
         text: '✅ התרשים הסתיים בהצלחה!',
         timestamp: new Date(),
@@ -3678,6 +3746,7 @@ export default function AdvancedWorkflowPage() {
               Delete Flow
             </Button>
           )}
+          <Button size="small" variant="outlined" startIcon={<Tune />} onClick={() => setWfPropsOpen(true)} sx={{ color: '#93c5fd', borderColor: 'rgba(59,130,246,0.5)', '&:hover': { borderColor: '#3b82f6', bgcolor: 'rgba(59,130,246,0.12)' } }}>Properties</Button>
           <Button size="small" variant="outlined" startIcon={<AccountTree />} onClick={arrangeFlow}
             disabled={nodes.length === 0}
             sx={{ color: '#c4b5fd', borderColor: 'rgba(139,92,246,0.5)', '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139,92,246,0.12)' } }}>
@@ -4116,7 +4185,7 @@ export default function AdvancedWorkflowPage() {
                             } else if (selectedFlow) {
                               const next = [...flowVariables.filter(x => x.name !== nm), item]; setFlowVariables(next);
                               await fetch(`${API_BASE_URL}/flows/${selectedFlow.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
-                            } else { alert('Select or save a workflow first to add a workflow variable.'); return; }
+                            } else { showToast('Select or save a workflow first to add a workflow variable.'); return; }
                             setAddVarName(''); setAddVarDefault(''); setShowAddVar(false);
                           }} sx={{ bgcolor: '#22c55e', fontSize: 11.5, textTransform: 'none' }}>Save</Button>
                           <Button size="small" fullWidth variant="outlined" onClick={() => setShowAddVar(false)} sx={{ color: '#cbd5e1', borderColor: '#4a4a6a', fontSize: 11.5, textTransform: 'none' }}>Cancel</Button>
@@ -4199,9 +4268,9 @@ export default function AdvancedWorkflowPage() {
                       <Typography sx={{ fontSize: 10 }}>הקלד הודעה להתחלה</Typography>
                     </Box>
                   ) : (
-                    chatMessages.map((msg) => (
+                    chatMessages.map((msg, idx) => (
                       <Box
-                        key={msg.id}
+                        key={`${msg.id}-${idx}`}
                         sx={{
                           display: 'flex',
                           justifyContent: msg.sender === 'user' ? 'flex-end' : 'flex-start',
@@ -4242,7 +4311,7 @@ export default function AdvancedWorkflowPage() {
                                     }
                                     // Add user selection message
                                     const selectionMsg: ChatMessage = {
-                                      id: `msg-${Date.now()}`,
+                                      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                                       sender: 'user',
                                       text: `✓ ${opt.label}`,
                                       timestamp: new Date(),
@@ -4282,7 +4351,7 @@ export default function AdvancedWorkflowPage() {
                                           : v
                                       ));
                                       const selectionMsg: ChatMessage = {
-                                        id: `msg-${Date.now()}`,
+                                        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                                         sender: 'user',
                                         text: `✓ ${selectedOpt.label}`,
                                         timestamp: new Date(),
@@ -4324,7 +4393,7 @@ export default function AdvancedWorkflowPage() {
                                         : v
                                     ));
                                     const selectionMsg: ChatMessage = {
-                                      id: `msg-${Date.now()}`,
+                                      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
                                       sender: 'user',
                                       text: `📅 ${e.target.value}`,
                                       timestamp: new Date(),
@@ -5249,8 +5318,61 @@ export default function AdvancedWorkflowPage() {
           if (target) loadFlow(target);
         }}
       />
+      <Dialog open={wfPropsOpen} onClose={() => setWfPropsOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { bgcolor: '#1e1e2f', color: '#f1f5f9', border: '1px solid #3d3d54' } }}>
+        <DialogTitle sx={{ fontWeight: 700, borderBottom: '1px solid #2d2d44', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <span>Workflow Properties {selectedFlow ? `- ${selectedFlow.flow_name}` : ''}</span>
+          <IconButton size="small" onClick={() => setWfPropsOpen(false)} sx={{ color: '#94a3b8' }}><Close /></IconButton>
+        </DialogTitle>
+        <DialogContent sx={{ p: 0, display: 'flex', minHeight: 320 }}>
+          <Box sx={{ width: 195, borderRight: '1px solid #2d2d44', p: 1.5, display: 'flex', flexDirection: 'column', gap: 0.5, bgcolor: '#171726' }}>
+            <Button fullWidth onClick={() => setWfPropsTab('logging')} sx={{ justifyContent: 'flex-start', textTransform: 'none', color: wfPropsTab === 'logging' ? '#fff' : '#94a3b8', bgcolor: wfPropsTab === 'logging' ? 'rgba(99,102,241,0.22)' : 'transparent', fontWeight: 600 }}>Execution Logs & Level</Button>
+            <Button fullWidth onClick={() => setWfPropsTab('general')} sx={{ justifyContent: 'flex-start', textTransform: 'none', color: wfPropsTab === 'general' ? '#fff' : '#94a3b8', bgcolor: wfPropsTab === 'general' ? 'rgba(99,102,241,0.22)' : 'transparent', fontWeight: 600 }}>General & Future Options</Button>
+          </Box>
+          <Box sx={{ flex: 1, p: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            {wfPropsTab === 'logging' ? (
+              <>
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Execution Log Storage</Typography>
+                <FormControl fullWidth size="small">
+                  <Select value={wfProperties.logging.storage_target} onChange={(e) => setWfProperties(prev => ({ ...prev, logging: { ...prev.logging, storage_target: e.target.value as any } }))} sx={{ color: '#f1f5f9', bgcolor: '#252538' }}>
+                    <MenuItem value="database">PostgreSQL Execution History (Database)</MenuItem>
+                    <MenuItem value="file">Local JSONL File on Server</MenuItem>
+                    <MenuItem value="both">Both Database & Local File</MenuItem>
+                    <MenuItem value="none">Do Not Persist Logs (Memory Only)</MenuItem>
+                  </Select>
+                </FormControl>
+                {(wfProperties.logging.storage_target === 'file' || wfProperties.logging.storage_target === 'both') && (
+                  <TextField label="Log File Path" size="small" fullWidth value={wfProperties.logging.file_path} onChange={(e) => setWfProperties(prev => ({ ...prev, logging: { ...prev.logging, file_path: e.target.value } }))} InputProps={{ sx: { color: '#f1f5f9', bgcolor: '#252538' } }} InputLabelProps={{ sx: { color: '#94a3b8' } }} />
+                )}
+                <Divider sx={{ borderColor: '#2d2d44' }} />
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Component Log Level Policy</Typography>
+                <FormControl fullWidth size="small">
+                  <Select value={wfProperties.logging.override_mode} onChange={(e) => setWfProperties(prev => ({ ...prev, logging: { ...prev.logging, override_mode: e.target.value as any } }))} sx={{ color: '#f1f5f9', bgcolor: '#252538' }}>
+                    <MenuItem value="component">Use Component-Level Settings (No Override)</MenuItem>
+                    <MenuItem value="override">Override All Components in This Workflow</MenuItem>
+                  </Select>
+                </FormControl>
+                {wfProperties.logging.override_mode === 'override' && (
+                  <FormControl fullWidth size="small">
+                    <InputLabel sx={{ color: '#94a3b8' }}>Workflow Override Log Level</InputLabel>
+                    <Select label="Workflow Override Log Level" value={wfProperties.logging.level} onChange={(e) => setWfProperties(prev => ({ ...prev, logging: { ...prev.logging, level: e.target.value as any } }))} sx={{ color: '#f1f5f9', bgcolor: '#252538' }}>
+                      <MenuItem value="off">Off (Disable Component Logging)</MenuItem>
+                      <MenuItem value="error">Errors Only</MenuItem>
+                      <MenuItem value="normal">Normal (Standard Summary)</MenuItem>
+                      <MenuItem value="verbose">Verbose (Full Payload Diagnostics)</MenuItem>
+                    </Select>
+                  </FormControl>
+                )}
+              </>
+            ) : (
+              <Typography variant="body2" sx={{ color: '#94a3b8' }}>Stored in JSONB per workflow - ready for future timeouts, retry policies, and failure alerts.</Typography>
+            )}
+          </Box>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5, borderTop: '1px solid #2d2d44' }}>
+          <Button onClick={() => setWfPropsOpen(false)} sx={{ color: '#94a3b8' }}>Close</Button>
+          <Button variant="contained" onClick={async () => { setWfPropsOpen(false); if (selectedFlow) { await saveCurrentFlow(); } else { showToast('Properties applied - click Save after naming the workflow', 'info'); } }} sx={{ bgcolor: '#6366f1' }}>Apply & Save</Button>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }
-
-
