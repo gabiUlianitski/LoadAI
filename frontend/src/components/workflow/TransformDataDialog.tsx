@@ -1443,7 +1443,7 @@ export default function TransformDataDialog({
                 ) : (
                   <>
                   {(() => {
-                    const sx = { '& .MuiInputBase-root': { bgcolor: '#1a1a2e', color: '#e2e8f0', fontFamily: "'Cascadia Code', 'Consolas', monospace", fontSize: 13.5, letterSpacing: '0.015em', color: '#f8fafc' }, '& .MuiInputLabel-root': { color: '#94a3b8', fontSize: 11 } };
+                    const sx = { '& .MuiInputBase-root': { bgcolor: '#1a1a2e', fontFamily: "'Cascadia Code', 'Consolas', monospace", fontSize: 13.5, letterSpacing: '0.015em', color: '#f8fafc' }, '& .MuiInputLabel-root': { color: '#94a3b8', fontSize: 11 } };
                     const makeBlock = (type: TransformBlock['type']): TransformBlock => ({
                       id: `block-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
                       type,

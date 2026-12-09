@@ -157,7 +157,7 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
               pdfFields.push({ name: 'page', type: 'number', sample: firstRow?.page ?? 1 });
               pdfFields.push({ name: 'page_label', type: 'string', sample: 'Page 1' });
             }
-            if (pdfMode === 'paragraphs') pdfFields.push({ name: 'chunk_index', type: 'number', sample: 0 });
+            if (pdfMode === 'paragraphs') pdfFields.push({ name: 'chunk_index', type: 'number', sample: '0' });
             if (config.strip_headers_footers !== false) {
               pdfFields.push({ name: 'header', type: 'string', sample: 'Running header' });
               pdfFields.push({ name: 'footer', type: 'string', sample: 'Running footer' });

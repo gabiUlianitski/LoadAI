@@ -21,7 +21,7 @@ export type FieldType =
   | 'model'
   | 'linked-connector'
   | 'folder'
-  | 'column';
+  | 'column' | 'upstream-source';
 
 /** `input` = the Vector Source upstream of the node, `output` = the Vector Target downstream of it */
 export type LinkedNodeSide = 'input' | 'output';
@@ -49,7 +49,7 @@ export interface ConfigField {
   excludeModelOfField?: string;
   helpText?: string;
   tab?: string;
-  showWhen?: { field: string; equals: any };
+  showWhen?: { field: string; equals?: any; value?: any; values?: any[] };
   sourceConnectorField?: string;
   allowEmpty?: boolean;
 }

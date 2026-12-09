@@ -407,7 +407,7 @@ export default function ConnectorsPage() {
   }, [fetchConnectors]);
 
   const counts = useMemo(() => {
-    const result: Record<ConnectorCategory, number> = { db: 0, model: 0, file: 0, rdb: 0, storage: 0, mcp: 0 };
+    const result: Record<ConnectorCategory, number> = { db: 0, model: 0, file: 0, rdb: 0, storage: 0, mcp: 0, llm: 0 };
     connectors.forEach((c) => {
       result[c.category] = (result[c.category] || 0) + 1;
     });

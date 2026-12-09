@@ -13,12 +13,12 @@ import type { ReactNode } from 'react';
 import { UI_DIRECTION } from '../config';
 import { disableEnglishTranslation, enableEnglishTranslation } from '../i18n/domTranslator';
 
-export type Language = 'en';
+export type Language = 'en' | 'he';
 export type Direction = 'ltr' | 'rtl';
 
 type Dictionary = Record<string, string>;
 
-const DICTIONARY: Record<Language, Dictionary> = {
+const DICTIONARY: Partial<Record<Language, Dictionary>> = {
   en: {
     'app.name': 'LoadAI',
     'app.language_switch': 'English',

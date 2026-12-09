@@ -3563,8 +3563,8 @@ export default function AdvancedWorkflowPage() {
         if (clean === 'true') return true;
         if (clean === 'false') return false;
         if (!Number.isNaN(Number(clean)) && clean !== '') return Number(clean);
-        const found = variables.find(v => v.name === clean);
-        return found ? found.value : undefined;
+        const found = [...flowVariables, ...globalVariables].find(v => v.name === clean);
+        return found ? ((found as any).value ?? (found as any).currentValue ?? (found as any).defaultValue) : undefined;
       };
       const m = cond.match(/^(.+?)\s*(===|!==|==|!=|>=|<=|>|<|contains)\s*(.+)$/);
       if (m) {
@@ -4180,7 +4180,7 @@ export default function AdvancedWorkflowPage() {
                         if (Array.isArray(v) && v.some((x: any) => x?.name === oldName))
                           await fetch(`${API_BASE_URL}/state-flows/${fl.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: apply(v) }) });
                       }
-                      loadFlows();
+                      fetchFlows();
                     }
                     setEditingVarIndex(null);
                   };
