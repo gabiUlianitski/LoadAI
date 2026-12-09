@@ -1,6 +1,6 @@
 from fastapi import Depends
 from auth import ProjectContext
-from permissions import require_permission
+from auth import require_permission
 """
 Workflow Components API Routes
 API endpoints for workflow component management

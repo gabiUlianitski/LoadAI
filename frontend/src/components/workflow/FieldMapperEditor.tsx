@@ -20,7 +20,7 @@ export function FieldMapperEditor({ config, setConfig, inputNode, outputNode, ap
       const inConnId = inputNode?.config?.connector_id;
       if (inConnId) {
         try {
-          const r = await fetch(`${apiBaseUrl}/filesystem/connector-preview/${encodeURIComponent(inConnId)}?limit=3`);
+          const r = await fetch(`${apiBaseUrl}/api/filesystem/connector-preview/${encodeURIComponent(inConnId)}?limit=3`);
           if (r.ok) {
             const d = await r.json();
             const cols = Array.isArray(d.columns) ? d.columns.map((c: any) => typeof c === 'string' ? c : c?.name).filter(Boolean) : Array.isArray(d.rows) && d.rows.length > 0 ? Object.keys(d.rows) : [];

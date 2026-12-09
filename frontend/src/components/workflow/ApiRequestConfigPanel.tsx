@@ -28,7 +28,7 @@ import {
   Add as AddIcon,
 } from '@mui/icons-material';
 
-const API_BASE = 'http://localhost:8000';
+import { API_BASE_URL as API_BASE } from '../../config';
 
 interface ApiRequestConfigPanelProps {
   initialConfig?: Record<string, any>;

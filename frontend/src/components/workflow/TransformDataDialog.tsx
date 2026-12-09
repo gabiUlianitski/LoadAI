@@ -137,7 +137,7 @@ export default function TransformDataDialog({
   const [connectorMeta, setConnectorMeta] = useState<any>(null);
   useEffect(() => {
     if (mode !== 'source' || !config.connector_id) { setConnectorMeta(null); return; }
-    fetch(`${API_BASE_URL}/connectors/${encodeURIComponent(config.connector_id)}`)
+    fetch(`${API_BASE_URL}/api/connectors/${encodeURIComponent(config.connector_id)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((c) => {
         if (!c) return;

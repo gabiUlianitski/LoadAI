@@ -102,7 +102,22 @@ async def health():
     finally:
         await conn.close()
 
+from pathlib import Path as _DistPath
+from fastapi import HTTPException as _SPAHTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
+FRONTEND_DIST = _DistPath(__file__).resolve().parents[1] / "frontend" / "dist"
+if FRONTEND_DIST.is_dir():
+    _assets_dir = FRONTEND_DIST / "assets"
+    if _assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(_assets_dir)), name="frontend-assets")
 
-
-
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa(full_path: str):
+        if full_path.startswith(("api/", "auth/", "orgs/", "state-flows", "state-templates", "custom-apis", "workflow-components", "docs", "openapi.json", "health")):
+            raise _SPAHTTPException(status_code=404, detail="Not found")
+        candidate = (FRONTEND_DIST / full_path).resolve()
+        if full_path and FRONTEND_DIST in candidate.parents and candidate.is_file():
+            return FileResponse(str(candidate))
+        return FileResponse(str(FRONTEND_DIST / "index.html"))

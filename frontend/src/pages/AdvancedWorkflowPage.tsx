@@ -4149,12 +4149,12 @@ export default function AdvancedWorkflowPage() {
                       await fetch(`${API_BASE_URL}/api/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
                     } else if (selectedFlow) {
                       const next = apply(flowVariables); setFlowVariables(next);
-                      await fetch(`${API_BASE_URL}/flows/${selectedFlow.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+                      await fetch(`${API_BASE_URL}/state-flows/${selectedFlow.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
                     } else {
                       for (const fl of flows) {
                         let v: any = fl.variables; while (typeof v === 'string') { try { v = JSON.parse(v); } catch { v = []; } }
                         if (Array.isArray(v) && v.some((x: any) => x?.name === oldName))
-                          await fetch(`${API_BASE_URL}/flows/${fl.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: apply(v) }) });
+                          await fetch(`${API_BASE_URL}/state-flows/${fl.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: apply(v) }) });
                       }
                       loadFlows();
                     }
@@ -4184,7 +4184,7 @@ export default function AdvancedWorkflowPage() {
                               await fetch(`${API_BASE_URL}/api/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
                             } else if (selectedFlow) {
                               const next = [...flowVariables.filter(x => x.name !== nm), item]; setFlowVariables(next);
-                              await fetch(`${API_BASE_URL}/flows/${selectedFlow.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+                              await fetch(`${API_BASE_URL}/state-flows/${selectedFlow.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
                             } else { showToast('Select or save a workflow first to add a workflow variable.'); return; }
                             setAddVarName(''); setAddVarDefault(''); setShowAddVar(false);
                           }} sx={{ bgcolor: '#22c55e', fontSize: 11.5, textTransform: 'none' }}>Save</Button>

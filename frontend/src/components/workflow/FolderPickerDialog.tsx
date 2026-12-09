@@ -4,7 +4,7 @@ import {
   Box, Typography, Button, IconButton, List, ListItemButton,
   ListItemIcon, ListItemText, TextField, CircularProgress
 } from '@mui/material';
-import { Folder, ArrowUpward, CreateNewFolder, Close } from '@mui/icons-material';
+import { Folder, ArrowUpward, CreateNewFolder, Close, UploadFile, InsertDriveFile } from '@mui/icons-material';
 import { API_BASE_URL } from '../../config';
 
 interface FolderEntry {
@@ -23,6 +23,8 @@ export default function FolderPickerDialog({ open, initialPath = '', onSelect, o
   const [currentPath, setCurrentPath] = useState('');
   const [parentPath, setParentPath] = useState<string | null>(null);
   const [folders, setFolders] = useState<FolderEntry[]>([]);
+  const [files, setFiles] = useState<{ name: string; path: string; size?: number }[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -42,6 +44,7 @@ export default function FolderPickerDialog({ open, initialPath = '', onSelect, o
       setCurrentPath(data.current_path || '');
       setParentPath(data.parent_path ?? null);
       setFolders(data.folders || []);
+      setFiles(data.files || []);
     } catch (e: any) {
       if (targetPath) {
         await browse('');
@@ -62,7 +65,8 @@ export default function FolderPickerDialog({ open, initialPath = '', onSelect, o
   }, [open]);
 
   const handleCreateFolder = async () => {
-    if (!currentPath || !newFolderName.trim()) return;
+    if (parentPath === null && !currentPath && folders.some(f => f.path.endsWith(':\\'))) return;
+    if (!newFolderName.trim()) return;
     try {
       const res = await fetch(`${API_BASE_URL}/api/filesystem/mkdir`, {
         method: 'POST',
@@ -79,11 +83,40 @@ export default function FolderPickerDialog({ open, initialPath = '', onSelect, o
     }
   };
 
+  const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 25 * 1024 * 1024) {
+      setError('File exceeds the 25 MB upload limit.');
+      return;
+    }
+    setUploading(true);
+    setError(null);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('folder', currentPath || '');
+      const res = await fetch(`${API_BASE_URL}/api/filesystem/upload`, { method: 'POST', body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || `Upload failed (${res.status})`);
+      await browse(currentPath);
+    } catch (err: any) {
+      setError(err.message || 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
+  };
+
   return (
     <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth PaperProps={{ sx: { bgcolor: '#1e1e32', color: '#e0e0e0' } }}>
       <DialogTitle sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', py: 1.5 }}>
         <Typography sx={{ fontWeight: 600, fontSize: 15 }}>Select Destination Folder</Typography>
         <IconButton size="small" onClick={onClose} sx={{ color: '#a0a0c0' }}><Close fontSize="small" /></IconButton>
+        <Button component="label" size="small" variant="outlined" startIcon={<UploadFile />} disabled={uploading} sx={{ ml: 'auto', mr: 1, textTransform: 'none', borderColor: '#6366f1', color: '#c7d2fe' }}>
+          {uploading ? 'Uploading...' : 'Upload File'}
+          <input type="file" hidden accept=".pdf,.csv,.json,.jsonl,.txt,.md,.tsv,.parquet" onChange={handleUploadFile} />
+        </Button>
       </DialogTitle>
       <DialogContent dividers sx={{ borderColor: '#2f2f4a' }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1.5 }}>
@@ -142,7 +175,13 @@ export default function FolderPickerDialog({ open, initialPath = '', onSelect, o
                 </ListItemButton>
               ))
             )}
-          </List>
+            {files.map((f) => (
+            <ListItemButton key={f.path} onClick={() => { onSelect(f.path); onClose(); }} sx={{ borderRadius: 1 }}>
+              <ListItemIcon sx={{ minWidth: 32 }}><InsertDriveFile sx={{ color: '#94a3b8', fontSize: 18 }} /></ListItemIcon>
+              <ListItemText primary={f.name} secondary={f.size ? `${(f.size / 1024).toFixed(1)} KB` : undefined} primaryTypographyProps={{ fontSize: 13 }} secondaryTypographyProps={{ fontSize: 11, color: '#94a3b8' }} />
+            </ListItemButton>
+          ))}
+        </List>
         )}
       </DialogContent>
       <DialogActions sx={{ px: 2, py: 1.5 }}>

@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../../config';
 /**
  * Dynamic Component Configuration Panel
  * Renders configuration form based on component schema
@@ -105,7 +106,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
   const fetchAvailableApis = async () => {
     setLoadingApis(true);
     try {
-      const response = await fetch('http://localhost:8000/custom-apis');
+      const response = await fetch(`${API_BASE_URL}/custom-apis`);
       if (response.ok) {
         const data = await response.json();
         setAvailableApis(data);
@@ -120,7 +121,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
   const fetchApiFields = async (apiKey: string) => {
     setLoadingFields(true);
     try {
-      const response = await fetch(`http://localhost:8000/custom-apis/${apiKey}/fields`);
+      const response = await fetch(`${API_BASE_URL}/custom-apis/${apiKey}/fields`);
       if (response.ok) {
         const data = await response.json();
         setApiFields(data.fields || []);

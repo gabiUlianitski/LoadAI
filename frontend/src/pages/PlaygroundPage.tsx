@@ -4,6 +4,7 @@ import {
   FormControl, InputLabel, Chip, ToggleButton, ToggleButtonGroup, CircularProgress, Switch, FormControlLabel,
 } from '@mui/material';
 import { Send, AutoAwesome, Storage, Psychology } from '@mui/icons-material';
+import { API_BASE_URL } from '../config';
 
 export default function PlaygroundPage() {
   const [mode, setMode] = useState<'model' | 'vectordb'>('model');
@@ -22,8 +23,8 @@ export default function PlaygroundPage() {
 
   useEffect(() => {
     Promise.all([
-      fetch('http://localhost:8000/api/models').then((r) => r.json()).catch(() => []),
-      fetch('http://localhost:8000/api/connectors').then((r) => r.json()).catch(() => []),
+      fetch(`${API_BASE_URL}/api/models`).then((r) => r.json()).catch(() => []),
+      fetch(`${API_BASE_URL}/api/connectors`).then((r) => r.json()).catch(() => []),
     ]).then(([mRes, cRes]) => {
       const mList = Array.isArray(mRes) ? mRes : (mRes.models || mRes.items || []);
       const cList = Array.isArray(cRes) ? cRes : (cRes.connectors || cRes.items || []);
@@ -46,7 +47,7 @@ export default function PlaygroundPage() {
     setMessages((prev) => [...prev, { role: 'user', text: q }]);
     setLoading(true);
     try {
-      const res = await fetch('http://localhost:8000/api/playground/chat', {
+      const res = await fetch(`${API_BASE_URL}/api/playground/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

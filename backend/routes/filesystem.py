@@ -10,7 +10,7 @@ import string
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Body, APIRouter, Depends, HTTPException, Query
+from fastapi import Body, APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from auth import ProjectContext, require_permission
 from storage_provider import StorageProvider
 from pydantic import BaseModel
@@ -80,11 +80,81 @@ async def browse_folders(
             else ("" if target.parent == sp.root else target.parent.relative_to(sp.root).as_posix())
         )
 
+    files = []
+    try:
+        for entry in sorted(target.iterdir(), key=lambda e: e.name.lower()):
+            if entry.is_file() and not entry.name.startswith("."):
+                f_path = (
+                    str(entry)
+                    if sp.mode == "self_hosted"
+                    else entry.relative_to(sp.root).as_posix()
+                )
+                files.append({"name": entry.name, "path": f_path, "size": entry.stat().st_size})
+    except PermissionError:
+        pass
+
     return {
         "current_path": current_path,
         "parent_path": parent,
         "folders": folders,
+        "files": files,
     }
+
+
+MAX_UPLOAD_BYTES = int(os.getenv("MAX_UPLOAD_BYTES", str(25 * 1024 * 1024)))
+ALLOWED_UPLOAD_EXTS = {".pdf", ".csv", ".json", ".jsonl", ".txt", ".md", ".tsv", ".parquet"}
+
+
+@router.post("/upload")
+async def upload_project_file(
+    file: UploadFile = File(...),
+    folder: str = Form(default=""),
+    ctx: ProjectContext = Depends(require_permission("files:write")),
+):
+    sp = StorageProvider(ctx)
+    clean_folder = (folder or "").strip()
+    if sp.mode == "self_hosted":
+        if not clean_folder:
+            raise HTTPException(status_code=400, detail="Target folder is required in self-hosted mode")
+        dest_dir = Path(clean_folder).expanduser().resolve()
+    else:
+        dest_dir = sp.resolve_path(clean_folder or None)
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    raw_name = Path(file.filename or "upload.txt").name
+    safe_name = "".join(c if (c.isalnum() or c in "._- ") else "_" for c in raw_name).strip() or "upload.txt"
+    ext = Path(safe_name).suffix.lower()
+    if ext not in ALLOWED_UPLOAD_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{ext}'. Allowed: {', '.join(sorted(ALLOWED_UPLOAD_EXTS))}",
+        )
+
+    dest_file = (dest_dir / safe_name).resolve()
+    if sp.mode != "self_hosted" and sp.root not in dest_file.parents:
+        raise HTTPException(status_code=403, detail="Invalid upload path")
+
+    total = 0
+    try:
+        with dest_file.open("wb") as out:
+            while True:
+                chunk = await file.read(1024 * 256)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    out.close()
+                    dest_file.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"File exceeds maximum upload limit ({MAX_UPLOAD_BYTES // (1024 * 1024)} MB).",
+                    )
+                out.write(chunk)
+    finally:
+        await file.close()
+
+    rel_or_abs = str(dest_file) if sp.mode == "self_hosted" else dest_file.relative_to(sp.root).as_posix()
+    return {"name": safe_name, "path": rel_or_abs, "size": total}
 
 
 @router.post("/mkdir")

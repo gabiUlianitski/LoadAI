@@ -136,6 +136,38 @@ export default function AppLayout() {
           </Box>
         )}
         <List sx={{ px: 1, pt: 0.5, flex: 1, overflowY: 'auto' }}>
+          {projects.length === 0 && (
+            <Box sx={{ px: navCollapsed ? 0 : 0.5 }}>
+              {NAV_ITEMS.map((item) => {
+                const selected = location.pathname.startsWith(item.path);
+                return (
+                  <ListItemButton
+                    key={`default-${item.path}`}
+                    onClick={() => navigate(item.path)}
+                    sx={{
+                      borderRadius: 1.5,
+                      mb: 0.5,
+                      minHeight: 38,
+                      px: navCollapsed ? 1 : 1.5,
+                      justifyContent: navCollapsed ? 'center' : 'flex-start',
+                      background: selected ? dark.itemSelected : 'transparent',
+                      '&:hover': { bgcolor: selected ? undefined : dark.itemHover },
+                    }}
+                  >
+                    <ListItemIcon sx={{ minWidth: navCollapsed ? 0 : 30, color: selected ? '#fff' : dark.textMuted }}>
+                      {item.icon}
+                    </ListItemIcon>
+                    {!navCollapsed && (
+                      <ListItemText
+                        primary={t(item.labelKey)}
+                        slotProps={{ primary: { sx: { color: selected ? '#fff' : dark.text, fontSize: 13.5, fontWeight: selected ? 600 : 500 } } }}
+                      />
+                    )}
+                  </ListItemButton>
+                );
+              })}
+            </Box>
+          )}
           {projects.map((proj) => {
             const isProjActive = proj.id === (activeProj?.id || '');
             const isSnoozed = Boolean(snoozedProjects[proj.id]);
@@ -344,7 +376,7 @@ export default function AppLayout() {
         </Box>
 
         <Box component="main" dir={direction} sx={{ flex: 1, minHeight: 0, overflow: 'auto', bgcolor: '#f5f5f5' }}>
-          <Outlet key={`${activeProj?.id || 'default'}-${projectRefreshKey}`} />
+        <Outlet key={`${activeProj?.id || 'default'}-${projectRefreshKey}`} />
         </Box>
       </Box>
       <Snackbar
