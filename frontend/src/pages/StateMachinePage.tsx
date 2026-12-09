@@ -749,8 +749,6 @@ export default function StateMachinePage() {
   const executeNode = async (node: Node): Promise<void> => {
     const nodeType = node.data?.nodeType;
     const config = node.data?.config || {};
-    
-    console.log('Executing node:', node.id, nodeType, node.data?.label);
     setCurrentNodeId(node.id);
     
     switch (nodeType) {

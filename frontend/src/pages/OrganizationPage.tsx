@@ -1,6 +1,6 @@
 ﻿import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+  Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, FormControlLabel, IconButton, MenuItem, Paper, Select, Stack, Switch, Tab,
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField,
   Tooltip, Typography,
@@ -48,6 +48,7 @@ export default function OrganizationPage() {
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [catalog, setCatalog] = useState<CatalogGroup[]>([]);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   const [success, setSuccess] = useState('');
 
   // Add Member Dialog
@@ -205,7 +206,8 @@ export default function OrganizationPage() {
   };
 
   const loadAll = useCallback(async () => {
-    if (!activeOrgId) return;
+    if (!activeOrgId) { setLoading(false); return; }
+    setLoading(true);
     setError('');
     try {
       const [mRes, rRes, cRes] = await Promise.all([
@@ -218,6 +220,8 @@ export default function OrganizationPage() {
       if (cRes.ok) setCatalog((await cRes.json()).catalog || []);
     } catch (e: any) {
       setError(e.message || 'Failed to load organization details');
+    } finally {
+      setLoading(false);
     }
   }, [activeOrgId]);
 
@@ -363,6 +367,7 @@ export default function OrganizationPage() {
         <Chip icon={<AdminPanelSettings />} label={`Your Role: ${(activeOrg?.role || 'viewer').toUpperCase()}`} color="primary" variant="outlined" />
       </Box>
 
+      {loading && <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={28} /></Box>}
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {success && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>{success}</Alert>}
 

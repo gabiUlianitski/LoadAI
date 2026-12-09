@@ -245,7 +245,6 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
         // API returns { apis: [...] } or array directly
         const apis = data.apis || data;
         setAvailableApis(Array.isArray(apis) ? apis : []);
-        console.log('Loaded APIs:', apis?.length || 0);
       }
     } catch (err) {
       console.error('Failed to fetch APIs:', err);
@@ -2151,7 +2150,6 @@ export default function AdvancedWorkflowPage() {
         // API returns { flows: [...] }
         const flowsList = data.flows || data;
         setFlows(Array.isArray(flowsList) ? flowsList : []);
-        console.log('Loaded flows:', flowsList?.length || 0);
       }
     } catch (err) {
       console.error('Failed to fetch flows:', err);
@@ -2199,7 +2197,6 @@ export default function AdvancedWorkflowPage() {
       setSelectedFlow(flow);
     const p = (flow as any).properties || {};
     setWfProperties({ logging: { storage_target: p.logging?.storage_target || 'database', file_path: p.logging?.file_path || 'logs/workflow_executions.jsonl', retention_days: p.logging?.retention_days ?? 30, override_mode: p.logging?.override_mode || 'component', level: p.logging?.level || 'normal' } });
-      console.log('Loaded flow:', flow.flow_name, 'with', loadedEdges.length, 'edges and', normalizedVariables.length, 'variables');
       
       // Update node counter
       const maxId = loadedNodes.reduce((max, node) => {
@@ -2919,7 +2916,6 @@ export default function AdvancedWorkflowPage() {
         }
         
         const method = config.internal_api_method || 'GET';
-        console.log('Executing Internal API:', method, `${API_BASE_URL}${endpoint}`);
         
         const response = await fetch(`${API_BASE_URL}${endpoint}`, { method });
         
@@ -3008,8 +3004,6 @@ export default function AdvancedWorkflowPage() {
         }
         
         const body = config.body && ['POST', 'PUT', 'PATCH'].includes(method) ? config.body : undefined;
-        
-        console.log('Executing External API:', method, config.url);
         const response = await fetch(config.url, { method, headers, body });
         
         if (!response.ok) {
@@ -3056,8 +3050,6 @@ export default function AdvancedWorkflowPage() {
               let value: any = data;
               let fieldPath = mapping.field;
               
-              console.log('Processing mapping:', fieldPath, '-> data:', data);
-              
               // Handle array access - replace [] with [0] for first item
               fieldPath = fieldPath.replace(/\[\]/g, '[0]');
               
@@ -3091,8 +3083,6 @@ export default function AdvancedWorkflowPage() {
               setFlowVariables(prev => prev.map(v => 
                 v.name === mapping.variable ? { ...v, currentValue: finalValue } : v
               ));
-              
-              console.log(`Mapped ${mapping.field} -> ${mapping.variable}:`, finalValue);
             }
           });
         }
@@ -3561,8 +3551,43 @@ export default function AdvancedWorkflowPage() {
       return;
     }
     
-    // For now, just follow the first edge (TODO: handle conditions)
-    const nextEdge = outgoingEdges[0];
+    // Evaluate edge conditions against flow variables, falling back to first unconditioned edge
+    const evalCondition = (rawCond: unknown): boolean => {
+      const cond = String(rawCond ?? '').trim();
+      if (!cond) return false;
+      const resolveVal = (token: string): any => {
+        const clean = token.trim().replace(/^\{\{\s*|\s*\}\}$/g, '');
+        if ((clean.startsWith('"') && clean.endsWith('"')) || (clean.startsWith("'") && clean.endsWith("'"))) {
+          return clean.slice(1, -1);
+        }
+        if (clean === 'true') return true;
+        if (clean === 'false') return false;
+        if (!Number.isNaN(Number(clean)) && clean !== '') return Number(clean);
+        const found = variables.find(v => v.name === clean);
+        return found ? found.value : undefined;
+      };
+      const m = cond.match(/^(.+?)\s*(===|!==|==|!=|>=|<=|>|<|contains)\s*(.+)$/);
+      if (m) {
+        const left = resolveVal(m[1]);
+        const op = m[2];
+        const right = resolveVal(m[3]);
+        if (op === '==' || op === '===') return String(left) === String(right);
+        if (op === '!=' || op === '!==') return String(left) !== String(right);
+        if (op === 'contains') return String(left ?? '').includes(String(right ?? ''));
+        if (op === '>') return Number(left) > Number(right);
+        if (op === '<') return Number(left) < Number(right);
+        if (op === '>=') return Number(left) >= Number(right);
+        if (op === '<=') return Number(left) <= Number(right);
+      }
+      return Boolean(resolveVal(cond));
+    };
+
+    const matchedEdge = outgoingEdges.find((e: any) => {
+      const cond = e?.data?.condition ?? e?.condition ?? e?.label;
+      return cond ? evalCondition(cond) : false;
+    });
+    const fallbackEdge = outgoingEdges.find((e: any) => !(e?.data?.condition ?? e?.condition)) || outgoingEdges[0];
+    const nextEdge = matchedEdge || fallbackEdge;
     
     // Continue to next node
     await executeFlowFromNode(nextEdge.target);
@@ -3583,7 +3608,6 @@ export default function AdvancedWorkflowPage() {
   };
 
   const openConfigDialog = (nodeId: string) => {
-    console.log('Opening config for node:', nodeId);
     setConfigNodeId(nodeId);
     setConfigDialogOpen(true);
   };
