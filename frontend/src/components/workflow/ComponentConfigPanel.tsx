@@ -179,15 +179,15 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
   if (isApiRequest) {
     if (apiMode === 'Internal API') {
       visibleTabs = [
-        { id: 'type', label: 'סוג API' },
-        { id: 'internal', label: 'הגדרות API פנימי' },
+        { id: 'type', label: 'API type' },
+        { id: 'internal', label: 'Internal API settings' },
       ];
     } else {
       visibleTabs = [
-        { id: 'type', label: 'סוג API' },
-        { id: 'external_basic', label: 'בסיסי' },
-        { id: 'external_auth', label: 'אימות' },
-        { id: 'external_advanced', label: 'מתקדם' },
+        { id: 'type', label: 'API type' },
+        { id: 'external_basic', label: 'Basic' },
+        { id: 'external_auth', label: 'Auth' },
+        { id: 'external_advanced', label: 'Advanced' },
       ];
     }
   }
@@ -210,7 +210,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
         {/* API Selection */}
         <Box sx={{ mb: 3 }}>
           <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>
-            בחר API מהמערכת
+            Select API from the system
           </Typography>
           <FormControl fullWidth size="small">
             <Select
@@ -228,7 +228,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
               MenuProps={selectMenuProps}
             >
               <MenuItem value="" disabled>
-                {loadingApis ? 'טוען APIs...' : 'בחר API'}
+                {loadingApis ? 'Loading APIs...' : 'Select API'}
               </MenuItem>
               {availableApis.map((api) => (
                 <MenuItem key={api.api_key} value={api.api_key}>
@@ -268,11 +268,11 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
                 '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139, 92, 246, 0.1)' },
               }}
             >
-              {loadingFields ? 'טוען שדות...' : 'טען שדות מה-API'}
+              {loadingFields ? 'Loading fields...' : 'Load fields from API'}
             </Button>
             {apiFields.length > 0 && (
               <Chip 
-                label={`${apiFields.length} שדות נטענו`} 
+                label={`${apiFields.length} fields loaded`} 
                 size="small" 
                 color="success"
                 sx={{ ml: 1 }}
@@ -284,7 +284,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
         {/* Output Variable */}
         <Box sx={{ mb: 3 }}>
           <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>
-            שמור תוצאות במשתנה
+            Save results to variable
           </Typography>
           <TextField
             fullWidth
@@ -299,7 +299,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
         {/* Field Mappings */}
         <Box sx={{ mb: 2 }}>
           <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 1, fontWeight: 500 }}>
-            מיפוי תוצאות למשתנים
+            Map results to variables
           </Typography>
           
           {(config.output_mappings || []).map((mapping: any, index: number) => (
@@ -320,7 +320,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
                   }}
                   MenuProps={selectMenuProps}
                 >
-                  <MenuItem value="" disabled>שדה מה-API</MenuItem>
+                  <MenuItem value="" disabled>Field from API</MenuItem>
                   {apiFields.map(field => (
                     <MenuItem key={field} value={field}>{field}</MenuItem>
                   ))}
@@ -332,7 +332,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
               <TextField
                 size="small"
                 value={mapping.variable || ''}
-                placeholder="משתנה"
+                placeholder="Variable"
                 onChange={(e) => {
                   const updated = [...(config.output_mappings || [])];
                   updated[index] = { ...updated[index], variable: e.target.value };
@@ -363,7 +363,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
             }}
             sx={{ color: '#6366f1', textTransform: 'none' }}
           >
-            הוסף מיפוי
+            Add mapping
           </Button>
         </Box>
       </Box>
@@ -693,7 +693,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
             '&:hover': { background: 'linear-gradient(135deg, #5558e8, #7c4fe0)' },
           }}
         >
-          שמור
+          Save
         </Button>
         <Button 
           variant="outlined" 
@@ -707,7 +707,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
             '&:hover': { borderColor: '#6a6a8a', bgcolor: 'rgba(100, 100, 140, 0.1)' },
           }}
         >
-          ביטול
+          Cancel
         </Button>
       </Box>
     </Paper>

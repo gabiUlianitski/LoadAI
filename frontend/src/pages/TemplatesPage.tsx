@@ -71,9 +71,9 @@ interface ValueOption {
 }
 
 const TEMPLATE_TYPES = [
-  { value: 'api_based', label: 'מבוסס API', icon: <Api />, color: '#9c27b0' },
-  { value: 'value_based', label: 'מבוסס ערכים', icon: <ListIcon />, color: '#2196f3' },
-  { value: 'function_based', label: 'מבוסס פונקציה', icon: <Code />, color: '#4caf50' },
+  { value: 'api_based', label: 'API-based', icon: <Api />, color: '#9c27b0' },
+  { value: 'value_based', label: 'Value-based', icon: <ListIcon />, color: '#2196f3' },
+  { value: 'function_based', label: 'Function-based', icon: <Code />, color: '#4caf50' },
 ];
 
 // Link template interface
@@ -217,7 +217,7 @@ export default function TemplatesPage() {
   };
 
   const handleDelete = async (id: number) => {
-    if (!await confirmDialog('האם למחוק את התבנית?')) return;
+    if (!await confirmDialog('Delete the template?')) return;
     
     try {
       const response = await fetch(`${API_BASE_URL}/state-templates/${id}`, {
@@ -237,7 +237,7 @@ export default function TemplatesPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: `${template.name} (עותק)`,
+          name: `${template.name} (copy)`,
           description: template.description,
           template_type: template.type,
           config: template.config,
@@ -398,7 +398,7 @@ export default function TemplatesPage() {
     }
     
     // Build template
-    let template = `נמצאו {{${arrayField}.length}} תוצאות:\n\n`;
+    let template = `Found {{${arrayField}.length}} results:\n\n`;
     template += `{{#each ${arrayField}}}\n`;
     template += `📍 `;
     
@@ -412,7 +412,7 @@ export default function TemplatesPage() {
       template += ` | ₪{{price}}`;
     }
     if (selectedFields.includes('rooms')) {
-      template += ` | {{rooms}} חדרים`;
+      template += ` | {{rooms}} rooms`;
     }
     template += `\n`;
     template += `{{/each}}`;
@@ -455,10 +455,10 @@ export default function TemplatesPage() {
   return (
     <Box sx={{ p: 3, direction: uiDirection }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
-        <Typography variant="h4">תבניות רכיבים</Typography>
+        <Typography variant="h4">Component templates</Typography>
         <Box sx={{ display: 'flex', gap: 1 }}>
           <Button startIcon={<Refresh />} onClick={fetchTemplates}>
-            רענן
+            Refresh
           </Button>
           <Button 
             variant="contained" 
@@ -468,7 +468,7 @@ export default function TemplatesPage() {
               setDialogOpen(true);
             }}
           >
-            תבנית חדשה
+            New template
           </Button>
         </Box>
       </Box>
@@ -477,7 +477,7 @@ export default function TemplatesPage() {
       <Paper sx={{ p: 2, mb: 3 }}>
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
           <Chip 
-            label="הכל" 
+            label="All" 
             onClick={() => setFilterType('all')}
             color={filterType === 'all' ? 'primary' : 'default'}
           />
@@ -541,7 +541,7 @@ export default function TemplatesPage() {
                     )}
                     {template.type === 'value_based' && template.config?.options?.length > 0 && (
                       <Chip 
-                        label={`${template.config.options.length} אפשרויות`} 
+                        label={`${template.config.options.length} options`} 
                         size="small" 
                         variant="outlined"
                       />
@@ -556,7 +556,7 @@ export default function TemplatesPage() {
                     )}
                     {template.config?.output_mappings?.length > 0 && (
                       <Chip 
-                        label={`${template.config.output_mappings.length} מיפויים`} 
+                        label={`${template.config.output_mappings.length} mappings`} 
                         size="small" 
                         color="success"
                         variant="outlined"
@@ -565,20 +565,20 @@ export default function TemplatesPage() {
                   </Box>
                   
                   {!template.is_active && (
-                    <Chip label="לא פעיל" size="small" color="warning" sx={{ mt: 1 }} />
+                    <Chip label="Inactive" size="small" color="warning" sx={{ mt: 1 }} />
                   )}
                 </CardContent>
                 
                 <Divider />
                 
                 <CardActions sx={{ justifyContent: 'flex-end' }}>
-                  <IconButton size="small" onClick={() => handleDuplicate(template)} title="שכפל">
+                  <IconButton size="small" onClick={() => handleDuplicate(template)} title="Duplicate">
                     <ContentCopy fontSize="small" />
                   </IconButton>
-                  <IconButton size="small" onClick={() => openEditDialog(template)} title="ערוך">
+                  <IconButton size="small" onClick={() => openEditDialog(template)} title="Edit">
                     <Edit fontSize="small" />
                   </IconButton>
-                  <IconButton size="small" color="error" onClick={() => handleDelete(template.id)} title="מחק">
+                  <IconButton size="small" color="error" onClick={() => handleDelete(template.id)} title="Delete">
                     <Delete fontSize="small" />
                   </IconButton>
                 </CardActions>
@@ -591,7 +591,7 @@ export default function TemplatesPage() {
           <Grid size={{ xs: 12 }}>
             <Paper sx={{ p: 4, textAlign: 'center' }}>
               <Typography color="text.secondary">
-                {loading ? 'טוען...' : 'אין תבניות עדיין'}
+                {loading ? 'Loading...' : 'No templates yet'}
               </Typography>
             </Paper>
           </Grid>
@@ -601,7 +601,7 @@ export default function TemplatesPage() {
       {/* Edit/Create Dialog */}
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="lg" fullWidth>
         <DialogTitle>
-          {editingTemplate ? `עריכת תבנית: ${editingTemplate.name}` : 'תבנית חדשה'}
+          {editingTemplate ? `Edit template: ${editingTemplate.name}` : 'New template'}
         </DialogTitle>
         <DialogContent>
           <Grid container spacing={2} sx={{ mt: 1 }}>
@@ -609,17 +609,17 @@ export default function TemplatesPage() {
             <Grid size={{ xs: 12, md: 6 }}>
               <TextField
                 fullWidth
-                label="שם התבנית"
+                label="Template name"
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
               />
             </Grid>
             <Grid size={{ xs: 12, md: 6 }}>
               <FormControl fullWidth>
-                <InputLabel>סוג תבנית</InputLabel>
+                <InputLabel>Template type</InputLabel>
                 <Select
                   value={formData.type}
-                  label="סוג תבנית"
+                  label="Template type"
                   onChange={(e) => {
                     setFormData({ ...formData, type: e.target.value });
                     setApiFields([]);
@@ -641,7 +641,7 @@ export default function TemplatesPage() {
                 fullWidth
                 multiline
                 rows={2}
-                label="תיאור"
+                label="Description"
                 value={formData.description}
                 onChange={(e) => setFormData({ ...formData, description: e.target.value })}
               />
@@ -656,15 +656,15 @@ export default function TemplatesPage() {
               <>
                 <Grid size={{ xs: 12 }}>
                   <Alert severity="info" sx={{ mb: 2 }}>
-                    תבנית מבוססת API מריצה קריאה ומציגה את התוצאות לפי התבנית שתגדיר
+                    An API-based template runs a call and displays the results according to the template you define
                   </Alert>
                 </Grid>
                 <Grid size={{ xs: 12, md: 6 }}>
                   <FormControl fullWidth>
-                    <InputLabel>בחר API</InputLabel>
+                    <InputLabel>Select API</InputLabel>
                     <Select
                       value={formData.config.api_key}
-                      label="בחר API"
+                      label="Select API"
                       onChange={(e) => {
                         setFormData({
                           ...formData,
@@ -688,7 +688,7 @@ export default function TemplatesPage() {
                     disabled={!formData.config.api_key || loadingFields}
                     startIcon={loadingFields ? <CircularProgress size={16} /> : <Refresh />}
                   >
-                    טען שדות מה-API
+                    Load fields from API
                   </Button>
                 </Grid>
 
@@ -788,7 +788,7 @@ export default function TemplatesPage() {
                           <Button
                             size="small"
                             startIcon={<span>❓</span>}
-                            onClick={() => insertPattern('\n{{#if CONDITION}}\n  כן\n{{else}}\n  לא\n{{/if}}')}
+                            onClick={() => insertPattern('\n{{#if CONDITION}}\n  Yes\n{{else}}\n  No\n{{/if}}')}
                             sx={{
                               justifyContent: 'flex-start',
                               bgcolor: '#f59e0b',
@@ -938,8 +938,8 @@ export default function TemplatesPage() {
                                 display_template: e.target.value,
                               },
                             })}
-                            placeholder={`דוגמה:
-נמצאו {{ARRAY.length}} תוצאות:
+                            placeholder={`Example:
+Found {{ARRAY.length}} results:
 
 {{#each ARRAY}}
 • {{field1}} - {{field2}}
@@ -974,7 +974,7 @@ export default function TemplatesPage() {
                         <Paper sx={{ p: 2, bgcolor: 'white', whiteSpace: 'pre-wrap', fontFamily: 'inherit' }}>
                           {(() => {
                             // Generate preview with sample data
-                            let preview = formData.config.display_template || 'אין תבנית';
+                            let preview = formData.config.display_template || 'No template';
                             
                             // Replace {{ARRAY.length}} with sample number
                             preview = preview.replace(/\{\{(\w+)\.length\}\}/g, '5');
@@ -999,7 +999,7 @@ export default function TemplatesPage() {
                             preview = preview.replace(/\{\{#if[^}]*\}\}([\s\S]*?)\{\{else\}\}[\s\S]*?\{\{\/if\}\}/g, '$1');
                             preview = preview.replace(/\{\{#if[^}]*\}\}([\s\S]*?)\{\{\/if\}\}/g, '$1');
                             
-                            return preview || 'התבנית ריקה';
+                            return preview || 'The template is empty';
                           })()}
                         </Paper>
                       </Box>
@@ -1007,7 +1007,7 @@ export default function TemplatesPage() {
                   </Paper>
                   
                   <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, display: 'block' }}>
-                    💡 החלף ARRAY, FIELD, CONDITION בשמות האמיתיים מהשדות משמאל
+                    💡 Replace ARRAY, FIELD, CONDITION with the real names from the fields on the left
                   </Typography>
                   
                   {/* Link Templates Menu */}
@@ -1017,7 +1017,7 @@ export default function TemplatesPage() {
                     onClose={() => setLinkMenuAnchor(null)}
                   >
                     <MenuItem disabled>
-                      <Typography variant="caption" fontWeight="bold">בחר סוג לינק:</Typography>
+                      <Typography variant="caption" fontWeight="bold">Select link type:</Typography>
                     </MenuItem>
                     <Divider />
                     {linkTemplates.map((linkTpl) => (
@@ -1059,12 +1059,12 @@ export default function TemplatesPage() {
                 <Grid size={{ xs: 12, md: 4 }}>
                   <Paper sx={{ p: 2, bgcolor: 'grey.50', maxHeight: 350, overflow: 'auto' }}>
                     <Typography variant="subtitle2" gutterBottom>
-                      שדות זמינים מה-API:
+                      Available fields from API:
                     </Typography>
                     {loadingFields && <CircularProgress size={20} />}
                     {!loadingFields && apiFields.length === 0 && (
                       <Typography variant="body2" color="text.secondary">
-                        בחר API וטען שדות
+                        Select API and load fields
                       </Typography>
                     )}
                     
@@ -1072,7 +1072,7 @@ export default function TemplatesPage() {
                     {apiFields.some(f => f.includes('[]')) && (
                       <>
                         <Typography variant="caption" color="primary" sx={{ display: 'block', mt: 1, fontWeight: 'bold' }}>
-                          📋 שדות פריט (בתוך לולאה):
+                          📋 Item fields (inside the loop):
                         </Typography>
                         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
                           {apiFields
@@ -1093,7 +1093,7 @@ export default function TemplatesPage() {
                         </Box>
                         
                         <Typography variant="caption" color="secondary" sx={{ display: 'block', mt: 1.5, fontWeight: 'bold' }}>
-                          📦 שם המערך (ללולאה):
+                          📦 Array name (for the loop):
                         </Typography>
                         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
                           {apiFields
@@ -1118,7 +1118,7 @@ export default function TemplatesPage() {
                     {apiFields.some(f => !f.includes('[]')) && (
                       <>
                         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5, fontWeight: 'bold' }}>
-                          🔤 שדות פשוטים:
+                          🔤 Simple fields:
                         </Typography>
                         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
                           {apiFields
@@ -1145,37 +1145,37 @@ export default function TemplatesPage() {
               <>
                 <Grid size={{ xs: 12 }}>
                   <Alert severity="info" sx={{ mb: 2 }}>
-                    תבנית מבוססת ערכים מציגה רשימת אפשרויות לבחירה
+                    A value-based template shows a list of options to choose from
                   </Alert>
                 </Grid>
                 
                 <Grid size={{ xs: 12, md: 6 }}>
                   <TextField
                     fullWidth
-                    label="הודעה/שאלה להציג"
+                    label="Message/question to display"
                     value={formData.config.prompt}
                     onChange={(e) => setFormData({
                       ...formData,
                       config: { ...formData.config, prompt: e.target.value },
                     })}
-                    placeholder="לדוגמה: באיזו עיר אתה מחפש?"
+                    placeholder="For example: Which city are you looking in?"
                   />
                 </Grid>
                 
                 <Grid size={{ xs: 12, md: 3 }}>
                   <FormControl fullWidth>
-                    <InputLabel>סוג תצוגה</InputLabel>
+                    <InputLabel>Display type</InputLabel>
                     <Select
                       value={formData.config.display_type || 'buttons'}
                       onChange={(e) => setFormData({
                         ...formData,
                         config: { ...formData.config, display_type: e.target.value },
                       })}
-                      label="סוג תצוגה"
+                      label="Display type"
                     >
-                      <MenuItem value="buttons">🔘 כפתורים</MenuItem>
-                      <MenuItem value="dropdown">📋 רשימה נפתחת</MenuItem>
-                      <MenuItem value="date">📅 בחירת תאריך</MenuItem>
+                      <MenuItem value="buttons">🔘 Buttons</MenuItem>
+                      <MenuItem value="dropdown">📋 Dropdown list</MenuItem>
+                      <MenuItem value="date">📅 Date picker</MenuItem>
                     </Select>
                   </FormControl>
                 </Grid>
@@ -1185,13 +1185,13 @@ export default function TemplatesPage() {
                 {(formData.config.display_type || 'buttons') !== 'date' && (
                 <Grid size={{ xs: 12 }}>
                   <Typography variant="subtitle2" gutterBottom sx={{ mt: 2 }}>
-                    אפשרויות לבחירה:
+                    Options to choose from:
                   </Typography>
                   <Table size="small">
                     <TableHead>
                       <TableRow>
-                        <TableCell>תווית (מה שמוצג)</TableCell>
-                        <TableCell>ערך (מה שנשמר)</TableCell>
+                        <TableCell>Label (what is displayed)</TableCell>
+                        <TableCell>Value (what is saved)</TableCell>
                         <TableCell width={50}></TableCell>
                       </TableRow>
                     </TableHead>
@@ -1212,7 +1212,7 @@ export default function TemplatesPage() {
                           <TextField
                             size="small"
                             fullWidth
-                            placeholder="תווית"
+                            placeholder="Label"
                             value={newOption.label}
                             onChange={(e) => setNewOption({ ...newOption, label: e.target.value })}
                           />
@@ -1221,7 +1221,7 @@ export default function TemplatesPage() {
                           <TextField
                             size="small"
                             fullWidth
-                            placeholder="ערך"
+                            placeholder="Value"
                             value={newOption.value}
                             onChange={(e) => setNewOption({ ...newOption, value: e.target.value })}
                           />
@@ -1246,7 +1246,7 @@ export default function TemplatesPage() {
                 {formData.config.display_type === 'date' && (
                   <Grid size={{ xs: 12 }}>
                     <Alert severity="info" sx={{ mt: 2 }}>
-                      📅 בחירת תאריך תציג ללקוח יומן לבחירת תאריך. התאריך שייבחר יישמר במשתנה שהגדרת.
+                      📅 The date picker shows the user a calendar to choose a date. The selected date will be saved to the variable you defined.
                     </Alert>
                   </Grid>
                 )}
@@ -1258,12 +1258,12 @@ export default function TemplatesPage() {
               <>
                 <Grid size={{ xs: 12 }}>
                   <Alert severity="info" sx={{ mb: 2 }}>
-                    תבנית מבוססת פונקציה מאפשרת לכתוב קוד JavaScript מותאם אישית
+                    A function-based template lets you write custom JavaScript code
                   </Alert>
                 </Grid>
                 <Grid size={{ xs: 12 }}>
                   <Typography variant="subtitle2" gutterBottom>
-                    קוד JavaScript:
+                    Code JavaScript:
                   </Typography>
                   <TextField
                     fullWidth
@@ -1274,13 +1274,13 @@ export default function TemplatesPage() {
                       ...formData,
                       config: { ...formData.config, js_code: e.target.value },
                     })}
-                    placeholder={`// הפונקציה מקבלת את הנתונים ומחזירה HTML או טקסט
-// context מכיל: variables, user_input, api_results
+                    placeholder={`// The function receives the data and returns HTML or text
+// context contains: variables, user_input, api_results
 
 function render(context) {
   const { variables, user_input } = context;
   
-  // דוגמה: בניית רשימה
+  // Example: Building a list
   let html = '<ul>';
   for (const item of context.api_results || []) {
     html += '<li>' + item.title + '</li>';
@@ -1300,15 +1300,15 @@ function render(context) {
                 <Grid size={{ xs: 12 }}>
                   <Paper sx={{ p: 2, bgcolor: 'grey.900', color: 'grey.100' }}>
                     <Typography variant="subtitle2" gutterBottom>
-                      משתנים זמינים:
+                      Available variables:
                     </Typography>
                     <Typography variant="body2" component="pre" sx={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>
 {`context = {
-  variables: {},    // משתני הזרימה
-  user_input: "",   // הקלט האחרון מהמשתמש
-  api_results: [],  // תוצאות API אחרונות
-  flow_id: 1,       // מזהה הזרימה
-  node_id: "",      // מזהה הרכיב הנוכחי
+  variables: {},    // Flow variables
+  user_input: "",   // Last input from the user
+  api_results: [],  // Latest API results
+  flow_id: 1,       // Flow ID
+  node_id: "",      // Current component ID
 }`}
                     </Typography>
                   </Paper>
@@ -1320,10 +1320,10 @@ function render(context) {
             <Grid size={{ xs: 12 }}>
               <Divider sx={{ my: 2 }} />
               <Typography variant="h6" gutterBottom sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                📤 מיפוי תוצאות למשתנים
+                📤 Map results to variables
               </Typography>
               <Alert severity="info" sx={{ mb: 2 }}>
-                הגדר לאילו משתנים בתרשים יוכנסו התוצאות של התבנית
+                Define which flow variables will receive the template results
               </Alert>
             </Grid>
 
@@ -1333,14 +1333,14 @@ function render(context) {
             {formData.type === 'api_based' && (
               <Grid size={{ xs: 12 }}>
                 <Typography variant="subtitle2" gutterBottom>
-                  מיפוי שדות מה-API למשתנים:
+                  Map API fields to variables:
                 </Typography>
                 <Table size="small">
                   <TableHead>
                     <TableRow>
-                      <TableCell>שדה מה-API</TableCell>
+                      <TableCell>Field from API</TableCell>
                       <TableCell>→</TableCell>
-                      <TableCell>משתנה בתרשים</TableCell>
+                      <TableCell>Flow variable</TableCell>
                       <TableCell width={50}></TableCell>
                     </TableRow>
                   </TableHead>
@@ -1365,7 +1365,7 @@ function render(context) {
                             displayEmpty
                             onChange={(e) => setNewMapping({ ...newMapping, field: e.target.value })}
                           >
-                            <MenuItem value="" disabled>בחר שדה</MenuItem>
+                            <MenuItem value="" disabled>Select field</MenuItem>
                             {apiFields.map((field) => (
                               <MenuItem key={field} value={field}>{field}</MenuItem>
                             ))}
@@ -1377,7 +1377,7 @@ function render(context) {
                         <TextField
                           size="small"
                           fullWidth
-                          placeholder="שם משתנה"
+                          placeholder="Variable name"
                           value={newMapping.variable}
                           onChange={(e) => setNewMapping({ ...newMapping, variable: e.target.value })}
                         />
@@ -1397,7 +1397,7 @@ function render(context) {
                 </Table>
                 {apiFields.length === 0 && (
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
-                    טען שדות מה-API כדי לראות את האפשרויות
+                    Load fields from the API to see the options
                   </Typography>
                 )}
               </Grid>
@@ -1408,23 +1408,23 @@ function render(context) {
               <Grid size={{ xs: 12 }}>
                 <TextField
                   fullWidth
-                  label="שם המשתנה לשמירת התוצאה"
+                  label="Variable name to store the result"
                   value={formData.config.output_variable}
                   onChange={(e) => setFormData({
                     ...formData,
                     config: { ...formData.config, output_variable: e.target.value },
                   })}
-                  placeholder="לדוגמה: function_result"
-                  helperText="התוצאה שהפונקציה מחזירה תישמר במשתנה זה"
+                  placeholder="For example: function_result"
+                  helperText="The result returned by the function will be stored in this variable"
                 />
               </Grid>
             )}
           </Grid>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setDialogOpen(false)}>ביטול</Button>
+          <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
           <Button variant="contained" onClick={handleSave} startIcon={<Save />}>
-            שמור
+            Save
           </Button>
         </DialogActions>
       </Dialog>

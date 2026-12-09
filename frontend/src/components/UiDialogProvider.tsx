@@ -48,11 +48,11 @@ export function UiDialogProvider() {
       const autoSeverity: ToastSeverity =
         severity !== 'info'
           ? severity
-          : lower.includes('success') || lower.includes('saved') || lower.includes('נשמר')
+          : lower.includes('success') || lower.includes('saved')
           ? 'success'
-          : lower.includes('fail') || lower.includes('error') || lower.includes('שגיאה')
+          : lower.includes('fail') || lower.includes('error') || lower.includes('Error')
           ? 'error'
-          : lower.includes('please') || lower.includes('select') || lower.includes('אין') || lower.includes('נא')
+          : lower.includes('please') || lower.includes('select')
           ? 'warning'
           : 'info';
       const isHe = document.documentElement.lang === 'he'; setToast({ message: isHe ? message : translateHebrew(message), severity: autoSeverity });

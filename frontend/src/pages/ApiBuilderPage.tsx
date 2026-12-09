@@ -191,7 +191,7 @@ export default function ApiBuilderPage() {
   };
 
   const handleDelete = async (apiKey: string) => {
-    if (!await confirmDialog(`האם למחוק את ה-API "${apiKey}"?`)) return;
+    if (!await confirmDialog(`Delete the API "${apiKey}"?`)) return;
     
     try {
       const response = await fetch(`${API_BASE_URL}/custom-apis/${apiKey}`, {
@@ -337,10 +337,10 @@ export default function ApiBuilderPage() {
     return (
     <Box sx={{ p: 3, direction: uiDirection }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3 }}>
-        <Typography variant="h4">בונה API</Typography>
+        <Typography variant="h4">API Builder</Typography>
         <Box sx={{ display: 'flex', gap: 1 }}>
           <Button startIcon={<Refresh />} onClick={fetchApis}>
-            רענן
+            Refresh
           </Button>
         <Button
           variant="contained"
@@ -350,7 +350,7 @@ export default function ApiBuilderPage() {
               setDialogOpen(true);
             }}
         >
-            הוסף API
+            Add API
         </Button>
         </Box>
       </Box>
@@ -359,7 +359,7 @@ export default function ApiBuilderPage() {
       <Paper sx={{ p: 2, mb: 3 }}>
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
               <Chip 
-            label="הכל" 
+            label="All" 
             onClick={() => setSelectedGroup('all')}
             color={selectedGroup === 'all' ? 'primary' : 'default'}
           />
@@ -379,11 +379,11 @@ export default function ApiBuilderPage() {
         <Table>
           <TableHead>
             <TableRow sx={{ bgcolor: 'grey.100' }}>
-              <TableCell>שם</TableCell>
+              <TableCell>Name</TableCell>
               <TableCell>Method</TableCell>
               <TableCell>Endpoint</TableCell>
-              <TableCell>קבוצה</TableCell>
-              <TableCell>פעולות</TableCell>
+              <TableCell>Group</TableCell>
+              <TableCell>Actions</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -405,19 +405,19 @@ export default function ApiBuilderPage() {
                 <TableCell sx={{ fontFamily: 'monospace' }}>{api.endpoint}</TableCell>
                 <TableCell>{api.api_group}</TableCell>
                 <TableCell>
-                  <IconButton size="small" onClick={() => handleTest(api)} title="בדוק">
+                  <IconButton size="small" onClick={() => handleTest(api)} title="Test">
                     <PlayArrow fontSize="small" />
                   </IconButton>
-                  <IconButton size="small" onClick={() => openEditDialog(api)} title="ערוך">
+                  <IconButton size="small" onClick={() => openEditDialog(api)} title="Edit">
                     <Edit fontSize="small" />
                   </IconButton>
-                  <IconButton size="small" color="error" onClick={() => handleDelete(api.api_key)} title="מחק">
+                  <IconButton size="small" color="error" onClick={() => handleDelete(api.api_key)} title="Delete">
                     <Delete fontSize="small" />
                   </IconButton>
                   <IconButton 
                                 size="small"
                     onClick={() => handleCopyApiCall(api)}
-                    title="העתק מפתח"
+                    title="Copy key"
                   >
                     <ContentCopy fontSize="small" />
                   </IconButton>
@@ -431,12 +431,12 @@ export default function ApiBuilderPage() {
       {/* Test Result */}
       {testResult && (
         <Paper sx={{ p: 2, mt: 3, bgcolor: 'grey.900', color: 'grey.100' }}>
-          <Typography variant="subtitle2" gutterBottom>תוצאת בדיקה:</Typography>
+          <Typography variant="subtitle2" gutterBottom>Test result:</Typography>
           <pre style={{ overflow: 'auto', maxHeight: 300, fontSize: 12 }}>
             {testResult}
           </pre>
           <Button size="small" onClick={() => setTestResult('')} sx={{ mt: 1, color: 'white' }}>
-            סגור
+            Close
                             </Button>
           </Paper>
       )}
@@ -444,15 +444,15 @@ export default function ApiBuilderPage() {
       {/* Edit/Create Dialog */}
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="lg" fullWidth>
         <DialogTitle sx={{ pb: 0 }}>
-          {editingApi ? `עריכת API: ${editingApi.display_name}` : 'הוספת API חדש'}
+          {editingApi ? `Edit API: ${editingApi.display_name}` : 'Add new API'}
         </DialogTitle>
         
         {editingApi && (
           <Box sx={{ borderBottom: 1, borderColor: 'divider', px: 3 }}>
             <Tabs value={dialogTab} onChange={handleDialogTabChange}>
-              <Tab icon={<Edit />} iconPosition="start" label="הגדרות" />
-              <Tab icon={<Code />} iconPosition="start" label="קוד" />
-              <Tab icon={<Terminal />} iconPosition="start" label="בדיקה" />
+              <Tab icon={<Edit />} iconPosition="start" label="Settings" />
+              <Tab icon={<Code />} iconPosition="start" label="Code" />
+              <Tab icon={<Terminal />} iconPosition="start" label="Test" />
           </Tabs>
         </Box>
         )}
@@ -464,7 +464,7 @@ export default function ApiBuilderPage() {
               <Grid size={{ xs: 12, md: 6 }}>
                 <TextField
                   fullWidth
-                  label="מפתח API"
+                  label="API key"
                   value={formData.api_key}
                   onChange={(e) => setFormData({ ...formData, api_key: e.target.value })}
                   disabled={!!editingApi}
@@ -473,7 +473,7 @@ export default function ApiBuilderPage() {
               <Grid size={{ xs: 12, md: 6 }}>
                 <TextField
                   fullWidth
-                  label="שם תצוגה"
+                  label="Display name"
                   value={formData.display_name}
                   onChange={(e) => setFormData({ ...formData, display_name: e.target.value })}
                 />
@@ -505,7 +505,7 @@ export default function ApiBuilderPage() {
               <Grid size={{ xs: 12, md: 6 }}>
                 <TextField
                   fullWidth
-                  label="קבוצה"
+                  label="Group"
                   value={formData.api_group}
                   onChange={(e) => setFormData({ ...formData, api_group: e.target.value })}
                 />
@@ -515,7 +515,7 @@ export default function ApiBuilderPage() {
                   fullWidth
                   multiline
                   rows={3}
-                  label="תיאור"
+                  label="Description"
                   value={formData.description}
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
                 />
@@ -542,7 +542,7 @@ export default function ApiBuilderPage() {
                     <IconButton 
                           size="small"
                       onClick={() => navigator.clipboard.writeText(sourceCode)}
-                      title="העתק קוד"
+                      title="Copy code"
                     >
                       <ContentCopy fontSize="small" />
                         </IconButton>
@@ -567,7 +567,7 @@ export default function ApiBuilderPage() {
                   onClick={() => editingApi && fetchSourceCode(editingApi.api_key)}
                   sx={{ mt: 2 }}
                 >
-                  רענן קוד
+                  Refresh code
                 </Button>
             </Box>
           )}
@@ -680,7 +680,7 @@ export default function ApiBuilderPage() {
                   onClick={executeTest}
                   disabled={loadingTest || !testUrl}
                 >
-                  הרץ בקשה
+                  Send request
           </Button>
               </Box>
               
@@ -688,7 +688,7 @@ export default function ApiBuilderPage() {
               {testResponse && (
                 <Box>
                   <Typography variant="subtitle2" gutterBottom>
-                    תוצאה:
+                    Result:
                 </Typography>
                   <Paper 
                     sx={{ 
@@ -711,10 +711,10 @@ export default function ApiBuilderPage() {
             </DialogContent>
             
             <DialogActions>
-          <Button onClick={() => setDialogOpen(false)}>ביטול</Button>
+          <Button onClick={() => setDialogOpen(false)}>Cancel</Button>
           {dialogTab === 0 && (
             <Button variant="contained" onClick={handleSave} startIcon={<Save />}>
-              שמור
+              Save
               </Button>
           )}
         </DialogActions>

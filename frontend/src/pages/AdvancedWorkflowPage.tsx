@@ -427,7 +427,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
   // Test external API and extract response fields
   const testExternalApi = async () => {
     if (!config.url) {
-      setExternalApiError('יש להזין URL');
+      setExternalApiError('URL is required');
       return;
     }
     
@@ -491,7 +491,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
       
     } catch (err: any) {
       console.error('Failed to test external API:', err);
-      setExternalApiError(err.message || 'שגיאה בבדיקת ה-API');
+      setExternalApiError(err.message || 'API check error');
       setExternalApiFields([]);
     } finally {
       setLoadingExternalFields(false);
@@ -660,7 +660,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
                   }}
                 >
                   <MenuItem value="" disabled>
-                    <em style={{ color: '#8080a0' }}>{loadingApis ? 'טוען APIs...' : 'בחר API...'}</em>
+                    <em style={{ color: '#8080a0' }}>{loadingApis ? 'Loading APIs...' : 'Select API...'}</em>
                   </MenuItem>
                   {(availableApis || []).map((api) => (
                     <MenuItem key={api.api_key} value={api.api_key}>
@@ -691,7 +691,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
                     <CircularProgress size={16} sx={{ color: '#8b5cf6' }} />
                   ) : apiFields.length > 0 && (
                     <Chip 
-                      label={`${apiFields.length} שדות`} 
+                      label={`${apiFields.length} fields`} 
                       size="small" 
                       color="success"
                       sx={{ fontSize: 10, height: 22 }}
@@ -780,7 +780,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
                         }}
                       >
                         <MenuItem value="" disabled>
-                          <em style={{ color: '#8080a0' }}>בחר משתנה...</em>
+                          <em style={{ color: '#8080a0' }}>Select variable...</em>
                         </MenuItem>
                         {flowVariables.map((v) => (
                           <MenuItem key={v.name} value={v.name}>
@@ -992,12 +992,12 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
                       '&:disabled': { bgcolor: '#4a4a6a' },
                     }}
                   >
-                    {loadingExternalFields ? 'בודק...' : 'טען שדות מה-API'}
+                    {loadingExternalFields ? 'Checking...' : 'Load fields from API'}
                   </Button>
                   
                   {externalApiFields.length > 0 && (
                     <Chip 
-                      label={`${externalApiFields.length} שדות נמצאו`} 
+                      label={`${externalApiFields.length} fields found`} 
                       size="small" 
                       color="success"
                       sx={{ fontSize: 11 }}
@@ -1016,7 +1016,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
                 {!config.url && (
                   <Box sx={{ p: 1.5, bgcolor: '#252540', borderRadius: 1, border: '1px solid #3a3a5a', mb: 2 }}>
                     <Typography sx={{ fontSize: 12, color: '#f59e0b' }}>
-                      💡 הגדר URL בטאב Basic לפני טעינת השדות
+                      💡 Set the URL in the Basic tab before loading the fields
                     </Typography>
                   </Box>
                 )}
@@ -1102,10 +1102,10 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
             {node.type === 'template' && node.config?.template_type === 'value_based' && (
               <Box sx={{ mb: 3, p: 2, bgcolor: '#252540', borderRadius: 2, border: '1px solid #3d3d54' }}>
                 <Typography sx={{ fontSize: 14, fontWeight: 600, mb: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
-                  📋 הגדרות Template
+                  📋 Template settings
                 </Typography>
                 <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 1, fontWeight: 500 }}>
-                  משתנה לשמירת התשובה
+                  Variable to store the response
                 </Typography>
                 <FormControl fullWidth size="small">
                   <Select
@@ -1115,7 +1115,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
                     displayEmpty
                     MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
                   >
-                    <MenuItem value="" sx={{ color: '#7070a0' }}>-- בחר משתנה --</MenuItem>
+                    <MenuItem value="" sx={{ color: '#7070a0' }}>-- Select variable --</MenuItem>
                     {(flowVariables || []).map((v) => (
                       <MenuItem key={v.name} value={v.name}>
                         {v.name} ({v.type})
@@ -1124,7 +1124,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
                   </Select>
                 </FormControl>
                 <Typography sx={{ fontSize: 11, color: '#7070a0', mt: 0.5 }}>
-                  הבחירה של המשתמש תישמר במשתנה זה
+                  The user's selection will be stored in this variable
                 </Typography>
               </Box>
             )}
@@ -1877,7 +1877,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
             '&:hover': { background: 'linear-gradient(135deg, #5558e8, #7c4fe0)' },
           }}
         >
-          💾 שמור
+          💾 Save
         </Button>
         <Button 
           variant="outlined" 
@@ -1888,7 +1888,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
             '&:hover': { borderColor: '#6a6a8a', bgcolor: 'rgba(100, 100, 140, 0.1)' },
           }}
         >
-          ביטול
+          Cancel
         </Button>
       </Box>
       <FolderPickerDialog
@@ -1960,13 +1960,13 @@ function findLinkedVectorNode(nodeId: string, nodes: WorkflowNode[], edges: Work
 }
 
 const VARIABLE_TYPES = [
-  { value: 'string', label: 'String (טקסט)' },
-  { value: 'int', label: 'Int (מספר שלם)' },
-  { value: 'float', label: 'Float (מספר עשרוני)' },
-  { value: 'boolean', label: 'Boolean (כן/לא)' },
-  { value: 'date', label: 'Date (תאריך)' },
-  { value: 'json', label: 'JSON (אובייקט)' },
-  { value: 'array', label: 'Array (מערך)' },
+  { value: 'string', label: 'String (Text)' },
+  { value: 'int', label: 'Int (Integer)' },
+  { value: 'float', label: 'Float (Decimal)' },
+  { value: 'boolean', label: 'Boolean (Yes/No)' },
+  { value: 'date', label: 'Date (Date)' },
+  { value: 'json', label: 'JSON (Object)' },
+  { value: 'array', label: 'Array (Array)' },
 ];
 
 interface Template {
@@ -2071,7 +2071,7 @@ export default function AdvancedWorkflowPage() {
   const [variableUsage, setVariableUsage] = useState<Record<string, Array<{ flow_id: number; flow_name: string; nodes: string[] }>>>({});
   const loadVariableUsage = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/variables/usage`);
+      const res = await fetch(`${API_BASE_URL}/api/variables/usage`);
       if (res.ok) {
         const data = await res.json();
         setVariableUsage(data.usage && typeof data.usage === 'object' ? data.usage : {});
@@ -2080,7 +2080,7 @@ export default function AdvancedWorkflowPage() {
   };
   const loadGlobalVariables = async () => {
     try {
-      const res = await fetch(`${API_BASE_URL}/variables`);
+      const res = await fetch(`${API_BASE_URL}/api/variables`);
       if (res.ok) {
         const data = await res.json();
         setGlobalVariables(Array.isArray(data.variables) ? data.variables : []);
@@ -2294,7 +2294,7 @@ export default function AdvancedWorkflowPage() {
 
   const saveCurrentFlow = async () => {
     if (!selectedFlow && !newFlowName.trim()) {
-      showToast('נא להזין שם לתרשים');
+      showToast('Please enter a flow name');
       return;
     }
     
@@ -2326,15 +2326,15 @@ export default function AdvancedWorkflowPage() {
       });
       
       if (response.ok) {
-        showToast('התרשים נשמר בהצלחה!');
+        showToast('Flow saved successfully!');
         fetchFlows();
         setNewFlowName('');
       } else {
-        showToast('שגיאה בשמירת התרשים');
+        showToast('Error saving the flow');
       }
     } catch (err) {
       console.error('Failed to save flow:', err);
-      showToast('שגיאה בשמירת התרשים');
+      showToast('Error saving the flow');
     }
   };
 
@@ -2539,7 +2539,7 @@ export default function AdvancedWorkflowPage() {
       const botResponse: ChatMessage = {
         id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'bot',
-        text: `קיבלתי: "${userMessage.text}"\n\nזהו סימולטור צ'אט לבדיקת התרשים. כשתרשים יופעל, ההודעות יעברו דרך הרכיבים שהגדרת.`,
+        text: `Received: "${userMessage.text}"\n\nThis is a chat simulator for testing the flow. When a flow is run, messages will pass through the components you defined.`,
         timestamp: new Date(),
       };
       setChatMessages(prev => [...prev, botResponse]);
@@ -2585,7 +2585,7 @@ export default function AdvancedWorkflowPage() {
         const errorMsg: ChatMessage = {
           id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'system',
-          text: `⚠️ ${templateName}: לא נמצאה תצורת Template`,
+          text: `⚠️ ${templateName}: Template configuration not found`,
           timestamp: new Date(),
         };
         setChatMessages(prev => [...prev, errorMsg]);
@@ -2597,7 +2597,7 @@ export default function AdvancedWorkflowPage() {
       // Handle different template types
       if (templateType === 'value_based') {
         // Value-based template: show options to user
-        const prompt = templateConfig.prompt || 'נא לבחור אפשרות:';
+        const prompt = templateConfig.prompt || 'Please select an option:';
         const options = templateConfig.options || [];
         const displayType = templateConfig.display_type || 'buttons';
         // Use node config output_variable (set in workflow), fallback to template config
@@ -2635,7 +2635,7 @@ export default function AdvancedWorkflowPage() {
         const jsCode = templateConfig.js_code || '';
         
         if (!jsCode) {
-          displayText = `⚠️ ${templateName}: לא הוגדר קוד JavaScript`;
+          displayText = `⚠️ ${templateName}: No JavaScript code defined`;
         } else {
           try {
             // Create context with flow variables
@@ -2652,7 +2652,7 @@ export default function AdvancedWorkflowPage() {
             const fn = new Function('context', jsCode);
             const result = fn(context);
             
-            displayText = `📋 ${templateName}\n\n${result || '(לא הוחזר תוצאה)'}`;
+            displayText = `📋 ${templateName}\n\n${result || '(No result returned)'}`;
             
             // Store result in output variable if defined
             if (templateConfig.output_variable) {
@@ -2667,7 +2667,7 @@ export default function AdvancedWorkflowPage() {
               });
             }
           } catch (err: any) {
-            displayText = `âŒ שגיאה בהרצת הקוד: ${err.message}`;
+            displayText = `âŒ Error running the code: ${err.message}`;
           }
         }
         
@@ -2677,7 +2677,7 @@ export default function AdvancedWorkflowPage() {
           const errorMsg: ChatMessage = {
             id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             sender: 'system',
-            text: `⚠️ ${templateName}: לא נמצא API בהגדרות ה-Template (סוג: api_based)`,
+            text: `⚠️ ${templateName}: API not found in the Template settings (Type: api_based)`,
             timestamp: new Date(),
           };
           setChatMessages(prev => [...prev, errorMsg]);
@@ -2694,7 +2694,7 @@ export default function AdvancedWorkflowPage() {
           const errorMsg: ChatMessage = {
             id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             sender: 'system',
-            text: `âŒ API לא נמצא: ${templateConfig.api_key}`,
+            text: `âŒ API not found: ${templateConfig.api_key}`,
             timestamp: new Date(),
           };
           setChatMessages(prev => [...prev, errorMsg]);
@@ -2705,7 +2705,7 @@ export default function AdvancedWorkflowPage() {
         const apiMsg: ChatMessage = {
           id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'bot',
-          text: `🔄 קורא ל-API: ${selectedApi.display_name || selectedApi.endpoint}...`,
+          text: `🔄 Calling API: ${selectedApi.display_name || selectedApi.endpoint}...`,
           timestamp: new Date(),
         };
         setChatMessages(prev => [...prev, apiMsg]);
@@ -2734,7 +2734,7 @@ export default function AdvancedWorkflowPage() {
         } else {
           // Fallback: display raw data
           const items = apiData.listings || apiData.clients || (Array.isArray(apiData) ? apiData : [apiData]);
-          displayText = `📋 ${templateName} - ${items.length} פריטים:\n\n`;
+          displayText = `📋 ${templateName} - ${items.length} items:\n\n`;
           
           items.slice(0, 10).forEach((item: any, index: number) => {
             displayText += `${index + 1}. `;
@@ -2747,7 +2747,7 @@ export default function AdvancedWorkflowPage() {
           });
           
           if (items.length > 10) {
-            displayText += `\n... ועוד ${items.length - 10} פריטים`;
+            displayText += `\n... and more ${items.length - 10} items`;
           }
         }
       }
@@ -2764,7 +2764,7 @@ export default function AdvancedWorkflowPage() {
       const errorMsg: ChatMessage = {
         id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'system',
-        text: `âŒ שגיאה בהרצת Template: ${error}`,
+        text: `âŒ Template run error: ${error}`,
         timestamp: new Date(),
       };
       setChatMessages(prev => [...prev, errorMsg]);
@@ -2820,7 +2820,7 @@ export default function AdvancedWorkflowPage() {
       }]);
     };
     const abortRun = (error: string) => {
-      addChatMessage('system', `âŒ שגיאה בהרצת ${componentName}: ${error}`);
+      addChatMessage('system', `âŒ Error running ${componentName}: ${error}`);
       isRunningRef.current = false;
       setIsRunning(false);
       setRunningNodeId(null);
@@ -2935,7 +2935,7 @@ export default function AdvancedWorkflowPage() {
           const successMsg: ChatMessage = {
             id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             sender: 'bot',
-            text: `✅ API הוחזר בהצלחה!\n📊 ${Array.isArray(data) ? data.length : Object.keys(data).length} פריטים`,
+            text: `✅ API returned successfully!\n📊 ${Array.isArray(data) ? data.length : Object.keys(data).length} items`,
             timestamp: new Date(),
           };
           setChatMessages(prev => [...prev, successMsg]);
@@ -2969,7 +2969,7 @@ export default function AdvancedWorkflowPage() {
           const errorMsg: ChatMessage = {
             id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             sender: 'system',
-            text: `âŒ שגיאה ב-API: ${response.status} ${response.statusText}`,
+            text: `âŒ API error: ${response.status} ${response.statusText}`,
             timestamp: new Date(),
           };
           setChatMessages(prev => [...prev, errorMsg]);
@@ -2978,7 +2978,7 @@ export default function AdvancedWorkflowPage() {
         const errorMsg: ChatMessage = {
           id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'system',
-          text: `âŒ שגיאת תקשורת: ${error}`,
+          text: `âŒ Communication error: ${error}`,
           timestamp: new Date(),
         };
         setChatMessages(prev => [...prev, errorMsg]);
@@ -3100,7 +3100,7 @@ export default function AdvancedWorkflowPage() {
         const successMsg: ChatMessage = {
           id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'bot',
-          text: `✅ External API הצליח!\n📊 ${Array.isArray(data) ? data.length + ' פריטים' : Object.keys(data).length + ' שדות'}`,
+          text: `✅ External API succeeded!\n📊 ${Array.isArray(data) ? data.length + ' items' : Object.keys(data).length + ' fields'}`,
           timestamp: new Date(),
         };
         setChatMessages(prev => [...prev, successMsg]);
@@ -3109,7 +3109,7 @@ export default function AdvancedWorkflowPage() {
         const errorMsg: ChatMessage = {
           id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'system',
-          text: `âŒ שגיאת External API: ${error.message || error}`,
+          text: `âŒ Error in External API: ${error.message || error}`,
           timestamp: new Date(),
         };
         setChatMessages(prev => [...prev, errorMsg]);
@@ -3284,7 +3284,7 @@ export default function AdvancedWorkflowPage() {
   };
 
   const clearCanvas = async () => {
-    if (await confirmDialog('האם למחוק את כל הרכיבים?')) {
+    if (await confirmDialog('Delete all components?')) {
       setNodes([]);
       setEdges([]);
       setConnectingFrom(null);
@@ -3294,7 +3294,7 @@ export default function AdvancedWorkflowPage() {
 
   const closeCurrentFlow = async () => {
     if (nodes.length > 0 || edges.length > 0) {
-      if (!await confirmDialog('האם לסגור את התרשים? שינויים שלא נשמרו יאבדו.')) {
+      if (!await confirmDialog('Close the flow? Unsaved changes will be lost.')) {
         return;
       }
     }
@@ -3311,7 +3311,7 @@ export default function AdvancedWorkflowPage() {
 
   const runFlow = async () => {
     if (nodes.length === 0) {
-      showToast('אין רכיבים בתרשים להרצה');
+      showToast('There are no components in the flow to run');
       return;
     }
     
@@ -3323,7 +3323,7 @@ export default function AdvancedWorkflowPage() {
       const stopMessage: ChatMessage = {
         id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'system',
-        text: '⏹️ הריצה הופסקה.',
+        text: '⏹️ Run stopped.',
         timestamp: new Date(),
       };
       setChatMessages(prev => [...prev, stopMessage]);
@@ -3342,7 +3342,7 @@ export default function AdvancedWorkflowPage() {
     const systemMessage: ChatMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       sender: 'system',
-      text: `🚀 מריץ תרשים "${selectedFlow?.flow_name || newFlowName || 'ללא שם'}"...\n\nנמצאו ${nodes.length} רכיבים ו-${edges.length} חיבורים.`,
+      text: `🚀 Running flow "${selectedFlow?.flow_name || newFlowName || 'Unnamed'}"...\n\nFound ${nodes.length} components and ${edges.length} connections.`,
       timestamp: new Date(),
     };
     setChatMessages(prev => [...prev, systemMessage]);
@@ -3489,7 +3489,7 @@ export default function AdvancedWorkflowPage() {
     const nodeMessage: ChatMessage = {
       id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       sender: 'bot',
-      text: `▶️ מריץ: ${componentName}`,
+      text: `▶️ Running: ${componentName}`,
       timestamp: new Date(),
     };
     setChatMessages(prev => [...prev, nodeMessage]);
@@ -3518,7 +3518,7 @@ export default function AdvancedWorkflowPage() {
     
     const elapsed = Date.now() - startTime;
     const stepMsgs = chatMessagesRef.current.slice(msgStartIdx).map(m => ({ sender: m.sender, text: m.text }));
-    const stepFailed = !isRunningRef.current || stepMsgs.some(m => m.text.includes('שגיאה') || m.text.toLowerCase().includes('error'));
+    const stepFailed = !isRunningRef.current || stepMsgs.some(m => m.text.includes('Error') || m.text.toLowerCase().includes('error'));
     runTraceRef.current.push({
       node_id: node.id,
       node_type: node.type,
@@ -3551,7 +3551,7 @@ export default function AdvancedWorkflowPage() {
       const endMessage: ChatMessage = {
         id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'system',
-        text: '✅ התרשים הסתיים בהצלחה!',
+        text: '✅ Flow finished successfully!',
         timestamp: new Date(),
       };
       setChatMessages(prev => [...prev, endMessage]);
@@ -3659,14 +3659,14 @@ export default function AdvancedWorkflowPage() {
               </Box>
               <Box>
                 <Typography sx={{ fontSize: 10, color: '#707090' }}>
-                  עריכת תרשים:
+                  Edit flow:
                 </Typography>
                 <Typography sx={{ fontSize: 14, fontWeight: 700, color: '#e0e0e0' }}>
                   {selectedFlow.flow_name}
                 </Typography>
               </Box>
               {selectedFlow.is_main && (
-                <Chip label="ראשי" size="small" sx={{ bgcolor: '#f59e0b', color: '#000', height: 20, fontSize: 10 }} />
+                <Chip label="Main" size="small" sx={{ bgcolor: '#f59e0b', color: '#000', height: 20, fontSize: 10 }} />
               )}
             </Box>
           ) : null}
@@ -3709,11 +3709,11 @@ export default function AdvancedWorkflowPage() {
               </Box>
               <Box>
                 <Typography sx={{ fontSize: 10, color: '#22c55e' }}>
-                  תרשים חדש:
+                  New flow:
                 </Typography>
                 <TextField
                   size="small"
-                  placeholder="הקלד שם..."
+                  placeholder="Type a name..."
                   value={newFlowName}
                   onChange={(e) => setNewFlowName(e.target.value)}
                   variant="standard"
@@ -3734,11 +3734,11 @@ export default function AdvancedWorkflowPage() {
         <Box sx={{ display: 'flex', gap: 1 }}>
           <Button size="small" variant="outlined" startIcon={<Close />} onClick={closeCurrentFlow}
             sx={{ color: '#e0e0e0', borderColor: '#3d3d54', '&:hover': { borderColor: '#ef4444', color: '#ef4444' } }}>
-            סגור
+            Close
           </Button>
           <Button size="small" variant="outlined" startIcon={<Delete />} onClick={clearCanvas}
             sx={{ color: '#e0e0e0', borderColor: '#3d3d54', '&:hover': { borderColor: '#ef4444', color: '#ef4444' } }}>
-            נקה
+            Clear
           </Button>
           {selectedFlow && (
             <Button size="small" variant="outlined" startIcon={<Delete />} onClick={() => deleteFlow(selectedFlow)}
@@ -3754,11 +3754,11 @@ export default function AdvancedWorkflowPage() {
           </Button>
           <Button size="small" variant="contained" startIcon={<Save />} onClick={saveCurrentFlow}
             sx={{ bgcolor: '#22c55e', '&:hover': { bgcolor: '#16a34a' } }}>
-            שמור
+            Save
           </Button>
           <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportWorkflow}
             sx={{ color: '#e0e0e0', borderColor: '#3d3d54', '&:hover': { borderColor: '#6366f1' } }}>
-            ייצא
+            Export
           </Button>
           <Button 
             size="small" 
@@ -3775,7 +3775,7 @@ export default function AdvancedWorkflowPage() {
               },
             }}
           >
-            {isRunning ? 'עצור' : 'הרץ'}
+            {isRunning ? 'Stop' : 'Run'}
           </Button>
         </Box>
       </Box>
@@ -3837,11 +3837,11 @@ export default function AdvancedWorkflowPage() {
               '& .MuiTabs-indicator': { bgcolor: '#8b5cf6', height: 3 },
             }}
           >
-            <Tooltip title="תרשימים" arrow><Tab label="🔄" /></Tooltip>
-            <Tooltip title="רכיבים" arrow><Tab label="📦" /></Tooltip>
-            <Tooltip title="תבניות" arrow><Tab label="📋" /></Tooltip>
-            <Tooltip title="מחברים" arrow><Tab label="🔌" /></Tooltip>
-            <Tooltip title="משתנים" arrow><Tab label="📊" /></Tooltip>
+            <Tooltip title="Flows" arrow><Tab label="🔄" /></Tooltip>
+            <Tooltip title="Components" arrow><Tab label="📦" /></Tooltip>
+            <Tooltip title="Templates" arrow><Tab label="📋" /></Tooltip>
+            <Tooltip title="Connectors" arrow><Tab label="🔌" /></Tooltip>
+            <Tooltip title="Variables" arrow><Tab label="📊" /></Tooltip>
           </Tabs>
           <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 1, borderBottom: '1px solid #2d2d44', bgcolor: '#1a1a2e' }}>
             <Box sx={{ width: 24 }} />
@@ -3853,11 +3853,11 @@ export default function AdvancedWorkflowPage() {
             py: 0.5,
             
           }}>
-            {sidebarTab === 0 ? '🔄 תרשימים' : 
-             sidebarTab === 1 ? '📦 רכיבים' : 
-             sidebarTab === 2 ? '📋 תבניות' : 
-             sidebarTab === 3 ? '🔌 מחברים' : 
-             '📊 משתנים'}
+            {sidebarTab === 0 ? '🔄 Flows' : 
+             sidebarTab === 1 ? '📦 Components' : 
+             sidebarTab === 2 ? '📋 Templates' : 
+             sidebarTab === 3 ? '🔌 Connectors' : 
+             '📊 Variables'}
           </Typography>
             <Tooltip title="Snooze panel to left">
               <IconButton size="small" onClick={() => setLeftPanelCollapsed(true)} sx={{ color: '#94a3b8', p: 0.25, '&:hover': { color: '#fff', bgcolor: 'rgba(99,102,241,0.25)' } }}>
@@ -3873,7 +3873,7 @@ export default function AdvancedWorkflowPage() {
           {sidebarTab === 1 && (
             <>
               <TextField
-                size="small" fullWidth placeholder="חפש רכיבים..."
+                size="small" fullWidth placeholder="Search components..."
                 value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
                 InputProps={{ startAdornment: <Search sx={{ color: '#707090', mr: 1 }} /> }}
                 sx={{
@@ -3968,13 +3968,13 @@ export default function AdvancedWorkflowPage() {
           {sidebarTab === 2 && (
             <>
               <Typography sx={{ fontSize: 11, color: '#6366f1', fontWeight: 600, mb: 2 }}>
-                📋 תבניות זמינות ({templates.length})
+                📋 Available templates ({templates.length})
               </Typography>
               
               {templates.length === 0 ? (
                 <Box sx={{ textAlign: 'center', py: 4, color: '#707090' }}>
                   <Typography sx={{ fontSize: 32, mb: 1 }}>📋</Typography>
-                  <Typography sx={{ fontSize: 12 }}>אין תבניות</Typography>
+                  <Typography sx={{ fontSize: 12 }}>No templates</Typography>
                 </Box>
               ) : (
                 templates.map((template) => {
@@ -4035,7 +4035,7 @@ export default function AdvancedWorkflowPage() {
           {sidebarTab === 0 && (
             <>
               <Typography sx={{ fontSize: 11, color: '#6366f1', fontWeight: 600, mb: 2 }}>
-                🔄 תרשימים קיימים ({flows.length})
+                🔄 Existing flows ({flows.length})
               </Typography>
               
               {/* Current flow indicator */}
@@ -4045,7 +4045,7 @@ export default function AdvancedWorkflowPage() {
                   border: '2px solid #22c55e',
                 }}>
                   <Typography sx={{ fontSize: 10, color: '#22c55e', fontWeight: 600 }}>
-                    ✓ תרשים נוכחי
+                    ✓ Current flow
                   </Typography>
                   <Typography sx={{ fontSize: 13, color: '#e0e0e0', fontWeight: 600 }}>
                     {selectedFlow.flow_name}
@@ -4064,7 +4064,7 @@ export default function AdvancedWorkflowPage() {
                   fontSize: 11,
                 }}
               >
-                תרשים חדש
+                New flow
               </Button>
 
               <Divider sx={{ borderColor: '#3d3d54', mb: 2 }} />
@@ -4072,7 +4072,7 @@ export default function AdvancedWorkflowPage() {
               {flows.length === 0 ? (
                 <Box sx={{ textAlign: 'center', py: 4, color: '#707090' }}>
                   <Typography sx={{ fontSize: 32, mb: 1 }}>🔄</Typography>
-                  <Typography sx={{ fontSize: 12 }}>אין תרשימים</Typography>
+                  <Typography sx={{ fontSize: 12 }}>No flows</Typography>
                 </Box>
               ) : (
                 flows.map((flow) => (
@@ -4118,11 +4118,11 @@ export default function AdvancedWorkflowPage() {
                           {flow.flow_name}
                         </Typography>
                         {flow.is_main && (
-                          <Chip label="ראשי" size="small" sx={{ bgcolor: '#f59e0b', color: '#000', height: 16, fontSize: 8 }} />
+                          <Chip label="Main" size="small" sx={{ bgcolor: '#f59e0b', color: '#000', height: 16, fontSize: 8 }} />
                         )}
                       </Box>
                       <Typography sx={{ fontSize: 10, color: '#707090' }}>
-                        לחץ לטעינה | גרור להוספה
+                        Click to load | Drag to add
                       </Typography>
                     </Box>
                   </Box>
@@ -4146,7 +4146,7 @@ export default function AdvancedWorkflowPage() {
                     const apply = (arr: FlowVariable[]) => updated ? arr.map(x => x.name === oldName ? updated : x) : arr.filter(x => x.name !== oldName);
                     if (variableScope === 'global') {
                       const next = apply(globalVariables); setGlobalVariables(next);
-                      await fetch(`${API_BASE_URL}/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+                      await fetch(`${API_BASE_URL}/api/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
                     } else if (selectedFlow) {
                       const next = apply(flowVariables); setFlowVariables(next);
                       await fetch(`${API_BASE_URL}/flows/${selectedFlow.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
@@ -4181,7 +4181,7 @@ export default function AdvancedWorkflowPage() {
                             const item: FlowVariable = { name: nm, type: addVarType, defaultValue: addVarDefault, currentValue: addVarDefault };
                             if (variableScope === 'global') {
                               const next = [...globalVariables.filter(x => x.name !== nm), item]; setGlobalVariables(next);
-                              await fetch(`${API_BASE_URL}/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+                              await fetch(`${API_BASE_URL}/api/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
                             } else if (selectedFlow) {
                               const next = [...flowVariables.filter(x => x.name !== nm), item]; setFlowVariables(next);
                               await fetch(`${API_BASE_URL}/flows/${selectedFlow.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
@@ -4225,7 +4225,7 @@ export default function AdvancedWorkflowPage() {
               <Box sx={{ flex: simChatMinimized ? '0 0 auto' : '1 1 0', height: simChatMinimized ? 36 : 'auto', flexShrink: 0, minHeight: 0, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: simChatMinimized ? 0 : 0.5 }}>
                   <Typography sx={{ fontSize: 11, color: '#6366f1', fontWeight: 600 }}>
-                    💬 צ'אט סימולציה
+                    💬 Simulation chat
                   </Typography>
                   {chatMessages.length > 0 && (
                     <IconButton size="small" onClick={clearChat} sx={{ color: '#707090', p: 0.25 }}>
@@ -4265,7 +4265,7 @@ export default function AdvancedWorkflowPage() {
                   {chatMessages.length === 0 ? (
                     <Box sx={{ textAlign: 'center', py: 2, color: '#505070' }}>
                       <Typography sx={{ fontSize: 20, mb: 0.5 }}>💬</Typography>
-                      <Typography sx={{ fontSize: 10 }}>הקלד הודעה להתחלה</Typography>
+                      <Typography sx={{ fontSize: 10 }}>Type a message to start</Typography>
                     </Box>
                   ) : (
                     chatMessages.map((msg, idx) => (
@@ -4367,7 +4367,7 @@ export default function AdvancedWorkflowPage() {
                                     '& .MuiSelect-icon': { color: '#6366f1' },
                                   }}
                                 >
-                                  <MenuItem value="" disabled>בחר מהרשימה...</MenuItem>
+                                  <MenuItem value="" disabled>Select from the list...</MenuItem>
                                   {msg.options.map((opt, idx) => (
                                     <MenuItem key={idx} value={opt.value} sx={{ fontSize: 11 }}>
                                       {opt.label}
@@ -4425,7 +4425,7 @@ export default function AdvancedWorkflowPage() {
                   <TextField
                     size="small"
                     fullWidth
-                    placeholder="הקלד הודעה..."
+                    placeholder="Type a message..."
                     value={chatInput}
                     onChange={(e) => setChatInput(e.target.value)}
                     onKeyPress={(e) => e.key === 'Enter' && handleChatSubmit()}
@@ -4483,7 +4483,7 @@ export default function AdvancedWorkflowPage() {
             flexDirection: 'column', color: '#404060',
           }}>
             <Typography sx={{ fontSize: 48, mb: 2 }}>🎯</Typography>
-            <Typography>גרור רכיבים לכאן לבניית תרשים הזרימה</Typography>
+            <Typography>Drag components here to build the flow</Typography>
             <Typography sx={{ fontSize: 12, mt: 1, color: '#505080' }}>
               33 Components available: Triggers, AI/LLM, Vector, Scraping, Integrations and more
             </Typography>
@@ -4498,7 +4498,7 @@ export default function AdvancedWorkflowPage() {
             fontWeight: 600, fontSize: 13, zIndex: 100,
             boxShadow: '0 4px 12px rgba(34, 197, 94, 0.4)',
           }}>
-            🔗 לחץ על רכיב אחר לחיבור או ESC לביטול
+            🔗 Click another component to connect, or press ESC to cancel
           </Box>
         )}
 
@@ -4590,11 +4590,11 @@ export default function AdvancedWorkflowPage() {
                     <text x={midX} y={midY + 4} textAnchor="middle" fill="#e0e0e0" fontSize="10">
                       {edge.conditionType === 'if_true' ? '✓ TRUE' : 
                        edge.conditionType === 'if_false' ? '✗ FALSE' :
-                       edge.conditionType === 'equals' ? '= שווה' :
-                       edge.conditionType === 'not_equals' ? '≠ שונה' :
-                       edge.conditionType === 'greater' ? '> גדול' :
-                       edge.conditionType === 'less' ? '< קטן' :
-                       edge.conditionType === 'contains' ? '∈ מכיל' : ''}
+                       edge.conditionType === 'equals' ? '= equals' :
+                       edge.conditionType === 'not_equals' ? '≠ not equal' :
+                       edge.conditionType === 'greater' ? '> greater than' :
+                       edge.conditionType === 'less' ? '< less than' :
+                       edge.conditionType === 'contains' ? '∈ contains' : ''}
                     </text>
                   </g>
                 )}
@@ -4618,13 +4618,13 @@ export default function AdvancedWorkflowPage() {
               display: 'flex', gap: 0.5, bgcolor: '#1a1a2e', p: 0.5, borderRadius: 1,
               border: '1px solid #3d3d54', zIndex: 15,
             }}>
-              <Tooltip title="הגדר תנאי מעבר" arrow>
+              <Tooltip title="Set transition condition" arrow>
                 <IconButton size="small" onClick={() => openEdgeConfig(selectedEdge)}
                   sx={{ color: '#6366f1', '&:hover': { bgcolor: 'rgba(99,102,241,0.1)' } }}>
                   <Settings fontSize="small" />
                 </IconButton>
               </Tooltip>
-              <Tooltip title="מחק חיבור" arrow>
+              <Tooltip title="Delete connection" arrow>
                 <IconButton size="small" onClick={() => deleteEdge(selectedEdge)}
                   sx={{ color: '#ef4444', '&:hover': { bgcolor: 'rgba(239,68,68,0.1)' } }}>
                   <Delete fontSize="small" />
@@ -4811,7 +4811,7 @@ export default function AdvancedWorkflowPage() {
                     })()}
                   </Box>
                   <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                    <Tooltip title={expandedCardIds[node.id] ? 'הסתר שדות' : 'הצג שדות קלט / פלט'} arrow>
+                    <Tooltip title={expandedCardIds[node.id] ? 'Show / Hide fields' : 'Show / Hide fields'} arrow>
                       <IconButton
                         size="small"
                         onMouseDown={(e) => e.stopPropagation()}
@@ -4838,7 +4838,7 @@ export default function AdvancedWorkflowPage() {
                         {expandedCardIds[node.id] ? <ExpandLess sx={{ fontSize: 16 }} /> : <ExpandMore sx={{ fontSize: 16 }} />}
                       </IconButton>
                     </Tooltip>
-                    <Tooltip title="לחיצה כפולה לפתיחת הגדרות" arrow>
+                    <Tooltip title="Double-click to open settings" arrow>
                       <Settings sx={{ fontSize: 16, color: '#6366f1' }} />
                     </Tooltip>
                   </Box>
@@ -5123,18 +5123,18 @@ export default function AdvancedWorkflowPage() {
       >
         <Box sx={{ p: 3 }}>
           <Typography sx={{ fontSize: 18, fontWeight: 600, mb: 3, display: 'flex', alignItems: 'center', gap: 1 }}>
-            🔗 הגדרת תנאי מעבר
+            🔗 Transition condition
           </Typography>
           
           {editingEdge && (
             <>
               <Typography sx={{ fontSize: 12, color: '#707090', mb: 2 }}>
-                חיבור מ: {nodes.find(n => n.id === editingEdge.source)?.config?.template_name || editingEdge.source} 
-                → אל: {nodes.find(n => n.id === editingEdge.target)?.config?.template_name || editingEdge.target}
+                Connection from: {nodes.find(n => n.id === editingEdge.source)?.config?.template_name || editingEdge.source} 
+                → to: {nodes.find(n => n.id === editingEdge.target)?.config?.template_name || editingEdge.target}
               </Typography>
 
               <FormControl fullWidth sx={{ mb: 2 }}>
-                <Typography sx={{ fontSize: 12, color: '#a0a0c0', mb: 0.5 }}>סוג תנאי</Typography>
+                <Typography sx={{ fontSize: 12, color: '#a0a0c0', mb: 0.5 }}>Condition type</Typography>
                 <Select
                   value={editingEdge.conditionType || 'always'}
                   onChange={(e) => setEditingEdge({ ...editingEdge, conditionType: e.target.value as any })}
@@ -5147,21 +5147,21 @@ export default function AdvancedWorkflowPage() {
                     PaperProps: { sx: { bgcolor: '#1a1a2e', border: '1px solid #3d3d54' } }
                   }}
                 >
-                  <MenuItem value="always" sx={{ color: '#e0e0e0' }}>תמיד (ללא תנאי)</MenuItem>
-                  <MenuItem value="if_true" sx={{ color: '#e0e0e0' }}>אם TRUE</MenuItem>
-                  <MenuItem value="if_false" sx={{ color: '#e0e0e0' }}>אם FALSE</MenuItem>
-                  <MenuItem value="equals" sx={{ color: '#e0e0e0' }}>שווה ל...</MenuItem>
-                  <MenuItem value="not_equals" sx={{ color: '#e0e0e0' }}>שונה מ...</MenuItem>
-                  <MenuItem value="greater" sx={{ color: '#e0e0e0' }}>גדול מ...</MenuItem>
-                  <MenuItem value="less" sx={{ color: '#e0e0e0' }}>קטן מ...</MenuItem>
-                  <MenuItem value="contains" sx={{ color: '#e0e0e0' }}>מכיל...</MenuItem>
+                  <MenuItem value="always" sx={{ color: '#e0e0e0' }}>Always (no condition)</MenuItem>
+                  <MenuItem value="if_true" sx={{ color: '#e0e0e0' }}>If TRUE</MenuItem>
+                  <MenuItem value="if_false" sx={{ color: '#e0e0e0' }}>If FALSE</MenuItem>
+                  <MenuItem value="equals" sx={{ color: '#e0e0e0' }}>equals...</MenuItem>
+                  <MenuItem value="not_equals" sx={{ color: '#e0e0e0' }}>not equal to...</MenuItem>
+                  <MenuItem value="greater" sx={{ color: '#e0e0e0' }}>greater than...</MenuItem>
+                  <MenuItem value="less" sx={{ color: '#e0e0e0' }}>less than...</MenuItem>
+                  <MenuItem value="contains" sx={{ color: '#e0e0e0' }}>contains...</MenuItem>
                 </Select>
               </FormControl>
 
               {editingEdge.conditionType && editingEdge.conditionType !== 'always' && (
                 <>
                   <FormControl fullWidth sx={{ mb: 2 }}>
-                    <Typography sx={{ fontSize: 12, color: '#a0a0c0', mb: 0.5 }}>משתנה לבדיקה</Typography>
+                    <Typography sx={{ fontSize: 12, color: '#a0a0c0', mb: 0.5 }}>Variable to check</Typography>
                     <Select
                       value={editingEdge.conditionVariable || ''}
                       onChange={(e) => setEditingEdge({ ...editingEdge, conditionVariable: e.target.value })}
@@ -5174,7 +5174,7 @@ export default function AdvancedWorkflowPage() {
                         PaperProps: { sx: { bgcolor: '#1a1a2e', border: '1px solid #3d3d54' } }
                       }}
                     >
-                      <MenuItem value="" sx={{ color: '#707090' }}>בחר משתנה...</MenuItem>
+                      <MenuItem value="" sx={{ color: '#707090' }}>Select variable...</MenuItem>
                       {flowVariables.map(v => (
                         <MenuItem key={v.name} value={v.name} sx={{ color: '#e0e0e0' }}>
                           {v.name} ({v.type})
@@ -5186,7 +5186,7 @@ export default function AdvancedWorkflowPage() {
                   {['equals', 'not_equals', 'greater', 'less', 'contains'].includes(editingEdge.conditionType) && (
                     <TextField
                       fullWidth
-                      placeholder="ערך להשוואה"
+                      placeholder="Value to compare"
                       value={editingEdge.conditionValue || ''}
                       onChange={(e) => setEditingEdge({ ...editingEdge, conditionValue: e.target.value })}
                       sx={{
@@ -5204,7 +5204,7 @@ export default function AdvancedWorkflowPage() {
 
               <TextField
                 fullWidth
-                placeholder="תווית (אופציונלי)"
+                placeholder="Label (optional)"
                 value={editingEdge.label || ''}
                 onChange={(e) => setEditingEdge({ ...editingEdge, label: e.target.value })}
                 sx={{
@@ -5223,14 +5223,14 @@ export default function AdvancedWorkflowPage() {
                   onClick={() => { setEdgeConfigDialogOpen(false); setEditingEdge(null); }}
                   sx={{ color: '#a0a0c0', borderColor: '#3d3d54' }}
                 >
-                  ביטול
+                  Cancel
                 </Button>
                 <Button 
                   variant="contained" 
                   onClick={saveEdgeConfig}
                   sx={{ bgcolor: '#22c55e', '&:hover': { bgcolor: '#16a34a' } }}
                 >
-                  שמור
+                  Save
                 </Button>
               </Box>
             </>
@@ -5290,7 +5290,7 @@ export default function AdvancedWorkflowPage() {
           if (sc === 'global') {
             const next = [...globalVariables, item];
             setGlobalVariables(next);
-            await fetch(`${API_BASE_URL}/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+            await fetch(`${API_BASE_URL}/api/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
           } else {
             setFlowVariables([...flowVariables, item]);
           }
@@ -5299,7 +5299,7 @@ export default function AdvancedWorkflowPage() {
           if (sc === 'global') {
             const next = globalVariables.map((v) => (v.name === oldName ? item : v));
             setGlobalVariables(next);
-            await fetch(`${API_BASE_URL}/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+            await fetch(`${API_BASE_URL}/api/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
           } else {
             setFlowVariables(flowVariables.map((v) => (v.name === oldName ? item : v)));
           }
@@ -5308,7 +5308,7 @@ export default function AdvancedWorkflowPage() {
           if (sc === 'global') {
             const next = globalVariables.filter((v) => v.name !== name);
             setGlobalVariables(next);
-            await fetch(`${API_BASE_URL}/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
+            await fetch(`${API_BASE_URL}/api/variables`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ variables: next }) });
           } else {
             setFlowVariables(flowVariables.filter((v) => v.name !== name));
           }

@@ -74,13 +74,13 @@ import { useLabels } from '../contexts/LabelsContext';
 
 // Define node types with Hebrew labels and icons
 const SYSTEM_COMPONENTS = [
-  { type: 'start', label: 'התחלה', color: '#4caf50', iconType: 'start' },
-  { type: 'end', label: 'סיום', color: '#f44336', iconType: 'end' },
-  { type: 'message', label: 'שליחת הודעה', color: '#2196f3', iconType: 'message' },
-  { type: 'wait_input', label: 'המתנה לקלט', color: '#ff9800', iconType: 'wait_input' },
-  { type: 'api_call', label: 'הרצת API', color: '#9c27b0', iconType: 'api_call' },
-  { type: 'condition', label: 'תנאי', color: '#795548', iconType: 'condition' },
-  { type: 'action', label: 'פעולה', color: '#607d8b', iconType: 'action' },
+  { type: 'start', label: 'Start', color: '#4caf50', iconType: 'start' },
+  { type: 'end', label: 'End', color: '#f44336', iconType: 'end' },
+  { type: 'message', label: 'Send message', color: '#2196f3', iconType: 'message' },
+  { type: 'wait_input', label: 'Wait for input', color: '#ff9800', iconType: 'wait_input' },
+  { type: 'api_call', label: 'Run API', color: '#9c27b0', iconType: 'api_call' },
+  { type: 'condition', label: 'Condition', color: '#795548', iconType: 'condition' },
+  { type: 'action', label: 'Action', color: '#607d8b', iconType: 'action' },
 ];
 
 // Template type icons
@@ -426,16 +426,16 @@ export default function StateMachinePage() {
         ));
         // Also update selectedFlow
         setSelectedFlow(prev => prev ? { ...prev, states: nodes, edges: edges, variables: flowVariables } : null);
-        showToast('התרשים נשמר בהצלחה!');
+        showToast('Flow saved successfully!');
       }
     } catch (error) {
       console.error('Error saving flow:', error);
-      showToast('שגיאה בשמירת התרשים');
+      showToast('Error saving the flow');
     }
   };
 
   const createNewFlow = async () => {
-    const flowName = await promptDialog('שם התרשים החדש:');
+    const flowName = await promptDialog('New flow name:');
     if (!flowName) return;
     
     try {
@@ -461,7 +461,7 @@ export default function StateMachinePage() {
 
   const deleteFlow = async () => {
     if (!selectedFlow) return;
-    if (!await confirmDialog(`האם למחוק את התרשים "${selectedFlow.flow_name}"?`)) return;
+    if (!await confirmDialog(`Delete the flow "${selectedFlow.flow_name}"?`)) return;
     
     try {
       const response = await fetch(`${API_BASE_URL}/state-flows/${selectedFlow.id}`, {
@@ -620,14 +620,14 @@ export default function StateMachinePage() {
       if (nextNode) {
         await executeNode(nextNode);
       } else {
-        addChatMessage('system', '⚠️ אין המשך לתרשים');
+        addChatMessage('system', '⚠️ The flow has no continuation');
         setIsRunning(false);
         setCurrentNodeId(null);
       }
     } else if (!isRunning) {
       // Not running a flow - just echo
       setTimeout(() => {
-        addChatMessage('bot', 'התרשים לא רץ כרגע. לחץ על ▶️ להפעלה.');
+        addChatMessage('bot', 'The flow is not running right now. Click ▶️ to run.');
       }, 300);
     }
   };
@@ -642,10 +642,10 @@ export default function StateMachinePage() {
     // For condition nodes, check edge labels/data to find correct path
     if (conditionResult !== undefined) {
       const trueEdge = outgoingEdges.find(e => 
-        e.label === 'כן' || e.label === 'true' || e.data?.condition === true
+        e.label === 'Yes' || e.label === 'true' || e.data?.condition === true
       );
       const falseEdge = outgoingEdges.find(e => 
-        e.label === 'לא' || e.label === 'false' || e.data?.condition === false
+        e.label === 'No' || e.label === 'false' || e.data?.condition === false
       );
       const targetEdge = conditionResult ? trueEdge : falseEdge;
       if (targetEdge) {
@@ -669,7 +669,7 @@ export default function StateMachinePage() {
     if (!displayTemplate) {
       // If no template, just show JSON (limited)
       if (Array.isArray(apiResponse)) {
-        return `נמצאו ${apiResponse.length} תוצאות`;
+        return `Found ${apiResponse.length} results`;
       }
       return JSON.stringify(apiResponse, null, 2).substring(0, 500) + '...';
     }
@@ -756,24 +756,24 @@ export default function StateMachinePage() {
     switch (nodeType) {
       case 'start':
         // Just move to next node
-        addChatMessage('system', `התחלנו מ: ${node.data?.label}`);
+        addChatMessage('system', `Started from: ${node.data?.label}`);
         break;
         
       case 'end':
-        addChatMessage('system', '🏁 התרשים הסתיים.');
+        addChatMessage('system', '🏁 The flow has finished.');
         setIsRunning(false);
         setCurrentNodeId(null);
         return;
         
       case 'message':
         // Display the configured message
-        const message = config.message || node.data?.label || 'הודעה';
+        const message = config.message || node.data?.label || 'Message';
         addChatMessage('bot', message);
         break;
         
       case 'wait_input':
         // Wait for user input
-        const prompt = config.prompt || 'אנא הכנס קלט:';
+        const prompt = config.prompt || 'Please enter input:';
         addChatMessage('bot', prompt);
         setWaitingForInput(true);
         return; // Stop execution, will continue when user inputs
@@ -782,7 +782,7 @@ export default function StateMachinePage() {
         // Execute API call
         if (config.api_key) {
           try {
-            addChatMessage('system', `מריץ API: ${config.api_key}...`);
+            addChatMessage('system', `Running API: ${config.api_key}...`);
             const response = await fetch(`${API_BASE_URL}/custom-apis/execute/${config.api_key}`, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -790,7 +790,7 @@ export default function StateMachinePage() {
             });
             if (response.ok) {
               const result = await response.json();
-              addChatMessage('bot', `תוצאת API:\n${JSON.stringify(result, null, 2)}`);
+              addChatMessage('bot', `API result:\n${JSON.stringify(result, null, 2)}`);
               
               // Store mappings in variables
               if (config.responseMappings) {
@@ -804,10 +804,10 @@ export default function StateMachinePage() {
                 });
               }
             } else {
-              addChatMessage('system', `❌ שגיאה בהרצת API`);
+              addChatMessage('system', `❌ Error running API`);
             }
           } catch (error) {
-            addChatMessage('system', `❌ שגיאה: ${error}`);
+            addChatMessage('system', `❌ Error: ${error}`);
           }
         }
         break;
@@ -817,7 +817,7 @@ export default function StateMachinePage() {
         try {
           const apiKey = config.api_key || config.config?.api_key;
           if (apiKey) {
-            addChatMessage('system', `מריץ תבנית: ${node.data?.label}...`);
+            addChatMessage('system', `Running template: ${node.data?.label}...`);
             
             // Find the API endpoint
             const apiInfo = availableApis.find(a => a.api_key === apiKey);
@@ -843,16 +843,16 @@ export default function StateMachinePage() {
                   }));
                 }
               } else {
-                addChatMessage('system', `❌ שגיאה בהרצת API: ${response.status}`);
+                addChatMessage('system', `❌ Error running API: ${response.status}`);
               }
             } else {
-              addChatMessage('system', `❌ לא נמצא API: ${apiKey}`);
+              addChatMessage('system', `❌ not found API: ${apiKey}`);
             }
           } else {
-            addChatMessage('system', `❌ התבנית לא מוגדרת עם API`);
+            addChatMessage('system', `❌ The template is not configured with an API`);
           }
         } catch (error) {
-          addChatMessage('system', `❌ שגיאה: ${error}`);
+          addChatMessage('system', `❌ Error: ${error}`);
         }
         break;
         
@@ -882,7 +882,7 @@ export default function StateMachinePage() {
           console.error('Condition evaluation error:', e);
         }
         
-        addChatMessage('system', `תנאי: ${conditionExpr} = ${conditionResult ? 'כן' : 'לא'}`);
+        addChatMessage('system', `Condition: ${conditionExpr} = ${conditionResult ? 'Yes' : 'No'}`);
         const nextAfterCondition = getNextNode(node.id, conditionResult);
         if (nextAfterCondition) {
           await executeNode(nextAfterCondition);
@@ -891,7 +891,7 @@ export default function StateMachinePage() {
         
       case 'action':
         // Perform action
-        addChatMessage('system', `מבצע פעולה: ${node.data?.label}`);
+        addChatMessage('system', `Performing action: ${node.data?.label}`);
         break;
         
       default:
@@ -900,7 +900,7 @@ export default function StateMachinePage() {
           // Treat as API-based template
           try {
             const apiKey = config.api_key || config.config?.api_key;
-            addChatMessage('system', `מריץ תבנית: ${node.data?.label}...`);
+            addChatMessage('system', `Running template: ${node.data?.label}...`);
             
             const apiInfo = availableApis.find(a => a.api_key === apiKey);
             if (apiInfo) {
@@ -917,10 +917,10 @@ export default function StateMachinePage() {
               }
             }
           } catch (error) {
-            addChatMessage('system', `❌ שגיאה: ${error}`);
+            addChatMessage('system', `❌ Error: ${error}`);
           }
         } else {
-          addChatMessage('system', `עובר דרך: ${node.data?.label}`);
+          addChatMessage('system', `Passing through: ${node.data?.label}`);
         }
     }
     
@@ -931,7 +931,7 @@ export default function StateMachinePage() {
       await new Promise(resolve => setTimeout(resolve, 500));
       await executeNode(nextNode);
     } else if (nodeType !== 'end') {
-      addChatMessage('system', '⚠️ אין המשך לתרשים');
+      addChatMessage('system', '⚠️ The flow has no continuation');
       setIsRunning(false);
       setCurrentNodeId(null);
     }
@@ -951,14 +951,14 @@ export default function StateMachinePage() {
     });
     setFlowVariableValues(initialValues);
     
-    addChatMessage('system', '🚀 התרשים התחיל לרוץ...');
+    addChatMessage('system', '🚀 The flow started running...');
     
     // Find start node
     const startNode = nodes.find(n => n.data?.nodeType === 'start');
     if (startNode) {
       await executeNode(startNode);
     } else {
-      addChatMessage('system', '❌ לא נמצאה נקודת התחלה');
+      addChatMessage('system', '❌ No start point found');
       setIsRunning(false);
     }
   };
@@ -967,7 +967,7 @@ export default function StateMachinePage() {
     setIsRunning(false);
     setWaitingForInput(false);
     setCurrentNodeId(null);
-    addChatMessage('system', '⏹️ התרשים הופסק.');
+    addChatMessage('system', '⏹️ The flow was stopped.');
   };
 
   // Chat drag handlers
@@ -1034,9 +1034,9 @@ export default function StateMachinePage() {
           variant="fullWidth"
           sx={{ borderBottom: 1, borderColor: 'divider' }}
         >
-          <Tab label="רכיבים" />
-          <Tab label="תבניות" />
-          <Tab label="משתנים" />
+          <Tab label="Components" />
+          <Tab label="Templates" />
+          <Tab label="Variables" />
         </Tabs>
         
         <Box sx={{ flex: 1, overflow: 'auto', p: 1 }}>
@@ -1102,7 +1102,7 @@ export default function StateMachinePage() {
                 onClick={() => setVariableDialogOpen(true)}
                 sx={{ mb: 2 }}
               >
-                הוסף משתנה
+                Add variable
               </Button>
               
               <List dense>
@@ -1136,7 +1136,7 @@ export default function StateMachinePage() {
                     <Box sx={{ flex: 1, mr: 1 }}>
                       <Typography variant="body2" fontWeight="bold">{variable.name}</Typography>
                       <Typography variant="caption" color="text.secondary">
-                        ברירת מחדל: {variable.defaultValue || '(ריק)'}
+                        Default: {variable.defaultValue || '(empty)'}
                       </Typography>
                     </Box>
                   </Box>
@@ -1204,22 +1204,22 @@ export default function StateMachinePage() {
               <Divider orientation="vertical" flexItem />
               
               {/* Action Buttons */}
-              <Tooltip title="חדש">
+              <Tooltip title="New">
                 <IconButton size="small" onClick={createNewFlow}>
                   <Add />
                 </IconButton>
               </Tooltip>
-              <Tooltip title="שמור">
+              <Tooltip title="Save">
                 <IconButton size="small" color="primary" onClick={saveFlow}>
                   <Save />
                 </IconButton>
               </Tooltip>
-              <Tooltip title="מחק">
+              <Tooltip title="Delete">
                 <IconButton size="small" color="error" onClick={deleteFlow}>
                   <Delete />
                 </IconButton>
               </Tooltip>
-              <Tooltip title={isRunning ? 'עצור' : 'הרץ'}>
+              <Tooltip title={isRunning ? 'Stop' : 'Run'}>
                 <IconButton 
                   size="small" 
                   color={isRunning ? 'error' : 'success'}
@@ -1228,7 +1228,7 @@ export default function StateMachinePage() {
                   {isRunning ? <Stop /> : <PlayArrow />}
                 </IconButton>
               </Tooltip>
-              <Tooltip title="צ'אט">
+              <Tooltip title="Chat">
                 <IconButton size="small" onClick={() => setChatOpen(!chatOpen)}>
                   <ChatIcon />
                 </IconButton>
@@ -1262,7 +1262,7 @@ export default function StateMachinePage() {
             onMouseDown={(e) => handleDialogDragStart(e, 'node')}
           >
             <Typography variant="subtitle2" sx={{ flex: 1 }}>
-              עריכת רכיב: {editingNode.data?.label}
+              Edit component: {editingNode.data?.label}
             </Typography>
             <IconButton size="small" sx={{ color: 'white' }} onClick={() => setNodeDialogMinimized(!nodeDialogMinimized)}>
               {nodeDialogMinimized ? <OpenInFull fontSize="small" /> : <Minimize fontSize="small" />}
@@ -1277,7 +1277,7 @@ export default function StateMachinePage() {
               <Box sx={{ p: 2, maxHeight: 400, overflow: 'auto' }}>
                 <TextField
                   fullWidth
-                  label="שם הרכיב"
+                  label="Component name"
                   value={editingNode.data?.label || ''}
                   onChange={(e) => setEditingNode({
                     ...editingNode,
@@ -1287,7 +1287,7 @@ export default function StateMachinePage() {
                 />
                 
                 <Chip 
-                  label={`סוג: ${editingNode.data?.nodeType}`} 
+                  label={`Type: ${editingNode.data?.nodeType}`} 
                   size="small" 
                   sx={{ mb: 2 }} 
                 />
@@ -1296,10 +1296,10 @@ export default function StateMachinePage() {
                 {editingNode.data?.nodeType === 'api_call' && (
                   <>
                     <FormControl fullWidth sx={{ mb: 2 }}>
-                      <InputLabel>בחר API</InputLabel>
+                      <InputLabel>Select API</InputLabel>
                       <Select
                         value={editingNode.data?.config?.api_key || ''}
-                        label="בחר API"
+                        label="Select API"
                         onChange={(e) => {
                           setEditingNode({
                             ...editingNode,
@@ -1327,11 +1327,11 @@ export default function StateMachinePage() {
                           disabled={loadingApiFields}
                           startIcon={loadingApiFields ? <CircularProgress size={16} /> : <Refresh />}
                         >
-                          {loadingApiFields ? 'טוען...' : 'טען שדות מה-API'}
+                          {loadingApiFields ? 'Loading...' : 'Load fields from API'}
                         </Button>
                         {apiResponseFields[editingNode.data?.config?.api_key] && (
                           <Chip 
-                            label={`${apiResponseFields[editingNode.data?.config?.api_key].length} שדות נטענו`} 
+                            label={`${apiResponseFields[editingNode.data?.config?.api_key].length} fields loaded`} 
                             size="small" 
                             color="success"
                             sx={{ mr: 1 }}
@@ -1343,7 +1343,7 @@ export default function StateMachinePage() {
                     <Divider sx={{ my: 2 }} />
                     
                     <Typography variant="subtitle2" gutterBottom>
-                      מיפוי תוצאות למשתנים
+                      Map results to variables
                     </Typography>
                     
                     {responseMappings.map((mapping, index) => (
@@ -1357,17 +1357,17 @@ export default function StateMachinePage() {
                         </IconButton>
                         
                         <FormControl size="small" sx={{ flex: 1 }}>
-                          <InputLabel>שדה מה-API</InputLabel>
+                          <InputLabel>Field from API</InputLabel>
                           <Select
                             value={mapping.apiField}
-                            label="שדה מה-API"
+                            label="Field from API"
                             onChange={(e) => {
                               const updated = [...responseMappings];
                               updated[index].apiField = e.target.value;
                               setResponseMappings(updated);
                             }}
                           >
-                            {(apiResponseFields[editingNode.data?.config?.api_key] || ['טען שדות...'])
+                            {(apiResponseFields[editingNode.data?.config?.api_key] || ['Load fields...'])
                               .map((field) => (
                                 <MenuItem key={field} value={field}>{field}</MenuItem>
                               ))
@@ -1378,10 +1378,10 @@ export default function StateMachinePage() {
                         <Typography>←</Typography>
                         
                         <FormControl size="small" sx={{ flex: 1 }}>
-                          <InputLabel>משתנה</InputLabel>
+                          <InputLabel>Variable</InputLabel>
                           <Select
                             value={mapping.variable}
-                            label="משתנה"
+                            label="Variable"
                             onChange={(e) => {
                               const updated = [...responseMappings];
                               updated[index].variable = e.target.value;
@@ -1401,7 +1401,7 @@ export default function StateMachinePage() {
                       startIcon={<Add />}
                       onClick={() => setResponseMappings(prev => [...prev, { variable: '', apiField: '' }])}
                     >
-                      הוסף מיפוי
+                      Add mapping
                     </Button>
                   </>
                 )}
@@ -1412,7 +1412,7 @@ export default function StateMachinePage() {
                     fullWidth
                     multiline
                     rows={3}
-                    label="תוכן ההודעה"
+                    label="Message content"
                     value={editingNode.data?.config?.message || ''}
                     onChange={(e) => setEditingNode({
                       ...editingNode,
@@ -1421,13 +1421,13 @@ export default function StateMachinePage() {
                         config: { ...editingNode.data.config, message: e.target.value }
                       }
                     })}
-                    helperText="אפשר להשתמש במשתנים: {{שם_משתנה}}"
+                    helperText="You can use variables: {{variable_name}}"
                   />
                 )}
               </Box>
               
               <Box sx={{ p: 1, display: 'flex', gap: 1, borderTop: 1, borderColor: 'divider' }}>
-                <Button variant="contained" onClick={saveNodeConfig}>שמור</Button>
+                <Button variant="contained" onClick={saveNodeConfig}>Save</Button>
                 <Button 
                   color="error" 
                   onClick={() => {
@@ -1438,9 +1438,9 @@ export default function StateMachinePage() {
                     setNodeDialogOpen(false);
                   }}
                 >
-                  מחק רכיב
+                  Delete component
                 </Button>
-                <Button onClick={() => setNodeDialogOpen(false)}>ביטול</Button>
+                <Button onClick={() => setNodeDialogOpen(false)}>Cancel</Button>
               </Box>
             </>
           )}
@@ -1471,7 +1471,7 @@ export default function StateMachinePage() {
             onMouseDown={(e) => handleDialogDragStart(e, 'edge')}
           >
             <Typography variant="subtitle2" sx={{ flex: 1 }}>
-              עריכת חיבור
+              Edit connection
             </Typography>
             <IconButton size="small" sx={{ color: 'white' }} onClick={() => setEdgeDialogMinimized(!edgeDialogMinimized)}>
               {edgeDialogMinimized ? <OpenInFull fontSize="small" /> : <Minimize fontSize="small" />}
@@ -1486,17 +1486,17 @@ export default function StateMachinePage() {
               <Box sx={{ p: 2 }}>
                 <TextField
                   fullWidth
-                  label="תווית"
+                  label="Label"
                   value={editingEdge.label || ''}
                   onChange={(e) => setEditingEdge({ ...editingEdge, label: e.target.value })}
                   sx={{ mb: 2 }}
                 />
                 
                 <FormControl fullWidth sx={{ mb: 2 }}>
-                  <InputLabel>שדה לבדיקה</InputLabel>
+                  <InputLabel>Field to check</InputLabel>
                   <Select
                     value={editingEdge.data?.conditionField || ''}
-                    label="שדה לבדיקה"
+                    label="Field to check"
                     onChange={(e) => setEditingEdge({
                       ...editingEdge,
                       data: { ...editingEdge.data, conditionField: e.target.value }
@@ -1509,28 +1509,28 @@ export default function StateMachinePage() {
                 </FormControl>
                 
                 <FormControl fullWidth sx={{ mb: 2 }}>
-                  <InputLabel>אופרטור</InputLabel>
+                  <InputLabel>Operator</InputLabel>
                   <Select
                     value={editingEdge.data?.operator || '=='}
-                    label="אופרטור"
+                    label="Operator"
                     onChange={(e) => setEditingEdge({
                       ...editingEdge,
                       data: { ...editingEdge.data, operator: e.target.value }
                     })}
                   >
-                    <MenuItem value="==">שווה ל</MenuItem>
-                    <MenuItem value="!=">שונה מ</MenuItem>
-                    <MenuItem value=">">גדול מ</MenuItem>
-                    <MenuItem value="<">קטן מ</MenuItem>
-                    <MenuItem value=">=">גדול או שווה ל</MenuItem>
-                    <MenuItem value="<=">קטן או שווה ל</MenuItem>
-                    <MenuItem value="contains">מכיל</MenuItem>
+                    <MenuItem value="==">equals</MenuItem>
+                    <MenuItem value="!=">not equal to</MenuItem>
+                    <MenuItem value=">">greater than</MenuItem>
+                    <MenuItem value="<">less than</MenuItem>
+                    <MenuItem value=">=">greater than or equal to</MenuItem>
+                    <MenuItem value="<=">less than or equal to</MenuItem>
+                    <MenuItem value="contains">contains</MenuItem>
                   </Select>
                 </FormControl>
                 
                 <TextField
                   fullWidth
-                  label="ערך להשוואה"
+                  label="Value to compare"
                   value={editingEdge.data?.conditionValue || ''}
                   onChange={(e) => setEditingEdge({
                     ...editingEdge,
@@ -1540,7 +1540,7 @@ export default function StateMachinePage() {
               </Box>
               
               <Box sx={{ p: 1, display: 'flex', gap: 1, borderTop: 1, borderColor: 'divider' }}>
-                <Button variant="contained" onClick={saveEdgeConfig}>שמור</Button>
+                <Button variant="contained" onClick={saveEdgeConfig}>Save</Button>
                 <Button 
                   color="error" 
                   onClick={() => {
@@ -1548,9 +1548,9 @@ export default function StateMachinePage() {
                     setEdgeDialogOpen(false);
                   }}
                 >
-                  מחק חיבור
+                  Delete connection
                 </Button>
-                <Button onClick={() => setEdgeDialogOpen(false)}>ביטול</Button>
+                <Button onClick={() => setEdgeDialogOpen(false)}>Cancel</Button>
               </Box>
             </>
           )}
@@ -1560,19 +1560,19 @@ export default function StateMachinePage() {
       {/* Variable Dialog */}
       <Dialog open={variableDialogOpen} onClose={() => setVariableDialogOpen(false)}>
         <DialogTitle>
-          {editingVariable ? 'עריכת משתנה' : 'הוספת משתנה חדש'}
+          {editingVariable ? 'Edit variable' : 'Add new variable'}
         </DialogTitle>
         <DialogContent>
           <TextField
             fullWidth
-            label="שם המשתנה"
+            label="Variable name"
             value={newVariableName}
             onChange={(e) => setNewVariableName(e.target.value)}
             sx={{ mt: 1, mb: 2 }}
           />
           <TextField
             fullWidth
-            label="ערך ברירת מחדל"
+            label="Default value"
             value={newVariableDefault}
             onChange={(e) => setNewVariableDefault(e.target.value)}
           />
@@ -1584,10 +1584,10 @@ export default function StateMachinePage() {
             setNewVariableName('');
             setNewVariableDefault('');
           }}>
-            ביטול
+            Cancel
           </Button>
           <Button variant="contained" onClick={addVariable}>
-            {editingVariable ? 'עדכן' : 'הוסף'}
+            {editingVariable ? 'Update' : 'Add'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -1621,7 +1621,7 @@ export default function StateMachinePage() {
           >
             <ChatIcon sx={{ mr: 1 }} />
             <Typography variant="subtitle2" sx={{ flex: 1 }}>
-              צ'אט סימולציה
+              Simulation chat
             </Typography>
             <IconButton size="small" sx={{ color: 'white' }} onClick={() => setChatMinimized(!chatMinimized)}>
               {chatMinimized ? <OpenInFull fontSize="small" /> : <Minimize fontSize="small" />}
@@ -1668,7 +1668,7 @@ export default function StateMachinePage() {
                 <TextField
                   size="small"
                   fullWidth
-                  placeholder="הקלד הודעה..."
+                  placeholder="Type a message..."
                   value={chatInput}
                   onChange={(e) => setChatInput(e.target.value)}
                   onKeyPress={(e) => e.key === 'Enter' && handleChatSubmit()}
