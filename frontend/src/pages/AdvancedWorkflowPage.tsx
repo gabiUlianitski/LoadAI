@@ -3,6 +3,8 @@ import { confirmDialog, promptDialog, showToast } from '../components/UiDialogPr
 import { StartScheduleTab } from '../components/workflow/StartScheduleTab';
 import { VariablesManagerDialog, ManagedVariable } from '../components/workflow/VariablesManagerDialog';
 import { FieldMapperEditor } from '../components/workflow/FieldMapperEditor';
+import { DocumentEmbedderFieldsTab } from '../components/workflow/DocumentEmbedderFieldsTab';
+import { DocumentEmbedderMappingTab } from '../components/workflow/DocumentEmbedderMappingTab';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Box, Typography, TextField, Button, Paper, IconButton, Dialog, Tabs, Tab, Select, MenuItem, FormControl, Chip, CircularProgress, Switch, Divider, Tooltip, InputLabel, Radio, RadioGroup, FormControlLabel } from '@mui/material';
 import { Delete, Edit, Save, Download, AccountTree, Tune, ExpandMore, ExpandLess, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronLeft, ChevronRight, Functions, Input, Output, KeyboardArrowUp,
@@ -44,8 +46,7 @@ function ApiRequestDialog({
   upstreamNode = null,
   upstreamNodes = [],
   onSave, 
-  onClose 
-}: { 
+  onClose, connectorFieldsCache = {}}: { 
   node: WorkflowNode; 
   component: any; 
   flowVariables?: FlowVariable[];
@@ -57,7 +58,7 @@ function ApiRequestDialog({
   upstreamNodes?: WorkflowNode[];
   onSave: (config: Record<string, any>) => void; 
   onClose: () => void;
-}) {
+  connectorFieldsCache?: Record<string, string[]>;}) {
   const { t } = useLabels();
 const [config, setConfig] = useState<Record<string, any>>(() => {
     const initial = { ...node.config };
@@ -1143,6 +1144,60 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
                 ))}
               </Tabs>
             )}
+            {node.type === 'document-embedder' && component.tabs?.[externalTab]?.id === 'fields' && (() => {
+              const up = inputNode || upstreamNodes?.[0];
+              const uCfg = up?.config || {};
+              const cid = uCfg.connectorId || uCfg.connector_id;
+              const cached = cid && Array.isArray(connectorFieldsCache?.[cid]) ? connectorFieldsCache[cid] : [];
+              const rawSample = uCfg.input_sample || uCfg.sample_message || uCfg.sample_data;
+              let sampleRows: Record<string, any>[] = [];
+              if (typeof rawSample === 'string' && rawSample.trim()) {
+                try {
+                  const parsed = JSON.parse(rawSample);
+                  sampleRows = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? [parsed] : []);
+                } catch {}
+              } else if (Array.isArray(rawSample)) {
+                sampleRows = rawSample;
+              }
+              const sampleKeys = sampleRows[0] && typeof sampleRows[0] === 'object' ? Object.keys(sampleRows[0]) : [];
+              const explicit = [
+                ...(Array.isArray(uCfg.output_fields) ? uCfg.output_fields : []),
+                ...(Array.isArray(uCfg.selected_fields) ? uCfg.selected_fields : []),
+                ...(Array.isArray(uCfg.output_mappings) ? uCfg.output_mappings.map((m: any) => m?.output || m?.target || m?.to || m?.field) : []),
+                ...(Array.isArray(config.in_fields) ? config.in_fields : []),
+              ]
+                .map((f: any) => (typeof f === 'string' ? f : f?.name || f?.field))
+                .filter((f: any): f is string => typeof f === 'string' && f.trim().length > 0);
+              const upstreamFields = Array.from(new Set(sampleKeys.length > 0 ? sampleKeys : (explicit.length > 0 ? explicit : cached)));
+              return (
+                <DocumentEmbedderFieldsTab
+                  config={config}
+                  setConfig={setConfig}
+                  upstreamFields={upstreamFields}
+                  onFieldsResolved={(resolved: string[]) => {
+                    const prev: string[] = Array.isArray(config._upstream_fields) ? config._upstream_fields : [];
+                    if (resolved.length > 0 && prev.join('\0') !== resolved.join('\0')) {
+                      setConfig((c: Record<string, any>) => ({ ...c, _upstream_fields: resolved }));
+                    }
+                  }}
+                  sampleRows={sampleRows}
+                  inputSx={inputSx}
+                />
+              );
+            })()}
+            {node.type === 'document-embedder' && component.tabs?.[externalTab]?.id === 'mapping' && (
+              <DocumentEmbedderMappingTab
+                config={config}
+                setConfig={setConfig}
+                outputNode={outputNode}
+                inputSx={inputSx}
+              />
+            )}
+            {node.type === 'document-embedder' && component.tabs?.[externalTab]?.id === 'model' && (
+              <Typography sx={{ fontSize: 11.5, color: '#94a3b8', mb: 2 }}>
+                Chunking only splits long text. Short DB and JSON rows pass through intact.
+              </Typography>
+            )}
             
             {component.type === 'trigger-manual' && externalTab === 1 ? (
               <StartScheduleTab
@@ -1164,6 +1219,11 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
               />
             ) : fields
               .filter((f: any) => {
+                if (node.type === 'document-embedder') {
+                  const activeTabId = component.tabs?.[externalTab]?.id;
+                  if (activeTabId === 'fields' || activeTabId === 'mapping') return false;
+                  return !f.tab || f.tab === activeTabId;
+                }
                 if (component.type !== 'trigger-event') return true;
                 const src = config.platform || 'Local Folder (New File)';
                 if (f.name === 'connector_id') return src !== 'Local Folder (New File)';
@@ -1933,7 +1993,7 @@ interface WorkflowEdge {
   conditionValue?: string;
 }
 
-const VECTOR_NODE_TYPES = new Set(['file-source', 'file-target', 'rdb-source', 'rdb-target', 'data-transform', 'vector-source', 'document-embedder', 'vector-field-mapper', 'vectorvault-projector', 'vector-target', 'vectorvault-trainer', 'vectorvault-model-target']);
+const VECTOR_NODE_TYPES = new Set(['file-source', 'file-target', 'rdb-source', 'rdb-target', 'data-transform', 'vector-source', 'document-embedder', 'vectorvault-projector', 'vector-target', 'vectorvault-trainer', 'vectorvault-model-target']);
 
 /**
  * The Vector Source feeding `nodeId` (side `input`, follows edges backwards) or the Vector Target it feeds
@@ -4817,12 +4877,25 @@ export default function AdvancedWorkflowPage() {
                       Configuration
                     </Typography>
                     {(() => {
-                      const compVal = getComponentValidation(node);
+                      const incomingSrcId = edges.find((c: any) => (c.target ?? c.to) === node.id)?.source ?? edges.find((c: any) => (c.target ?? c.to) === node.id)?.from;
+                      const incomingNode = incomingSrcId ? nodes.find((n) => n.id === incomingSrcId) : undefined;
+                      const incomingSample = incomingNode?.data?.sample?.[0] || incomingNode?.config?.sample?.[0];
+                      const liveUpstreamFields = incomingSample && typeof incomingSample === 'object' ? Object.keys(incomingSample) : [];
+                      const compVal = getComponentValidation(node, liveUpstreamFields);
                       if (!compVal.valid) {
                         return (
                           <Tooltip title={compVal.errors.join(' ? ')} arrow>
                             <Typography sx={{ fontSize: 10, color: '#ef4444', fontWeight: 700 }}>
                               ! Invalid ({compVal.errors[0]})
+                            </Typography>
+                          </Tooltip>
+                        );
+                      }
+                      if (compVal.warnings && compVal.warnings.length > 0) {
+                        return (
+                          <Tooltip title={compVal.warnings.join(' ? ')} arrow>
+                            <Typography sx={{ fontSize: 10, color: '#fbbf24', fontWeight: 600 }}>
+                              ? {compVal.warnings[0]}
                             </Typography>
                           </Tooltip>
                         );
@@ -5004,14 +5077,22 @@ export default function AdvancedWorkflowPage() {
                       <Typography sx={{ fontSize: 10, color: '#707090', p: 1, textAlign: 'center' }}>No fields detected yet</Typography>
                     ) : (
                       <Box sx={{ maxHeight: 170, overflowY: 'auto' }}>
-                        {allFields.map((fn) => {
-                          const hasExplicitIn = Array.isArray(cfg.in_fields) && cfg.in_fields.length > 0; const isIn = isSourceNode ? ((hasExplicitIn ? cfg.in_fields.includes(fn) : inSet.has(fn)) || outSet.has(fn)) : (hasExplicitIn ? cfg.in_fields.includes(fn) : inSet.has(fn));
-                          const isOut = outSet.has(fn);
+                        {(node.type === 'document-embedder'
+                          ? Array.from(new Set(['id', 'embed', 'metadata', ...allFields]))
+                          : allFields
+                        ).map((fn) => {
+                          const isEmbedder = node.type === 'document-embedder';
+                          const isTargetOut = fn === 'id' || fn === 'embed' || fn === 'metadata';
+                          const hasExplicitIn = Array.isArray(cfg.in_fields) && cfg.in_fields.length > 0;
+                          const isIn = isEmbedder
+                            ? (allFields.includes(fn) && (hasExplicitIn ? cfg.in_fields.includes(fn) : inSet.has(fn)))
+                            : (isSourceNode ? ((hasExplicitIn ? cfg.in_fields.includes(fn) : inSet.has(fn)) || outSet.has(fn)) : (hasExplicitIn ? cfg.in_fields.includes(fn) : inSet.has(fn)));
+                          const isOut = isEmbedder ? isTargetOut : outSet.has(fn);
                           return (
                             <Box key={fn} sx={{ display: 'grid', gridTemplateColumns: '1fr 34px 38px', alignItems: 'center', px: 1, py: 0.4, borderBottom: '1px solid rgba(50,50,78,0.45)', '&:hover': { bgcolor: 'rgba(99,102,241,0.08)' } }}>
                               <Typography title={fn} sx={{ fontSize: 10.5, color: '#e2e8f0', fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fn}</Typography>
-                              <Box sx={{ display: 'flex', justifyContent: 'center' }}><input type="checkbox" checked={isIn} onChange={() => toggleInField(fn)} style={{ accentColor: '#22c55e', cursor: 'pointer', width: 13, height: 13 }} /></Box>
-                              <Box sx={{ display: 'flex', justifyContent: 'center' }}><input type="checkbox" checked={isOut} onChange={() => toggleOutField(fn)} style={{ accentColor: '#f59e0b', cursor: 'pointer', width: 13, height: 13 }} /></Box>
+                              <Box sx={{ display: 'flex', justifyContent: 'center' }}><input type="checkbox" checked={isIn} disabled={isEmbedder && !allFields.includes(fn)} onChange={() => toggleInField(fn)} style={{ accentColor: '#22c55e', cursor: 'pointer', width: 13, height: 13 }} /></Box>
+                              <Box sx={{ display: 'flex', justifyContent: 'center' }}><input type="checkbox" checked={isOut} disabled={isEmbedder} onChange={() => toggleOutField(fn)} style={{ accentColor: '#f59e0b', cursor: 'pointer', width: 13, height: 13 }} /></Box>
                             </Box>
                           );
                         })}
@@ -5127,7 +5208,8 @@ export default function AdvancedWorkflowPage() {
                 closeConfigDialog();
               }}
               onClose={closeConfigDialog}
-            />
+              connectorFieldsCache={connectorFieldsCache}
+          />
           )
         )}
       </Dialog>

@@ -1,13 +1,19 @@
 export interface ComponentValidationResult {
   valid: boolean;
   errors: string[];
+  warnings?: string[];
 }
 
-export type ComponentValidatorFn = (config: Record<string, any>) => ComponentValidationResult;
+export type ComponentValidatorFn = (config: Record<string, any>, upstreamFields?: string[]) => ComponentValidationResult;
 
+const ID_LIKE_RE = /^(id|uuid|key)$|_id$/i;
 const isBlank = (v: any): boolean => v === undefined || v === null || String(v).trim() === '';
-const ok = (): ComponentValidationResult => ({ valid: true, errors: [] });
-const result = (errors: string[]): ComponentValidationResult => ({ valid: errors.length === 0, errors });
+const ok = (): ComponentValidationResult => ({ valid: true, errors: [], warnings: [] });
+const result = (errors: string[], warnings: string[] = []): ComponentValidationResult => ({
+  valid: errors.length === 0,
+  errors,
+  warnings,
+});
 
 export const COMPONENT_VALIDATORS: Record<string, ComponentValidatorFn> = {
   'trigger-manual': () => ok(),
@@ -76,11 +82,19 @@ export const COMPONENT_VALIDATORS: Record<string, ComponentValidatorFn> = {
     return result(errors);
   },
 
-  'document-embedder': (cfg) => {
-    if (isBlank(cfg.model_id) && isBlank(cfg.model) && isBlank(cfg.embedding_model)) {
-      return result(['Embedding Model is required']);
+  'document-embedder': (cfg, upstreamFields = []) => {
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    if (isBlank(cfg.embedding_model_id) && isBlank(cfg.model_id) && isBlank(cfg.model) && isBlank(cfg.embedding_model)) {
+      errors.push('Embedding Model is required');
     }
-    return ok();
+    const savedUpstream: string[] = Array.isArray(cfg._upstream_fields) ? cfg._upstream_fields : [];
+    const upstream = upstreamFields.length > 0 ? upstreamFields : savedUpstream;
+    const idCandidate = upstream.find((f) => ID_LIKE_RE.test(f));
+    if (isBlank(cfg.id_field) && idCandidate) {
+      warnings.push(`No ID field selected (using SHA-256 hash); "${idCandidate}" is available for stable upserts`);
+    }
+    return result(errors, warnings);
   },
 
   'api-request': (cfg) => {
@@ -112,13 +126,17 @@ export const COMPONENT_VALIDATORS: Record<string, ComponentValidatorFn> = {
   },
 };
 
-export function runComponentValidation(componentType: string, config: Record<string, any>): ComponentValidationResult {
+export function runComponentValidation(
+  componentType: string,
+  config: Record<string, any>,
+  upstreamFields?: string[],
+): ComponentValidationResult {
   const validator = COMPONENT_VALIDATORS[String(componentType || '').trim()];
-  return validator ? validator(config || {}) : ok();
+  return validator ? validator(config || {}, upstreamFields) : ok();
 }
 
-export function getComponentValidation(node: { type: string; config?: Record<string, any> }): ComponentValidationResult {
-  return runComponentValidation(node.type, node.config || {});
+export function getComponentValidation(node: { type: string; config?: Record<string, any> }, upstreamFields?: string[]): ComponentValidationResult {
+  return runComponentValidation(node.type, node.config || {}, upstreamFields);
 }
 
 export function isComponentValid(node: { type: string; config?: Record<string, any> }): boolean {

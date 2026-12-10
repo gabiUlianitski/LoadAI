@@ -35,8 +35,6 @@ import { VectorTargetConfig } from './configs/VectorTargetConfig';
 import { VectorVaultTrainerConfig } from './configs/VectorVaultTrainerConfig';
 import { ModelTargetConfig } from './configs/ModelTargetConfig';
 import { DocumentEmbedderConfig } from './configs/DocumentEmbedderConfig';
-import { VectorFieldMapperConfig } from './configs/VectorFieldMapperConfig';
-import { RawDataSourceConfig } from './configs/RawDataSourceConfig';
 import { MCPSourceConfig } from './configs/MCPSourceConfig';
 import { RdbSourceConfig } from './configs/RdbSourceConfig';
 import { RdbTargetConfig } from './configs/RdbTargetConfig';
@@ -82,13 +80,11 @@ export const componentRegistry: Record<string, ComponentConfig> = {
   'vectorvault-trainer': VectorVaultTrainerConfig,
   'vectorvault-model-target': ModelTargetConfig,
   'document-embedder': DocumentEmbedderConfig,
-  'raw-data-source': RawDataSourceConfig,
   'mcp-source': MCPSourceConfig,
   'rdb-source': RdbSourceConfig,
   'rdb-target': RdbTargetConfig,
   'file-source': FileSourceConfig,
   'file-target': FileTargetConfig,
-  'vector-field-mapper': VectorFieldMapperConfig,
 };
 
 // Get component by type

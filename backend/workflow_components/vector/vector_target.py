@@ -77,6 +77,15 @@ class VectorTargetComponent(BaseComponent):
         started = time.perf_counter()
         written = batches = 0
         try:
+            mapping = getattr(stream, "target_mapping", None) or {}
+            cfg_merged = dict(connector.get("config") or {})
+            if mapping.get("id"):
+                cfg_merged["id_column"] = mapping["id"]
+            if mapping.get("vector") and connector.get("provider") != "qdrant":
+                cfg_merged["vector_column"] = mapping["vector"]
+            if mapping.get("metadata"):
+                cfg_merged["metadata_column"] = mapping["metadata"]
+            connector = {**connector, "config": cfg_merged}
             writer = make_writer(connector, as_bool(config.get("create_if_missing"), True))
             try:
                 await writer.open(stream.dimensions)

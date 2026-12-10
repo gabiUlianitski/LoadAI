@@ -1,5 +1,5 @@
 """
-Embedding Model Trainer Component
+Train Embedding Model Component
 Trains / domain-adapts an embedding model from a raw text file (.csv, .json, .jsonl)
 and registers the resulting custom model in the Embedding Models catalog.
 """
@@ -142,7 +142,7 @@ def _train_sentence_transformer(
 class VectorVaultTrainerComponent(BaseComponent):
     component_type = "vectorvault-trainer"
     category = "ai_transformation"
-    name = "Embedding Model Trainer"
+    name = "Train Embedding Model"
     description = "Train a custom domain embedding model from raw text data"
     icon = "🎓"
 

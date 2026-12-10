@@ -12,9 +12,9 @@ class MappedVectorStream(VectorStream):
         super().__init__(
             source=getattr(upstream, "source", {"name": "mapped"}),
             batch_size=getattr(upstream, "batch_size", 64),
-            dimensions=upstream.dimensions,
+            dimensions=((upstream.dimensions if upstream is not None else None) if upstream is not None else 0),
             lineage=[*getattr(upstream, "lineage", []), "Field Mapper"],
-            id=f"vs_map_{upstream.id}",
+            id=f"vs_map_{(upstream.id if upstream is not None else None)}",
         )
         self._upstream = upstream
         self._cfg = mapping_cfg
@@ -132,7 +132,7 @@ class VectorFieldMapperComponent(BaseComponent):
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
         stream_id = resolve_stream_id(inputs)
         if not stream_id:
-            return ExecutionResult(success=False, error="No vector stream in the input - connect Document Embedder or Vector Source first")
+            return ExecutionResult(success=False, error="No vector stream in the input - connect Generate Vectors or Vector Source first")
         upstream = get_stream(stream_id)
         if upstream is None:
             return ExecutionResult(success=False, error="Input vector stream expired - run the upstream node again")

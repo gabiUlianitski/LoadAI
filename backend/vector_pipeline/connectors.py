@@ -136,7 +136,7 @@ def row_to_internal(row: Any) -> Dict[str, Any]:
         "name": row["name"],
         "category": row["category"],
         "provider": row["provider"],
-        "config": config,
+        "config": _redact_config_secrets(config),
         "credentials": creds,
         "dimensions": None,
         "status": row["status"] or "untested",
@@ -146,6 +146,20 @@ def row_to_internal(row: Any) -> Dict[str, Any]:
         "updated_at": _iso(row["updated_at"]),
     }
 
+
+
+_SENSITIVE_CONFIG_KEYS = ("api_key", "token", "secret", "password", "connection_string")
+
+def _redact_config_secrets(cfg: dict) -> dict:
+    out = {}
+    for k, v in (cfg or {}).items():
+        if isinstance(v, dict):
+            out[k] = _redact_config_secrets(v)
+        elif isinstance(v, str) and v and any(s in k.lower() for s in _SENSITIVE_CONFIG_KEYS):
+            out[k] = f"****-{v[-4:]}" if len(v) > 4 else "****"
+        else:
+            out[k] = v
+    return out
 
 def row_to_public(row: Any) -> Dict[str, Any]:
     data = row_to_internal(row)

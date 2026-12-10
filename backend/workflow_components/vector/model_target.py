@@ -43,7 +43,7 @@ class EmbeddingModelTargetComponent(BaseComponent):
         if not model_path_str or not dimensions:
             return ExecutionResult(
                 success=False,
-                error="Connect Embedding Model Trainer to this node so it receives the trained model.",
+                error="Connect Train Embedding Model to this node so it receives the trained model.",
             )
 
         dest_type = (config.get("destination_type") or "catalog").strip()

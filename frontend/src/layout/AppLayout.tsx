@@ -45,7 +45,7 @@ export default function AppLayout() {
   const location = useLocation();
   const navigate = useNavigate();
   const [navCollapsed, setNavCollapsed] = useState(false);
-  const [snoozedProjects, setSnoozedProjects] = useState<Record<string, boolean>>({});
+  const [openProjectId, setOpenProjectId] = useState<string | null>(null);
   const [dragOverProjectId, setDragOverProjectId] = useState<string | null>(null);
   const [moveNotice, setMoveNotice] = useState<{ severity: 'success' | 'error'; text: string } | null>(null);
   const [projectRefreshKey, setProjectRefreshKey] = useState(0);
@@ -65,7 +65,7 @@ export default function AppLayout() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Failed to move workflow');
-      setSnoozedProjects((prev) => ({ ...prev, [targetProj.id]: false }));
+      setOpenProjectId(targetProj.id);
       setActiveProject(targetProj.id);
       setProjectRefreshKey((k) => k + 1);
       setMoveNotice({ severity: 'success', text: `Copied "${flowObj.flow_name || 'Workflow'}" to ${targetProj.name}` });
@@ -81,17 +81,17 @@ export default function AppLayout() {
   const isAdmin = activeOrg?.role === 'admin';
   const activeProj = projects.find((p) => p.id === activeProjectId) || projects[0];
 
-  useEffect(() => {
-    if (activeProjectId) {
-      setSnoozedProjects((prev) => ({ ...prev, [activeProjectId]: false }));
-    }
-  }, [activeProjectId]);
+const currentOpenProjectId = openProjectId === '' ? null : (openProjectId ?? activeProj?.id ?? null);
 
   const toggleProjectSnooze = (projectId: string) => {
-    setSnoozedProjects((prev) => ({ ...prev, [projectId]: !prev[projectId] }));
+    setOpenProjectId((prev) => {
+      const cur = prev === '' ? null : (prev ?? activeProj?.id ?? null);
+      return cur === projectId ? '' : projectId;
+    });
   };
 
   const handleSelectProjectItem = (projectId: string, path: string) => {
+    setOpenProjectId(projectId);
     if (projectId !== activeProjectId) {
       setActiveProject(projectId);
     }
@@ -170,8 +170,8 @@ export default function AppLayout() {
           )}
           {projects.map((proj) => {
             const isProjActive = proj.id === (activeProj?.id || '');
-            const isSnoozed = Boolean(snoozedProjects[proj.id]);
-            const isExpanded = !isSnoozed;
+            const isSnoozed = currentOpenProjectId !== proj.id;
+            const isExpanded = currentOpenProjectId === proj.id;
 
             return (
               <Box
@@ -200,7 +200,7 @@ export default function AppLayout() {
                   onClick={() => {
                     if (!isProjActive) {
                       setActiveProject(proj.id);
-                      setSnoozedProjects((prev) => ({ ...prev, [proj.id]: false }));
+                      setOpenProjectId(proj.id);
                     } else {
                       toggleProjectSnooze(proj.id);
                     }

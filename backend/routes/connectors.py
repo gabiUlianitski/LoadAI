@@ -177,6 +177,10 @@ async def create_connector(
             name, connector.category, connector.provider, json.dumps(config), enc_blob,
         )
         return row_to_public(row)
+    except Exception as exc:
+        if exc.__class__.__name__ == "UniqueViolationError":
+            raise HTTPException(status_code=409, detail=f"Connector '{name}' already exists in this project")
+        raise HTTPException(status_code=400, detail=f"Could not save connector: {exc}")
     finally:
         await conn.close()
 

@@ -1,4 +1,5 @@
 ﻿import numpy as np
+import asyncio
 from typing import Any, Dict, List, Optional
 import json, os, urllib.request
 from pathlib import Path
@@ -144,6 +145,14 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
             if mrow:
                 model_path = mrow["model_id"]
                 model_label = mrow["name"]
+            else:
+                mrow = await conn.fetchrow("SELECT name, model_id FROM embedding_models WHERE (id = $1 OR model_id = $1) AND org_id IS NULL", req.model_id)
+                if mrow:
+                    model_path = mrow["model_id"]
+                    model_label = mrow["name"]
+                elif "/" in req.model_id:
+                    model_path = req.model_id
+                    model_label = req.model_id
 
         from vector_pipeline.embeddings import embed_texts_sync, cosine_sim_scores
         q_emb = await asyncio.to_thread(embed_texts_sync, model_path, [query])
@@ -201,7 +210,15 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
                 for h in hits:
                     d = {k: v for k, v in dict(h).items() if k != raw_vec_col and not isinstance(v, (bytes, memoryview))}
                     score = float(d.pop("score", 0.0))
-                    text_val = d.get("text") or d.get("content") or d.get("support_passage") or json.dumps(d, default=str)
+                    meta_obj = d.get("metadata")
+                    if isinstance(meta_obj, str):
+                        try:
+                            meta_obj = json.loads(meta_obj)
+                        except Exception:
+                            meta_obj = {}
+                    if not isinstance(meta_obj, dict):
+                        meta_obj = {}
+                    text_val = d.get("text") or d.get("content") or meta_obj.get("text") or meta_obj.get("content") or d.get("support_passage") or json.dumps(d, default=str)
                     matches.append({"rank": len(matches) + 1, "score": round(score, 4), "text": str(text_val), "metadata": d})
             elif vconn["provider"] == "qdrant":
                 import httpx
@@ -220,6 +237,47 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
                         pl = pt.get("payload") or {}
                         text_val = pl.get("text") or pl.get("content") or json.dumps(pl, default=str)
                         matches.append({"rank": len(matches) + 1, "score": round(float(pt.get("score", 0.0)), 4), "text": str(text_val), "metadata": pl})
+            elif vconn["provider"] == "sqlite_vec":
+                import numpy as np
+                from vector_pipeline.io import open_sqlite, sqlite_path
+
+                db_path = sqlite_path(vconn)
+                table = quote_ident(vcfg(vconn, "collection", "documents"))
+                id_col = quote_ident(vcfg(vconn, "id_column", "id"))
+                vec_col = quote_ident(vcfg(vconn, "vector_column", "embedding"))
+
+                def _search_sqlite():
+                    con = open_sqlite(db_path)
+                    try:
+                        cols = {r[1] for r in con.execute(f"PRAGMA table_info({table})").fetchall()}
+                        sel_meta = ", metadata" if "metadata" in cols else ""
+                        return con.execute(f"SELECT {id_col}, {vec_col}{sel_meta} FROM {table}").fetchall()
+                    finally:
+                        con.close()
+
+                raw_rows = await asyncio.to_thread(_search_sqlite)
+                qv = np.asarray(q_vec, dtype=np.float32)
+                qn = float(np.linalg.norm(qv)) or 1.0
+                scored = []
+                for row in raw_rows:
+                    rid, raw_vec = row[0], row[1]
+                    raw_meta = row[2] if len(row) > 2 else None
+                    if isinstance(raw_vec, (bytes, memoryview)):
+                        dv = np.frombuffer(raw_vec, dtype=np.float32)
+                    elif isinstance(raw_vec, str):
+                        dv = np.asarray(json.loads(raw_vec), dtype=np.float32)
+                    else:
+                        dv = np.asarray(raw_vec, dtype=np.float32)
+                    if dv.shape != qv.shape:
+                        continue
+                    score = float(np.dot(qv, dv) / (qn * (float(np.linalg.norm(dv)) or 1.0)))
+                    meta = json.loads(raw_meta) if isinstance(raw_meta, str) and raw_meta else (raw_meta if isinstance(raw_meta, dict) else {})
+                    meta = {"id": rid, **meta}
+                    text_val = meta.get("text") or meta.get("content") or meta.get("support_passage") or json.dumps(meta, default=str)
+                    scored.append((score, str(text_val), meta))
+                scored.sort(key=lambda x: x[0], reverse=True)
+                for score, text_val, meta in scored[: req.top_k]:
+                    matches.append({"rank": len(matches) + 1, "score": round(score, 4), "text": text_val, "metadata": meta})
             else:
                 raise HTTPException(status_code=400, detail=f"Vector DB provider '{vconn['provider']}' search is not supported in Playground yet")
 

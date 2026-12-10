@@ -1,6 +1,7 @@
+import re
 import asyncio, csv, json
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Tuple, Any, AsyncIterator, Dict, List, Optional
 import numpy as np
 from ..base import BaseComponent, ConfigField, FieldType, ExecutionResult
 from .. import register_component
@@ -116,14 +117,75 @@ async def _extract_rdb_records(connector: Dict[str, Any], table_or_query: str, t
             records.append({"id": str(d.get("id") or f"row_{idx}"), "text": txt, "row": idx})
     return records
 
+_SENSITIVE_FIELDS = {"password", "secret", "token", "ssn", "api_key"}
+_SKIP_EMBED_FIELDS = {"id", "phone", "email", "url", "website", "avatar"}
+_URL_RE = re.compile(r"^https?://", re.I)
+
+
+def _infer_field_selection(records: List[Dict[str, Any]]) -> Tuple[List[str], List[str]]:
+    keys: List[str] = []
+    for rec in records[:25]:
+        for k in rec.keys():
+            if k not in keys:
+                keys.append(k)
+    pdf_meta = {"page", "page_label", "total_pages"}
+    if set(keys) - pdf_meta == {"text"}:
+        return ["text"], [k for k in keys if k in pdf_meta]
+    embed_fields: List[str] = []
+    metadata_fields: List[str] = []
+    for k in keys:
+        low = k.lower()
+        samples = [rec.get(k) for rec in records[:10] if rec.get(k) not in (None, "")]
+        looks_url = bool(samples) and all(isinstance(v, str) and _URL_RE.match(v.strip()) for v in samples)
+        if low not in _SENSITIVE_FIELDS and low not in _SKIP_EMBED_FIELDS and not looks_url:
+            if any(isinstance(v, (str, int, float, bool)) for v in samples):
+                embed_fields.append(k)
+        if low not in _SENSITIVE_FIELDS:
+            metadata_fields.append(k)
+    return embed_fields, metadata_fields
+
+
+def _build_embed_text(rec: Dict[str, Any], embed_fields: List[str]) -> str:
+    if embed_fields == ["text"] and set(rec.keys()) <= {"text", "page"}:
+        return str(rec.get("text") or "").strip()
+    lines: List[str] = []
+    for field in embed_fields:
+        val = rec.get(field)
+        if val is None:
+            continue
+        s = str(val).strip()
+        if s:
+            lines.append(f"{field}: {s}")
+    return "\n".join(lines)
+
+
+def _shape_chunk_payload(raw_id: str, piece: str, c_idx: int, meta: Dict[str, Any], config: Dict[str, Any]) -> Dict[str, Any]:
+    has_mapping = any(config.get(k) for k in ("text_target_field", "metadata_target_field", "field_mappings", "metadata_fields_map"))
+    base = {**meta, "text": piece, "chunk_index": c_idx}
+    if not has_mapping:
+        return base
+    from .field_mapper import MappedVectorStream
+    mapper = MappedVectorStream(upstream=None, mapping_cfg=config)  # type: ignore[arg-type]
+    shaped = mapper._transform_payload(raw_id, base)
+    shaped.setdefault("text", piece)
+    return shaped
+
+
+
 @register_component
+
+
 class DocumentEmbedderComponent(BaseComponent):
     component_type = "document-embedder"
     category = "ai_transformation"
-    name = "Document Embedder"
+    name = "Generate Vectors"
     description = "Chunk & embed raw PDF, JSON, CSV, or DB records into a Vector Stream"
     icon = "🧬"
-    config_tabs = [{"id": "basic", "label": "Model"}, {"id": "chunking", "label": "Chunking"}]
+    config_tabs = [
+        {"id": "fields", "label": "Fields"},
+        {"id": "model", "label": "Model"},
+        {"id": "mapping", "label": "Mapping"},
+    ]
     config_fields = [
         ConfigField(name="embedding_model_id", label="Embedding Model", type=FieldType.MODEL, required=True, tab="basic"),
         ConfigField(name="chunk_size", label="Chunk Size (chars)", type=FieldType.NUMBER, default=500, tab="chunking"),
@@ -200,14 +262,32 @@ class DocumentEmbedderComponent(BaseComponent):
 
         org_scope = str(raw_in.get("_org_id") or "default")
         proj_scope = str(raw_in.get("_project_id") or "default")
+        cfg_embed = [f for f in (config.get("embed_fields") or []) if isinstance(f, str) and f.strip()]
+        cfg_meta = [f for f in (config.get("metadata_fields") or []) if isinstance(f, str) and f.strip()]
+        id_field = (config.get("id_field") or "").strip() or None
+        inferred_embed, inferred_meta = _infer_field_selection(records)
+        embed_fields = cfg_embed or inferred_embed
+        metadata_fields = cfg_meta if cfg_meta else ([] if cfg_embed else inferred_meta)
+
         chunk_items: List[Dict[str, Any]] = []
         for rec in records:
-            pieces = _chunk_text(rec["text"], chunk_size, chunk_overlap)
+            full_text = _build_embed_text(rec, embed_fields) or str(rec.get("text") or "").strip()
+            if not full_text:
+                continue
+            raw_key = rec.get(id_field) if id_field else None
+            if raw_key is not None and str(raw_key).strip():
+                rec_key = str(raw_key).strip()
+            elif id_field is None and not cfg_embed and rec.get("id") is not None and str(rec.get("id")).strip():
+                rec_key = str(rec["id"]).strip()
+            else:
+                rec_key = hashlib.sha256(full_text.encode("utf-8")).hexdigest()[:24]
+
+            filtered_meta = {k: rec[k] for k in metadata_fields if k in rec and rec[k] is not None}
+            pieces = _chunk_text(full_text, chunk_size, chunk_overlap)
             for c_idx, piece in enumerate(pieces):
-                base_id = f"{org_scope}:{proj_scope}:{rec['id']}"
+                base_id = f"{org_scope}:{proj_scope}:{rec_key}"
                 cid = f"{base_id}:c{c_idx}" if len(pieces) > 1 else base_id
-                pl = {k: v for k, v in rec.items() if k not in ("id", "text")}
-                pl.update({"text": piece, "source": connector["name"], "chunk_index": c_idx})
+                pl = _shape_chunk_payload(cid, piece, c_idx, filtered_meta, config)
                 chunk_items.append({"id": cid, "text": piece, "payload": pl})
         if not chunk_items:
             return ExecutionResult(success=False, error=f"No text chunks extracted from '{connector['name']}'")
@@ -228,6 +308,11 @@ class DocumentEmbedderComponent(BaseComponent):
                     yield VectorBatch([x["id"] for x in sl], mat, [x["payload"] for x in sl])
 
         stream = EmbeddedDocumentStream(source=connector, batch_size=batch_size, dimensions=dimensions, lineage=[connector["name"]])
+        stream.target_mapping = {
+            "id": str(config.get("id_target_field") or "").strip(),
+            "vector": str(config.get("vector_target_field") or "").strip(),
+            "metadata": str(config.get("metadata_target_field") or "").strip(),
+        }
         register_stream(stream)
         prev = await stream.peek(min(5, len(chunk_items)))
         return ExecutionResult(

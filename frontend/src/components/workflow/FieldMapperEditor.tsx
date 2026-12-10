@@ -1,8 +1,8 @@
-﻿import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Box, Button, FormControl, MenuItem, Select, Typography } from '@mui/material';
 import { connectorsApi } from '../../lib/connectors';
 
-export function FieldMapperEditor({ config, setConfig, inputNode, outputNode, apiBaseUrl }: any) {
+export function FieldMapperEditor({ config, setConfig, inputNode, outputNode, apiBaseUrl, hideIdField = false, upstreamFieldsOverride = [] }: any) {
   const [inputFields, setInputFields] = useState<string[]>(['id', 'text', 'vector', 'metadata', 'file', 'page', 'chunk_index']);
   const [outputCols, setOutputCols] = useState<{ name: string; type?: string; is_vector?: boolean }[]>([]);
   const [targetLabel, setTargetLabel] = useState('');
@@ -16,14 +16,25 @@ export function FieldMapperEditor({ config, setConfig, inputNode, outputNode, ap
     setLoading(true);
     setStatusMsg('');
     try {
-      const baseInputs = ['id', 'text', 'vector', 'metadata', 'file', 'page', 'chunk_index'];
+      const upstreamOut = [
+        ...(Array.isArray(upstreamFieldsOverride) ? upstreamFieldsOverride : []),
+        ...(Array.isArray(config?.in_fields) ? config.in_fields : []),
+        ...(Array.isArray(inputNode?.config?.output_fields) ? inputNode.config.output_fields : []),
+        ...(Array.isArray(inputNode?.config?.selected_fields) ? inputNode.config.selected_fields : []),
+      ]
+        .map((f: any) => (typeof f === 'string' ? f : f?.name || f?.field))
+        .filter((f: any): f is string => typeof f === 'string' && f.trim().length > 0);
+      const baseInputs = upstreamOut.length > 0
+        ? Array.from(new Set(upstreamOut))
+        : ['id', 'text', 'vector', 'metadata', 'file', 'page', 'chunk_index'];
+      setInputFields(baseInputs);
       const inConnId = inputNode?.config?.connector_id;
       if (inConnId) {
         try {
           const r = await fetch(`${apiBaseUrl}/api/filesystem/connector-preview/${encodeURIComponent(inConnId)}?limit=3`);
           if (r.ok) {
             const d = await r.json();
-            const cols = Array.isArray(d.columns) ? d.columns.map((c: any) => typeof c === 'string' ? c : c?.name).filter(Boolean) : Array.isArray(d.rows) && d.rows.length > 0 ? Object.keys(d.rows) : [];
+            const cols = Array.isArray(d.columns) ? d.columns.map((c: any) => typeof c === 'string' ? c : c?.name).filter(Boolean) : Array.isArray(d.rows) && d.rows.length > 0 && d.rows[0] && typeof d.rows[0] === 'object' ? Object.keys(d.rows[0]) : [];
             if (cols.length) setInputFields(Array.from(new Set([...baseInputs, ...cols])));
           }
         } catch {}
@@ -86,7 +97,7 @@ export function FieldMapperEditor({ config, setConfig, inputNode, outputNode, ap
         <Button size="small" onClick={loadSchemas} disabled={loading} sx={{ color: '#a78bfa', fontSize: 11 }}>{loading ? 'Loading...' : '↻ Refresh Schema'}</Button>
       </Box>
       {statusMsg && <Typography sx={{ fontSize: 11, color: '#f59e0b', mb: 1.5 }}>{statusMsg}</Typography>}
-      {!hiddenRows.includes('id') && renderRow('Record Primary Key (Input ID → Target ID Column)', config.id_source_field || 'id', (v: string) => setConfig({ ...config, id_source_field: v }), config.id_target_field ?? 'id', (v: string) => setConfig({ ...config, id_target_field: v }), true, () => setConfig({ ...config, id_source_field: '', id_target_field: '', hidden_rows: [...hiddenRows, 'id'] }))}
+      {!hideIdField && !hiddenRows.includes('id') && renderRow('Record Primary Key (Input ID → Target ID Column)', config.id_source_field || 'id', (v: string) => setConfig({ ...config, id_source_field: v }), config.id_target_field ?? 'id', (v: string) => setConfig({ ...config, id_target_field: v }), true, () => setConfig({ ...config, id_source_field: '', id_target_field: '', hidden_rows: [...hiddenRows, 'id'] }))}
       {!hiddenRows.includes('text') && renderRow('Chunk Text (Input Text → Target Text/Content Column)', config.text_source_field || 'text', (v: string) => setConfig({ ...config, text_source_field: v }), config.text_target_field || '', (v: string) => setConfig({ ...config, text_target_field: v }), true, () => setConfig({ ...config, text_target_field: '', hidden_rows: [...hiddenRows, 'text'] }))}
       {!hiddenRows.includes('vector') && renderRow('Embedding Vector (Input Vector → Target Vector Column)', config.vector_source_field || 'vector', (v: string) => setConfig({ ...config, vector_source_field: v }), config.vector_target_field ?? detectedVectorCol, (v: string) => setConfig({ ...config, vector_target_field: v }), true, () => setConfig({ ...config, vector_target_field: '', hidden_rows: [...hiddenRows, 'vector'] }))}
       {!hiddenRows.includes('metadata') && renderRow('Metadata JSONB (Extra Fields → Target JSONB Column)', config.metadata_source_field || 'metadata', (v: string) => setConfig({ ...config, metadata_source_field: v }), config.metadata_target_field || '', (v: string) => setConfig({ ...config, metadata_target_field: v }), true, () => setConfig({ ...config, metadata_target_field: '', hidden_rows: [...hiddenRows, 'metadata'] }))}

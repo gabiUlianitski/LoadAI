@@ -3,7 +3,7 @@ import { ComponentConfig } from '../types';
 export const VectorVaultTrainerConfig: ComponentConfig = {
   type: 'vectorvault-trainer',
   category: 'ai_transformation',
-  name: 'Embedding Model Trainer',
+  name: 'Train Embedding Model',
   description: 'Train a custom domain embedding model from raw text data',
   icon: '🎓',
   tabs: [

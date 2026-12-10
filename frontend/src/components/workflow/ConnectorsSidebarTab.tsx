@@ -9,7 +9,7 @@ import { useLabels } from '../../contexts/LabelsContext';
 import { Connector, connectorsApi, providerInfo } from '../../lib/connectors';
 import { componentRegistry } from './index';
 
-const VECTOR_TYPES = ['raw-data-source', 'vector-source', 'vector-target', 'vectorvault-model-target'];
+const VECTOR_TYPES = ['vector-source', 'vector-target', 'vectorvault-model-target'];
 const DATA_TYPES = ['rdb-source', 'rdb-target', 'file-source', 'file-target'];
 const STATUS_COLOR: Record<string, string> = { connected: '#22c55e', untested: '#8080a0', error: '#ef4444' };
 

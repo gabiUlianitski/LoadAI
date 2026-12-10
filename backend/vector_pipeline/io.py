@@ -640,11 +640,15 @@ class SqliteWriter(VectorWriter):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.conn = open_sqlite(path)
         if self.create_if_missing:
-            self.conn.execute(f"CREATE TABLE IF NOT EXISTS {self.table} ({self.id_column} TEXT PRIMARY KEY, {self.column} TEXT)")
-        self.sql = f"INSERT OR REPLACE INTO {self.table} ({self.id_column}, {self.column}) VALUES (?, ?)"
+            self.conn.execute(f"CREATE TABLE IF NOT EXISTS {self.table} ({self.id_column} TEXT PRIMARY KEY, {self.column} TEXT, metadata TEXT)")
+        cols = {r[1] for r in self.conn.execute(f"PRAGMA table_info({self.table})").fetchall()}
+        if "metadata" not in cols:
+            self.conn.execute(f"ALTER TABLE {self.table} ADD COLUMN metadata TEXT")
+        self.sql = f"INSERT OR REPLACE INTO {self.table} ({self.id_column}, {self.column}, metadata) VALUES (?, ?, ?)"
 
     async def write(self, batch: VectorBatch) -> None:
-        rows = [(rid, json.dumps(vector.tolist())) for rid, vector in zip(batch.ids, batch.vectors)]
+        metas = batch.payloads or [{} for _ in batch.ids]
+        rows = [(rid, json.dumps(vector.tolist()), json.dumps(meta or {}, default=str)) for rid, vector, meta in zip(batch.ids, batch.vectors, metas)]
 
         def _insert() -> None:
             self.conn.executemany(self.sql, rows)

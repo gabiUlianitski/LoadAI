@@ -21,7 +21,12 @@ def _fernet() -> Fernet:
     raw = getattr(config, "ENCRYPTION_KEY", "")
     if not raw:
         raise RuntimeError("ENCRYPTION_KEY is not configured in backend/config.py")
-    return Fernet(raw.encode("utf-8") if isinstance(raw, str) else raw)
+    key_bytes = raw.strip().encode("utf-8") if isinstance(raw, str) else raw
+    try:
+        return Fernet(key_bytes)
+    except ValueError:
+        import base64, hashlib
+        return Fernet(base64.urlsafe_b64encode(hashlib.sha256(key_bytes).digest()))
 
 
 def split_and_encrypt_config(raw_config: dict[str, Any], existing_encrypted: bytes | None = None) -> tuple[dict[str, Any], bytes | None]:

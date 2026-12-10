@@ -3,7 +3,7 @@ Vector Components
 VectorVault cross-model migration & domain training:
   - Migration: Vector Source -> VectorVault Projector -> Vector Target
   - Training:  File Connector -> VectorVault Trainer -> Embedding Model Target
-  - Ingestion: Raw Source -> Document Embedder -> Vector Target
+  - Ingestion: Raw Source -> Generate Vectors -> Vector Target
 """
 from .vector_source import VectorSourceComponent
 from .vector_projector import VectorVaultProjectorComponent

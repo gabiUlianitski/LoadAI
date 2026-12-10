@@ -232,6 +232,24 @@ async def _declared_dimensions(client: httpx.AsyncClient, connector: Dict[str, A
 
 async def probe(connector: Dict[str, Any]) -> Dict[str, Any]:
     """GET <project_url>/rest/v1/<table>?select=<vector_col>&limit=1 and measure the returned vector."""
+    if not str((connector.get("config") or {}).get("collection") or "").strip():
+        _tls_unverified.set(False)
+        async with _client() as client:
+            spec = await _openapi(client, connector)
+        tables = sorted(_definitions(spec).keys())
+        host = urlparse(project_base(connector)).netloc
+        return {
+            "status": "connected",
+            "message": f"Connected over HTTPS to {host} ({len(tables)} exposed table(s))",
+            "dimensions": None,
+            "details": {
+                "transport": "https",
+                "host": host,
+                "table": None,
+                "tables": tables,
+                "tls_verified": not _tls_unverified.get(),
+            },
+        }
     url, schema, table = _table_url(connector)
     column = check_column(cfg(connector, "vector_column", "embedding"), "vector column")
     host = urlparse(url).netloc
