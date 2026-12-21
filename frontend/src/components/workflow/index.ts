@@ -21,12 +21,11 @@ import { FirecrawlConfig } from './configs/FirecrawlConfig';
 import { ChromeExtConfig } from './configs/ChromeExtConfig';
 import { WebAgentConfig } from './configs/WebAgentConfig';
 import { SearchApiConfig } from './configs/SearchApiConfig';
-import { SlackConfig } from './configs/SlackConfig';
+import { SlackConfig, SlackSourceConfig, SlackTargetConfig } from './configs/SlackConfig';
 import { GoogleSheetsConfig } from './configs/GoogleSheetsConfig';
 import { GmailConfig } from './configs/GmailConfig';
-import { AirtableConfig } from './configs/AirtableConfig';
+import { AirtableConfig, AirtableSourceConfig, AirtableTargetConfig } from './configs/AirtableConfig';
 import { PipedreamConfig } from './configs/PipedreamConfig';
-import { CustomCodeConfig } from './configs/CustomCodeConfig';
 import { ReusableConfig } from './configs/ReusableConfig';
 import { StateStoreConfig } from './configs/StateStoreConfig';
 import { VectorSourceConfig } from './configs/VectorSourceConfig';
@@ -63,14 +62,17 @@ export const componentRegistry: Record<string, ComponentConfig> = {
   'chrome-ext': ChromeExtConfig,
   'web-agent': WebAgentConfig,
   'searchapi': SearchApiConfig,
-  // Integrations
+  // Integrations (Connectors sidebar)
   'slack': SlackConfig,
+  'slack-source': SlackSourceConfig,
+  'slack-target': SlackTargetConfig,
   'google-sheets': GoogleSheetsConfig,
+  'gmail-source': GmailConfig,
   'gmail': GmailConfig,
   'airtable': AirtableConfig,
+  'airtable-source': AirtableSourceConfig,
+  'airtable-target': AirtableTargetConfig,
   'pipedream': PipedreamConfig,
-  // Custom
-  'custom-code': CustomCodeConfig,
   'reusable': ReusableConfig,
   'state-store': StateStoreConfig,
   // Vector / VectorVault
@@ -110,7 +112,6 @@ export const categories: { id: ComponentCategory; label: string; icon: string }[
   { id: 'ai_transformation', label: 'AI Transformation', icon: '🧠' },
   { id: 'scraping', label: 'Web Scraping', icon: '🕷️' },
   { id: 'integrations', label: 'Integrations', icon: '🔌' },
-  { id: 'custom', label: 'Custom', icon: '🔧' },
   { id: 'vector', label: 'Vector / VectorVault', icon: '🧬' },
 ];
 

@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Box, Button, Checkbox, Chip, CircularProgress, IconButton, MenuItem, Select, TextField, Typography,
 } from '@mui/material';
-import { Close, InsertDriveFile, Refresh, Save, Storage, Message } from '@mui/icons-material';
+import { Close, InsertDriveFile, Refresh, Check, Storage, Message } from '@mui/icons-material';
 import ConnectorSelect from './ConnectorSelect';
 import JsonPathBuilderModal from './JsonPathBuilderModal';
 import { Connector, ConnectorCategory, connectorsApi } from '../../lib/connectors';
@@ -56,7 +56,7 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
   const [statusMsg, setStatusMsg] = useState<{ text: string; error?: boolean } | null>(null);
 
   const allowedCategories: ConnectorCategory[] =
-    node.type === 'rdb-source' ? ['rdb', 'db'] : node.type === 'file-source' ? ['file', 'storage'] : ['file', 'storage', 'rdb', 'db', 'mcp'];
+    node.type === 'rdb-source' ? ['rdb', 'db'] : node.type === 'file-source' ? ['file', 'storage'] : ['file', 'storage', 'rdb', 'db', 'integrations'];
 
   useEffect(() => {
     if (!config.connector_id) { setConnectorMeta(null); return; }
@@ -602,7 +602,7 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
 
       <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1.5, px: 2.5, py: 1.5, borderTop: '1px solid #2d2d4a', bgcolor: '#1a1a2e', flexShrink: 0 }}>
         <Button onClick={onClose} sx={{ color: '#cbd5e1', textTransform: 'none' }}>Cancel</Button>
-        <Button variant="contained" startIcon={<Save />} onClick={() => {
+        <Button variant="contained" startIcon={<Check />} onClick={() => {
           const fieldNames = Array.isArray(config.parsed_fields)
             ? config.parsed_fields.map((f: any) => (typeof f === 'string' ? f : f?.name)).filter(Boolean)
             : [];
@@ -619,7 +619,7 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
             is_valid: vRes.valid,
             validation_errors: vRes.errors,
           });
-        }} sx={{ bgcolor: '#6366f1', '&:hover': { bgcolor: '#4f46e5' }, textTransform: 'none' }}>Save</Button>
+        }} sx={{ bgcolor: '#6366f1', '&:hover': { bgcolor: '#4f46e5' }, textTransform: 'none' }}>OK</Button>
       </Box>
     </Box>
   );

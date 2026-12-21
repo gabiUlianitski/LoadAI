@@ -36,12 +36,13 @@ export default function ModelSelect({
   emptyLabel,
 }: ModelSelectProps) {
   const { t } = useLabels();
-  const fits = (m: EmbeddingModel) => (!dimensions || m.dimensions === dimensions) && m.id !== excludeId;
-  const visible = models.filter((m) => m.id === value || fits(m));
-  const selected = models.find((m) => m.id === value);
+  const list: EmbeddingModel[] = Array.isArray(models) ? models : Array.isArray((models as any)?.models) ? (models as any).models : [];
+  const fits = (m: EmbeddingModel) => m.is_verified !== false && (!dimensions || m.dimensions === dimensions) && m.id !== excludeId;
+  const visible = list.filter((m) => m.id === value || fits(m));
+  const selected = list.find((m) => m.id === value);
   const missing = Boolean(value) && !loading && !selected;
   const mismatch = Boolean(selected && !fits(selected));
-  const nothingFits = !loading && !error && models.length > 0 && !models.some(fits);
+  const nothingFits = !loading && !error && list.length > 0 && !list.some(fits);
 
   return (
     <Box>
@@ -91,7 +92,7 @@ export default function ModelSelect({
         </Tooltip>
       </Box>
       {error && <Typography sx={{ fontSize: 11, color: '#ef4444', mt: 0.5 }}>⚠️ {t('models.load_error')}: {error}</Typography>}
-      {!error && !loading && models.length === 0 && (
+      {!error && !loading && list.length === 0 && (
         <Typography sx={{ fontSize: 11, color: '#f59e0b', mt: 0.5 }}>💡 {t('models.none_available')}</Typography>
       )}
       {nothingFits && dimensions && (

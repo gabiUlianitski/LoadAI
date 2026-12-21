@@ -7,7 +7,6 @@ from ..base import BaseComponent, ConfigField, FieldType, ExecutionResult
 from .. import register_component
 
 
-@register_component
 class CustomCodeComponent(BaseComponent):
     component_type = "custom-code"
     category = "custom"

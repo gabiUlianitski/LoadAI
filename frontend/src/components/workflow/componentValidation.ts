@@ -55,7 +55,7 @@ export const COMPONENT_VALIDATORS: Record<string, ComponentValidatorFn> = {
     if (isBlank(cfg.connector_id) && isBlank(cfg.connectorId)) errors.push('Target Connector is required');
     const hasFile = !isBlank(cfg.filename) || !isBlank(cfg.output_filename) || !isBlank(cfg.target_file) || !isBlank(cfg.output_file) || !isBlank(cfg.file_name) || !isBlank(cfg.file_path) || !isBlank(cfg.output_file_path);
     const hasSplit = !isBlank(cfg.split_by) && String(cfg.split_by).trim() !== '__split__';
-    if (!hasFile && !hasSplit) {
+    if (!Boolean((cfg as Record<string, unknown> | undefined)?.incremental_id) && (!hasFile && !hasSplit)) {
       errors.push('Output Filename or Split Field is required');
     }
     return result(errors);
@@ -91,7 +91,7 @@ export const COMPONENT_VALIDATORS: Record<string, ComponentValidatorFn> = {
     const savedUpstream: string[] = Array.isArray(cfg._upstream_fields) ? cfg._upstream_fields : [];
     const upstream = upstreamFields.length > 0 ? upstreamFields : savedUpstream;
     const idCandidate = upstream.find((f) => ID_LIKE_RE.test(f));
-    if (isBlank(cfg.id_field) && idCandidate) {
+    if (!cfg.incremental_id && isBlank(cfg.id_field) && idCandidate) {
       warnings.push(`No ID field selected (using SHA-256 hash); "${idCandidate}" is available for stable upserts`);
     }
     return result(errors, warnings);

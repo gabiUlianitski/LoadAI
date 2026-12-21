@@ -11,6 +11,7 @@ import AppLayout from './layout/AppLayout';
 import AdminLayout from './layout/AdminLayout';
 import LoginPage from './pages/LoginPage';
 import AdvancedWorkflowPage from './pages/AdvancedWorkflowPage';
+import WorkflowExecutionsPage from './pages/WorkflowExecutionsPage';
 import StateMachinePage from './pages/StateMachinePage';
 import TemplatesPage from './pages/TemplatesPage';
 import ApiBuilderPage from './pages/ApiBuilderPage';
@@ -48,6 +49,7 @@ function AppShell() {
               <Route path="/" element={<AppLayout />}>
                 <Route index element={<Navigate to="/advanced-workflow" replace />} />
                 <Route path="advanced-workflow" element={<AdvancedWorkflowPage />} />
+            <Route path="executions" element={<WorkflowExecutionsPage />} />
                 <Route path="state-machine" element={<StateMachinePage />} />
                 <Route path="templates" element={<TemplatesPage />} />
                 <Route path="api-builder" element={<ApiBuilderPage />} />

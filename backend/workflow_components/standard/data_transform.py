@@ -110,6 +110,61 @@ def _apply_transformation_code(
         i += 1
     return applied
 
+import json as _json, math as _math, datetime as _datetime
+
+
+def _apply_python_code(
+    code: str, in_row: Dict[str, Any], out_row: Dict[str, Any], idx: int, flow_vars: Dict[str, Any] | None = None, global_vars: Dict[str, Any] | None = None
+) -> List[str]:
+    in_dd = _DotDict(in_row)
+    out_dd = _DotDict(out_row)
+    vars_dd = _DotDict(flow_vars or {})
+    glob_dd = _DotDict(global_vars or flow_vars or {})
+    safe_builtins = {
+        "int": int, "float": float, "str": str, "bool": bool, "len": len,
+        "min": min, "max": max, "sum": sum, "abs": abs, "round": round,
+        "sorted": sorted, "enumerate": enumerate, "range": range, "zip": zip,
+        "list": list, "dict": dict, "set": set, "tuple": tuple,
+        "isinstance": isinstance, "any": any, "all": all,
+    }
+    ns: Dict[str, Any] = {
+        "__builtins__": safe_builtins,
+        "input": in_dd,
+        "row": in_dd,
+        "output": out_dd,
+        "vars": vars_dd,
+        "global_vars": glob_dd,
+        "index": idx,
+        "json": _json,
+        "re": re,
+        "math": _math,
+        "datetime": _datetime,
+        "substring": _fn_substring,
+        "substr": _fn_substring,
+        "upper": lambda v: "" if v is None else str(v).upper(),
+        "lower": lambda v: "" if v is None else str(v).lower(),
+        "trim": lambda v: "" if v is None else str(v).strip(),
+        "replace": lambda v, a, b: "" if v is None else str(v).replace(str(a), str(b)),
+        "concat": lambda *args: "".join("" if a is None else str(a) for a in args),
+        "left": lambda v, n: "" if v is None else str(v)[: max(0, int(n))],
+        "right": lambda v, n: "" if v is None else (str(v)[-int(n) :] if int(n) > 0 else ""),
+        "coalesce": lambda *args: next((a for a in args if a is not None and a != ""), None),
+    }
+    stripped = (code or "").strip()
+    if any(re.match(r"^\s*return\b", l) for l in stripped.splitlines()):
+        indented = "\n".join("    " + l for l in stripped.splitlines())
+        exec(f"def __transform_fn():\n{indented}", ns, ns)
+        res = ns["__transform_fn"]()
+        if isinstance(res, dict):
+            out_row.clear()
+            out_row.update(res)
+            return list(res.keys())
+    else:
+        exec(stripped, ns, ns)
+    out_row.update(dict(out_dd))
+    return list(out_dd.keys())
+
+
 @register_component
 class DataTransformComponent(BaseComponent):
     component_type = "data-transform"
@@ -155,6 +210,7 @@ class DataTransformComponent(BaseComponent):
         blocks = config.get("transformation_blocks") or []
         selected = config.get("selected_fields") or []
         transform_code = str(config.get("transformation_code") or "")
+        code_language = str(config.get("code_language") or "javascript").strip().lower()
         flow_vars = raw.get("_flow_variables") if isinstance(raw, dict) and isinstance(raw.get("_flow_variables"), dict) else {}
         global_vars = raw.get("_global_variables") if isinstance(raw, dict) and isinstance(raw.get("_global_variables"), dict) else flow_vars
 
@@ -191,7 +247,10 @@ class DataTransformComponent(BaseComponent):
                 out_row = dict(row)
 
             if transform_code.strip():
-                applied = _apply_transformation_code(transform_code, row, out_row, idx, flow_vars)
+                if code_language == "python":
+                    applied = _apply_python_code(transform_code, row, out_row, idx, flow_vars, global_vars)
+                else:
+                    applied = _apply_transformation_code(transform_code, row, out_row, idx, flow_vars, global_vars)
                 if idx == 0:
                     code_rules_logged = applied
 

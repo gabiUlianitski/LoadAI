@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 from credential_vault import decrypt_secrets, split_and_encrypt_config
 from database import get_connection
 
-CATEGORIES = ("db", "model", "file", "rdb", "storage", "mcp", "llm")
+CATEGORIES = ("db", "model", "file", "rdb", "storage", "integrations", "llm", "scrape")
 
 PROVIDERS: Dict[str, Dict[str, str]] = {
     "pgvector": {"category": "db", "label": "PostgreSQL / Supabase (TCP & HTTPS)"},
@@ -31,10 +31,16 @@ PROVIDERS: Dict[str, Dict[str, str]] = {
     "s3": {"category": "file", "label": "AWS S3 Bucket"},
     "postgresql": {"category": "db", "label": "PostgreSQL (Legacy)"},
     "local_files": {"category": "storage", "label": "Local files"},
-    "mcp_server": {"category": "mcp", "label": "MCP Server (HTTP / SSE / Stdio)"},
+    "slack": {"category": "integrations", "label": "Slack"},
+    "airtable": {"category": "integrations", "label": "Airtable"},
+    "google_sheets": {"category": "integrations", "label": "Google Sheets"},
+    "gmail": {"category": "integrations", "label": "Gmail"},
+    "mcp_server": {"category": "integrations", "label": "MCP Server (HTTP / SSE / Stdio)"},
     "openai_llm": {"category": "llm", "label": "OpenAI (GPT)"},
     "anthropic_llm": {"category": "llm", "label": "Anthropic (Claude)"},
     "gemini_llm": {"category": "llm", "label": "Google (Gemini)"},
+    "firecrawl": {"category": "scrape", "label": "Firecrawl"},
+    "searchapi": {"category": "scrape", "label": "SearchAPI"},
 }
 
 MASK_PREFIX = "****"
@@ -175,6 +181,22 @@ SELECT_COLUMNS = """
     id, org_id, project_id, name, category, provider, config_json, credentials_json, encrypted_secrets,
     status, status_message, last_tested_at, created_at, updated_at
 """
+
+
+
+async def ensure_integrations_category_allowed() -> None:
+    try:
+        conn = await get_connection()
+        try:
+            await conn.execute("ALTER TABLE connectors DROP CONSTRAINT IF EXISTS connectors_category_check")
+            await conn.execute(
+                "ALTER TABLE connectors ADD CONSTRAINT connectors_category_check "
+                "CHECK (category IN ('db', 'model', 'file', 'rdb', 'storage', 'integrations', 'llm', 'scrape'))"
+            )
+        finally:
+            await conn.close()
+    except Exception:
+        pass
 
 
 async def load_connector(

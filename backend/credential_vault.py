@@ -12,7 +12,7 @@ import config
 
 SECRET_KEYS = frozenset({
     "api_key", "password", "secret", "secret_key", "access_token",
-    "private_key", "connection_string", "dsn", "token", "client_secret",
+    "private_key", "connection_string", "dsn", "token", "client_secret", "bot_token", "webhook_url", "refresh_token", "app_password",
 })
 MASK = "********"
 

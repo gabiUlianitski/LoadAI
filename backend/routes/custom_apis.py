@@ -2,7 +2,7 @@
 Custom API Registry Routes
 """
 from typing import Optional, Dict, Any
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Body
 from pydantic import BaseModel
 from database import get_connection
 from config import API_BASE_URL
@@ -204,6 +204,50 @@ async def create_api(api: ApiCreate):
         await conn.close()
 
 
+async def _sync_api_registry_to_webhook_flow(conn, api_key: str):
+    if not api_key.startswith("webhook_flow_"):
+        return
+    try:
+        flow_id = int(api_key.replace("webhook_flow_", "", 1))
+    except ValueError:
+        return
+    reg = await conn.fetchrow("SELECT method, endpoint, params FROM flw_api_registry WHERE api_key = $1", api_key)
+    flow_row = await conn.fetchrow("SELECT states FROM flw_state_machine WHERE id = $1", flow_id)
+    if not reg or not flow_row:
+        return
+    states = json.loads(flow_row["states"]) if isinstance(flow_row["states"], str) else (flow_row["states"] or [])
+    if not isinstance(states, list):
+        return
+    raw_params = reg["params"]
+    parsed = json.loads(raw_params) if isinstance(raw_params, str) else (raw_params or {})
+    if isinstance(parsed, dict) and {"flow_id", "payload_schema"} <= set(parsed.keys()):
+        sv = parsed.get("payload_schema")
+        schema_str = sv if isinstance(sv, str) else json.dumps(sv or {}, indent=2)
+    else:
+        schema_str = json.dumps(parsed or {}, indent=2)
+    ep = str(reg["endpoint"] or "")
+    slug = ep.split("/custom-apis/hooks/", 1)[1].strip("/") if "/custom-apis/hooks/" in ep else ""
+    for node in states:
+        if isinstance(node, dict) and ((node.get("data") or {}).get("nodeType") or node.get("type")) == "trigger-webhook":
+            data = node.get("data") or {}
+            cfg = dict(data.get("config") or {})
+            cfg["payload_schema"] = schema_str
+            if slug:
+                cfg["api_slug"] = slug
+            if reg["method"] == "GET":
+                cfg["allowed_methods"] = "POST and GET"
+            elif reg["method"] == "POST" and cfg.get("allowed_methods") == "POST and GET":
+                cfg["allowed_methods"] = "POST only"
+            if isinstance(parsed, dict):
+                for k in ("auth_type", "auth_header", "auth_secret"):
+                    if k in parsed:
+                        cfg[k] = parsed[k]
+            data["config"] = cfg
+            node["data"] = data
+            await conn.execute("UPDATE flw_state_machine SET states = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2", json.dumps(states), flow_id)
+            break
+
+
 @router.put("/{api_key}")
 async def update_api(api_key: str, api: ApiUpdate):
     """Update an existing API"""
@@ -270,11 +314,117 @@ async def update_api(api_key: str, api: ApiUpdate):
         
         if not result:
             raise HTTPException(status_code=404, detail="API not found")
+        await _sync_api_registry_to_webhook_flow(conn, api_key)
         
         return {"updated": True, "id": result["id"]}
     finally:
         await conn.close()
 
+
+@router.get("/{api_key}/usage")
+async def get_api_usage(api_key: str):
+    """Return all workflows that reference this API or webhook."""
+    conn = await get_connection()
+    try:
+        api = await conn.fetchrow(
+            "SELECT api_key, name, endpoint, params FROM flw_api_registry WHERE api_key = $1",
+            api_key,
+        )
+        if not api:
+            raise HTTPException(status_code=404, detail="API not found")
+
+        endpoint = api["endpoint"] or ""
+        slug = endpoint.replace("/custom-apis/hooks/", "") if endpoint.startswith("/custom-apis/hooks/") else ""
+        params = api["params"] or {}
+        while isinstance(params, str):
+            try:
+                params = json.loads(params)
+            except Exception:
+                break
+        linked_flow_id = params.get("flow_id") if isinstance(params, dict) else None
+
+        affected = {}
+        rows = await conn.fetch("SELECT id, flow_name, states FROM flw_state_machine ORDER BY id ASC")
+        for r in rows:
+            fid = r["id"]
+            fname = r["flow_name"] or f"Flow #{fid}"
+            reasons = []
+            if linked_flow_id and str(fid) == str(linked_flow_id):
+                reasons.append("Primary Webhook Target")
+
+            states = r["states"] or []
+            if isinstance(states, str):
+                try:
+                    states = json.loads(states)
+                except Exception:
+                    states = []
+            nodes = states.values() if isinstance(states, dict) else (states if isinstance(states, list) else [])
+            for n in nodes:
+                if not isinstance(n, dict):
+                    continue
+                ntype = n.get("type", "")
+                cfg = n.get("config") or {}
+                if ntype == "trigger-webhook":
+                    if (
+                        cfg.get("existing_webhook_key") == api_key
+                        or (slug and cfg.get("api_slug") == slug)
+                        or (endpoint and endpoint in str(cfg.get("webhook_url", "")))
+                    ):
+                        reasons.append("Webhook Trigger Node")
+                elif ntype == "api-request":
+                    if (
+                        cfg.get("internal_api_key") == api_key
+                        or (endpoint and endpoint == cfg.get("internal_api_endpoint"))
+                    ):
+                        reasons.append("API Request Node")
+
+            if reasons:
+                affected[fid] = {
+                    "flow_id": fid,
+                    "flow_name": fname,
+                    "roles": sorted(set(reasons)),
+                }
+
+        return {
+            "api_key": api_key,
+            "name": api["name"],
+            "endpoint": endpoint,
+            "affected_workflows": list(affected.values()),
+        }
+    finally:
+        await conn.close()
+
+
+@router.post("/{api_key}/snooze")
+async def snooze_api(api_key: str, payload: dict = Body(default={})):
+    """Temporarily pause/snooze an API endpoint without deleting it."""
+    minutes = int(payload.get("minutes") or 0)
+    conn = await get_connection()
+    try:
+        row = await conn.fetchrow(
+            "SELECT id, name, params FROM flw_api_registry WHERE api_key = $1",
+            api_key,
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="API not found")
+        params = row["params"] or {}
+        while isinstance(params, str):
+            try:
+                params = json.loads(params)
+            except Exception:
+                params = {}
+        if not isinstance(params, dict):
+            params = {}
+        params["snoozed"] = True
+        params["snooze_minutes"] = minutes
+        await conn.execute(
+            "UPDATE flw_api_registry SET is_active = false, params = $1, updated_at = CURRENT_TIMESTAMP WHERE api_key = $2",
+            json.dumps(params),
+            api_key,
+        )
+        return {"snoozed": True, "api_key": api_key, "name": row["name"], "minutes": minutes}
+    finally:
+        await conn.close()
 
 @router.delete("/{api_key}")
 async def delete_api(api_key: str):
@@ -517,21 +667,42 @@ async def generate_api_request(api_key: str):
         endpoint = api['endpoint']
         method = api['method']
         params = json.loads(api['params']) if api['params'] else {}
+        if isinstance(params, dict) and "payload_schema" in params:
+            raw_ps = params.get("payload_schema")
+            while isinstance(raw_ps, str):
+                try:
+                    raw_ps = json.loads(raw_ps)
+                except Exception:
+                    break
+            params = raw_ps if isinstance(raw_ps, (dict, list)) else {}
         
         # Generate sample request based on method and params
         sample_request = {}
         
         if method in ['POST', 'PUT', 'PATCH']:
+            # Unwrap webhook payload_schema if stored inside params metadata
+            if isinstance(params, dict) and "payload_schema" in params:
+                raw_ps = params.get("payload_schema")
+                while isinstance(raw_ps, str):
+                    try:
+                        raw_ps = json.loads(raw_ps)
+                    except Exception:
+                        break
+                body_source = raw_ps if isinstance(raw_ps, (dict, list)) else {}
+            else:
+                body_source = params
+
             # Generate body from params or smart defaults
-            if params:
+            if body_source:
                 # Handle both dict and list formats for params
-                if isinstance(params, dict):
+                if isinstance(body_source, dict):
+                    params = body_source
                     for key, value in params.items():
                         if isinstance(value, dict):
                             if 'type' in value:
                                 if value['type'] == 'string':
                                     sample_request[key] = f"example_{key}"
-                                elif value['type'] == 'integer':
+                                elif value['type'] in ['integer', 'number']:
                                     sample_request[key] = 1
                                 elif value['type'] == 'boolean':
                                     sample_request[key] = True
@@ -541,6 +712,26 @@ async def generate_api_request(api_key: str):
                                     sample_request[key] = {}
                             else:
                                 sample_request[key] = value
+                        elif value == 'string':
+                            sample_request[key] = f"example_{key}"
+                        elif value in ('number', 'integer'):
+                            sample_request[key] = 1
+                        elif value == 'boolean':
+                            sample_request[key] = True
+                        elif value == 'array':
+                            sample_request[key] = []
+                        elif value == 'object':
+                            sample_request[key] = {}
+                        elif value == 'string':
+                            sample_request[key] = f"example_{key}"
+                        elif value in ('number', 'integer'):
+                            sample_request[key] = 1
+                        elif value == 'boolean':
+                            sample_request[key] = True
+                        elif value == 'array':
+                            sample_request[key] = []
+                        elif value == 'object':
+                            sample_request[key] = {}
                         else:
                             sample_request[key] = value
                 elif isinstance(params, list):
@@ -647,9 +838,11 @@ def _unwrap_json(val):
     return val
 
 
-async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any) -> Dict[str, Any]:
+async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any, trigger_source: str = "webhook", trigger_detail: str = "") -> Dict[str, Any]:
     """Execute a saved workflow graph on the server starting from its trigger node."""
+    import time
     from workflow_components import get_component
+    _run_t0 = time.monotonic()
 
     row = await conn.fetchrow(
         "SELECT id, flow_name, states, edges, COALESCE(properties, '{}'::jsonb) AS properties FROM flw_state_machine WHERE id = $1",
@@ -692,6 +885,19 @@ async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any) -> Dict[
         if nid not in order:
             order.append(nid)
 
+    log_id = None
+    try:
+        log_id = await conn.fetchval(
+            "INSERT INTO flw_execution_logs (flow_id, flow_name, status, log_level, storage_target, payload) VALUES ($1, $2, 'running', 'normal', 'database', $3::jsonb) RETURNING id",
+            flow_id, row["flow_name"], json.dumps({
+                "trigger_source": trigger_source, "trigger_detail": trigger_detail,
+                "total_duration_ms": 0, "steps_executed": 0,
+                "steps": [], "input_payload": initial_payload,
+            }, default=str),
+        )
+    except Exception:
+        log_id = None
+
     node_outputs: Dict[str, Any] = {}
     step_results = []
 
@@ -733,7 +939,16 @@ async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any) -> Dict[
 
         comp_cls = get_component(comp_type)
         if not comp_cls:
-            step_results.append({"node_id": nid, "type": comp_type, "skipped": True})
+            recs = (
+                initial_payload if isinstance(initial_payload, list)
+                else (initial_payload.get("records") if isinstance(initial_payload, dict) and isinstance(initial_payload.get("records"), list)
+                      else ([initial_payload] if isinstance(initial_payload, dict) and initial_payload else []))
+            )
+            pass_out: Dict[str, Any] = {"records": recs, "items": recs, "payload": initial_payload}
+            if isinstance(initial_payload, dict):
+                pass_out.update(initial_payload)
+            node_outputs[nid] = pass_out
+            step_results.append({"node_id": nid, "type": comp_type, "passed_through": True, "records_count": len(recs)})
             continue
 
         comp = comp_cls()
@@ -747,6 +962,25 @@ async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any) -> Dict[
             "logs": res.logs,
         })
         if not res.success:
+            total_ms = int((time.monotonic() - _run_t0) * 1000)
+            fail_payload = json.dumps({
+                "trigger_source": trigger_source, "trigger_detail": trigger_detail,
+                "total_duration_ms": total_ms, "steps_executed": len(step_results),
+                "failed_node": nid, "error": res.error, "steps": step_results, "input_payload": initial_payload,
+            }, default=str)
+            try:
+                if log_id is not None:
+                    await conn.execute(
+                        "UPDATE flw_execution_logs SET status = 'failed', payload = $1::jsonb WHERE id = $2",
+                        fail_payload, log_id,
+                    )
+                else:
+                    await conn.execute(
+                        "INSERT INTO flw_execution_logs (flow_id, flow_name, status, log_level, storage_target, payload) VALUES ($1, $2, 'failed', 'normal', 'database', $3::jsonb)",
+                        flow_id, row["flow_name"], fail_payload,
+                    )
+            except Exception:
+                pass
             return {
                 "success": False,
                 "flow_id": flow_id,
@@ -756,6 +990,40 @@ async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any) -> Dict[
                 "steps": step_results,
             }
 
+        if log_id is not None:
+            try:
+                await conn.execute(
+                    "UPDATE flw_execution_logs SET payload = $1::jsonb WHERE id = $2",
+                    json.dumps({
+                        "trigger_source": trigger_source, "trigger_detail": trigger_detail,
+                        "total_duration_ms": int((time.monotonic() - _run_t0) * 1000),
+                        "steps_executed": len(step_results),
+                        "steps": step_results, "input_payload": initial_payload,
+                    }, default=str),
+                    log_id,
+                )
+            except Exception:
+                pass
+
+    total_ms = int((time.monotonic() - _run_t0) * 1000)
+    done_payload = json.dumps({
+        "trigger_source": trigger_source, "trigger_detail": trigger_detail,
+        "total_duration_ms": total_ms, "steps_executed": len(step_results),
+        "steps": step_results, "input_payload": initial_payload,
+    }, default=str)
+    try:
+        if log_id is not None:
+            await conn.execute(
+                "UPDATE flw_execution_logs SET status = 'completed', payload = $1::jsonb WHERE id = $2",
+                done_payload, log_id,
+            )
+        else:
+            await conn.execute(
+                "INSERT INTO flw_execution_logs (flow_id, flow_name, status, log_level, storage_target, payload) VALUES ($1, $2, 'completed', 'normal', 'database', $3::jsonb)",
+                flow_id, row["flow_name"], done_payload,
+            )
+    except Exception:
+        pass
     return {
         "success": True,
         "flow_id": flow_id,
@@ -763,7 +1031,6 @@ async def _execute_flow_by_id(conn, flow_id: int, initial_payload: Any) -> Dict[
         "steps_executed": len(step_results),
         "steps": step_results,
     }
-
 
 @router.api_route("/hooks/{hook_slug}", methods=["GET", "POST", "PUT"])
 async def invoke_webhook_hook(hook_slug: str, request: Request):
@@ -807,16 +1074,64 @@ async def invoke_webhook_hook(hook_slug: str, request: Request):
         else:
             payload = dict(request.query_params)
 
-        flow_id = params.get("flow_id")
-        if not flow_id:
-            raise HTTPException(status_code=400, detail="Webhook is not linked to a flow_id")
+        if (not payload or payload == {}) and isinstance(params, dict) and params.get("payload_schema"):
+            raw_ps = params.get("payload_schema")
+            while isinstance(raw_ps, str):
+                try:
+                    raw_ps = json.loads(raw_ps)
+                except Exception:
+                    break
+            if isinstance(raw_ps, (dict, list)) and raw_ps:
+                payload = raw_ps
 
-        return await _execute_flow_by_id(conn, int(flow_id), payload)
+        target_flow_ids = []
+        if params.get("flow_id"):
+            target_flow_ids.append(int(params["flow_id"]))
+
+        all_flows = await conn.fetch("SELECT id, states FROM flw_state_machine ORDER BY id ASC")
+        for frow in all_flows:
+            fid = int(frow["id"])
+            if fid in target_flow_ids:
+                continue
+            st_list = _unwrap_json(frow["states"]) or []
+            if not isinstance(st_list, list):
+                continue
+            for nd in st_list:
+                if not isinstance(nd, dict):
+                    continue
+                ndata = nd.get("data") or {}
+                ntype = ndata.get("nodeType") or nd.get("type")
+                ncfg = ndata.get("config") or nd.get("config") or {}
+                if ntype == "trigger-webhook":
+                    if (
+                        ncfg.get("existing_webhook_key") == api["api_key"]
+                        or ncfg.get("api_slug") == hook_slug
+                        or endpoint_path in str(ncfg.get("webhook_url", ""))
+                    ):
+                        target_flow_ids.append(fid)
+                        break
+
+        if not target_flow_ids:
+            raise HTTPException(status_code=400, detail=f"No workflows are subscribed to webhook '{hook_slug}'")
+
+        results = []
+        for fid in target_flow_ids:
+            res = await _execute_flow_by_id(conn, fid, payload, trigger_source="webhook", trigger_detail=endpoint_path)
+            results.append(res)
+
+        if len(results) == 1:
+            return results[0]
+        return {
+            "success": all(r.get("success") for r in results),
+            "workflows_triggered": len(results),
+            "executions": results,
+        }
     finally:
         await conn.close()
 
 
 class WebhookRegisterRequest(BaseModel):
+    existing_api_key: Optional[str] = None
     flow_id: Optional[int] = None
     flow_name: Optional[str] = None
     api_slug: Optional[str] = None
@@ -835,11 +1150,6 @@ async def register_webhook_api(req: WebhookRegisterRequest):
     try:
         flow_id = req.flow_id
         flow_name = req.flow_name
-        if not flow_id:
-            latest = await conn.fetchrow("SELECT id, flow_name FROM flw_state_machine ORDER BY updated_at DESC NULLS LAST, id DESC LIMIT 1")
-            if latest:
-                flow_id = latest["id"]
-                flow_name = flow_name or latest["flow_name"]
 
         raw_slug = (req.api_slug or "").strip()
         if raw_slug:
@@ -849,9 +1159,10 @@ async def register_webhook_api(req: WebhookRegisterRequest):
         else:
             slug = f"hook_{secrets.token_hex(3)}"
 
-        api_key = f"webhook_flow_{flow_id}" if flow_id else f"webhook_{slug}"
+        api_key = (req.existing_api_key or "").strip() or f"webhook_{slug}"
         endpoint = f"/custom-apis/hooks/{slug}"
-        full_url = f"{API_BASE_URL}{endpoint}"
+        base_url = os.getenv("API_BASE_URL", "http://localhost:8000").rstrip("/")
+        full_url = f"{base_url}{endpoint}"
         method = "GET" if req.allowed_methods == "POST and GET" else "POST"
 
         auth_header = (req.auth_header or "").strip() or ("X-API-Key" if req.auth_type == "API Key (Header)" else "")
@@ -859,7 +1170,7 @@ async def register_webhook_api(req: WebhookRegisterRequest):
         if req.auth_type in ("API Key (Header)", "Bearer Token", "HMAC Signature") and not auth_secret:
             auth_secret = f"whsec_{secrets.token_hex(12)}"
 
-        display_name = f"{flow_name or slug} (Webhook)"
+        display_name = f"{raw_slug or flow_name or slug} (Webhook)"
         params_payload = {
             "flow_id": flow_id,
             "slug": slug,
@@ -870,6 +1181,16 @@ async def register_webhook_api(req: WebhookRegisterRequest):
             "payload_schema": req.payload_schema or "{}",
         }
         response_example = json.dumps({"success": True, "flow_id": flow_id, "steps_executed": 1}, indent=2)
+
+        dup_ep = await conn.fetchrow(
+            "SELECT api_key, name FROM flw_api_registry WHERE endpoint = $1 AND api_key <> $2 AND is_active = true",
+            endpoint, api_key
+        )
+        if dup_ep:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Slug '{slug}' is already in use by '{dup_ep['name']}' ({dup_ep['api_key']}). Choose a unique slug or select it from Existing Registry."
+            )
 
         existing = await conn.fetchrow("SELECT id FROM flw_api_registry WHERE api_key = $1", api_key)
         if existing:
@@ -882,14 +1203,17 @@ async def register_webhook_api(req: WebhookRegisterRequest):
             """, display_name, method, endpoint, f"Webhook trigger endpoint for {flow_name or slug}",
                  json.dumps(params_payload), response_example, api_key)
         else:
+            row_ctx = await conn.fetchrow("SELECT org_id, project_id FROM flw_state_machine WHERE id = $1", flow_id) if flow_id else None
+            org_id = row_ctx["org_id"] if row_ctx and row_ctx["org_id"] else await conn.fetchval("SELECT id FROM organizations ORDER BY id LIMIT 1")
+            project_id = row_ctx["project_id"] if row_ctx and row_ctx["project_id"] else await conn.fetchval("SELECT id FROM projects WHERE org_id = $1 ORDER BY id LIMIT 1", org_id)
             await conn.execute("""
                 INSERT INTO flw_api_registry (
                     api_key, name, method, endpoint, description,
-                    api_group, params, response_example, is_active, file_path
+                    api_group, params, response_example, is_active, file_path, org_id, project_id
                 )
-                VALUES ($1, $2, $3, $4, $5, 'webhooks', $6, $7, true, 'webhook')
+                VALUES ($1, $2, $3, $4, $5, 'webhooks', $6, $7, true, 'webhook', $8, $9)
             """, api_key, display_name, method, endpoint, f"Webhook trigger endpoint for {flow_name or slug}",
-                 json.dumps(params_payload), response_example)
+                 json.dumps(params_payload), response_example, org_id, project_id)
 
         return {
             "success": True,
@@ -1007,7 +1331,7 @@ async def poll_event_source(req: EventPollRequest):
 
         exec_result = None
         if req.run_workflow and req.flow_id and new_records:
-            exec_result = await _execute_flow_by_id(conn, int(req.flow_id), {"records": new_records})
+            exec_result = await _execute_flow_by_id(conn, int(req.flow_id), {"records": new_records}, trigger_source="event", trigger_detail=req.platform)
 
         return {
             "success": True,

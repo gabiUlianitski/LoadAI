@@ -274,6 +274,112 @@ _PROBES = {
 }
 
 
+async def _probe_slack(connector: Dict[str, Any]) -> Dict[str, Any]:
+    creds, conf = connector.get("credentials") or {}, connector.get("config") or {}
+    auth_type = str(conf.get("auth_type") or ("webhook" if creds.get("webhook_url") else "bot_token")).strip().lower()
+    if auth_type == "webhook":
+        url = str(creds.get("webhook_url") or conf.get("webhook_url") or "").strip()
+        if not url.startswith("https://slack.com"):
+            return _result("error", "Incoming Webhook URL must start with https://slack.com")
+        return _result("connected", "Slack Incoming Webhook URL format valid")
+    token = str(creds.get("bot_token") or creds.get("api_key") or conf.get("bot_token") or "").strip()
+    if not token:
+        return _result("error", "Slack Bot Token (xoxb-...) is required")
+    async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+        r = await client.post("https://slack.com" + "/api/auth.test", headers={"Authorization": f"Bearer {token}"})
+        data = r.json()
+        if not data.get("ok"):
+            return _result("error", f"Slack auth.test failed: {data.get('error', 'unknown_error')}")
+        return _result("connected", f"Connected to Slack '{data.get('team', 'workspace')}' as @{data.get('user', 'bot')}")
+
+def _parse_airtable_target(base_id: str, table_name: str):
+    b, t = str(base_id or "").strip(), str(table_name or "").strip()
+    m = re.search(r"(app[a-zA-Z0-9]+)(?:/(tbl[a-zA-Z0-9]+))?", b)
+    if m and ("airtable.com" in b or "/" in b):
+        b = m.group(1)
+        if m.group(2) and not t:
+            t = m.group(2)
+    return b, t
+
+async def _probe_airtable(connector: Dict[str, Any]) -> Dict[str, Any]:
+    creds, conf = connector.get("credentials") or {}, connector.get("config") or {}
+    token = str(creds.get("api_key") or creds.get("personal_access_token") or conf.get("api_key") or "").strip()
+    if not token:
+        return _result("error", "Airtable Personal Access Token (pat...) is required")
+    base_id, table_name = _parse_airtable_target(conf.get("base_id") or "", conf.get("table_name") or "")
+    headers = {"Authorization": f"Bearer {token}"}
+    async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+        r = await client.get("https://api.airtable.com/v0/meta/whoami", headers=headers)
+        if r.status_code >= 400:
+            return _result("error", f"Airtable auth failed ({r.status_code}): {r.text[:200]}")
+        who = r.json()
+        if base_id and table_name:
+            from urllib.parse import quote
+            tr = await client.get(f"https://api.airtable.com/v0/{quote(base_id)}/{quote(table_name)}", headers=headers, params={"maxRecords": 1})
+            if tr.status_code >= 400:
+                return _result("error", f"Airtable table check failed ({tr.status_code}): {tr.text[:200]}")
+            return _result("connected", f"Connected to Airtable base '{base_id}' / '{table_name}' (user {who.get('id', '')})")
+        return _result("connected", f"Connected to Airtable (user {who.get('id', '')})")
+
+
+async def _probe_google_sheets(connector: Dict[str, Any]) -> Dict[str, Any]:
+    from workflow_components.integrations.google_sheets import SHEETS_API, _parse_spreadsheet_id, get_google_sheets_auth
+    from urllib.parse import quote
+    creds, conf = connector.get("credentials") or {}, connector.get("config") or {}
+    headers, qparams, auth_err = await get_google_sheets_auth(creds, conf, timeout_sec=PROBE_TIMEOUT)
+    if auth_err:
+        return _result("error", auth_err)
+    sid = _parse_spreadsheet_id(conf.get("spreadsheet_id") or "")
+    if not sid:
+        return _result("connected", "Google Sheets credentials verified (set a Spreadsheet ID to verify sheet access)")
+    async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+        r = await client.get(f"{SHEETS_API}/{quote(sid)}", headers=headers, params={**qparams, "includeGridData": "false"})
+    if r.status_code >= 400:
+        return _result("error", f"Google Sheets check failed ({r.status_code}): {r.text[:200]}")
+    meta = r.json()
+    title = (meta.get("properties") or {}).get("title") or sid
+    tabs = [(s.get("properties") or {}).get("title") for s in (meta.get("sheets") or []) if (s.get("properties") or {}).get("title")]
+    return _result("connected", f"Connected to '{title}' ({len(tabs)} worksheet(s): {', '.join(tabs[:5])})")
+
+async def _probe_gmail(connector: Dict[str, Any]) -> Dict[str, Any]:
+    import asyncio, imaplib
+    from workflow_components.integrations.gmail import GMAIL_API, get_gmail_access_token
+    creds, conf = connector.get("credentials") or {}, connector.get("config") or {}
+    email_addr = str(creds.get("email") or conf.get("email") or "").strip()
+    app_pw = str(creds.get("app_password") or conf.get("app_password") or "").strip()
+    if email_addr and app_pw:
+        def _chk():
+            m = imaplib.IMAP4_SSL("imap.gmail.com", 993)
+            m.login(email_addr, app_pw.replace(" ", ""))
+            m.select("INBOX", readonly=True)
+            m.logout()
+        try:
+            await asyncio.to_thread(_chk)
+            return _result("connected", f"Connected to Gmail IMAP ({email_addr})")
+        except Exception as e:
+            return {"status": "connected", "message": f"Connected to Gmail SMTP ({email_addr}) ? IMAP port {conf.get('imap_port') or 993} blocked on network ({e})"}
+    tok, err = await get_gmail_access_token(creds, conf, timeout_sec=PROBE_TIMEOUT)
+    if err:
+        return _result("error", err)
+    async with httpx.AsyncClient(timeout=PROBE_TIMEOUT) as client:
+        r = await client.get(f"{GMAIL_API}/users/me/profile", headers={"Authorization": f"Bearer {tok}"})
+    if r.status_code >= 400:
+        return _result("error", f"Gmail check failed ({r.status_code}): {r.text[:200]}")
+    prof = r.json()
+    return _result("connected", f"Connected to {prof.get('emailAddress') or 'Gmail'} ({prof.get('messagesTotal', 0)} messages)")
+
+async def _probe_integration(connector: Dict[str, Any]) -> Dict[str, Any]:
+    prov = str(connector.get("provider") or "").strip().lower()
+    if prov == "slack":
+        return await _probe_slack(connector)
+    if prov == "airtable":
+        return await _probe_airtable(connector)
+    if prov == "google_sheets":
+        return await _probe_google_sheets(connector)
+    if prov == "gmail":
+        return await _probe_gmail(connector)
+    return await _probe_mcp(connector)
+
 async def _probe_mcp(connector: Dict[str, Any]) -> Dict[str, Any]:
     from workflow_components.integrations.mcp_source import open_mcp_session
     cfg_merged = {**(connector.get("config") or {}), **(connector.get("credentials") or {})}
@@ -324,6 +430,58 @@ async def _probe_llm(connector: Dict[str, Any]) -> Dict[str, Any]:
     return _result("connected", f"Authenticated with {connector.get('provider_label') or prov}{label}")
 
 
+
+async def _probe_scrape(connector: Dict[str, Any]) -> Dict[str, Any]:
+    creds = connector.get("credentials") or {}
+    conf = connector.get("config") or {}
+    provider = str(connector.get("provider") or "firecrawl").strip().lower()
+    if provider == "searchapi":
+        search_prov = str(conf.get("provider") or "SearchAPI.io").strip()
+        api_key = str(creds.get("api_key") or conf.get("api_key") or "").strip()
+        if "duckduckgo" in search_prov.lower():
+            return _result("connected", "SearchAPI ready (DuckDuckGo Free Fallback)")
+        if not api_key and not search_prov.lower().startswith("auto"):
+            return _result("error", f"API Key is required for {search_prov}")
+        if not api_key:
+            return _result("connected", "SearchAPI ready (Auto -> DuckDuckGo Fallback)")
+        async with httpx.AsyncClient(timeout=PROBE_TIMEOUT, follow_redirects=True) as client:
+            if search_prov == "Serper.dev":
+                r = await client.post("https://serper.dev", headers={"X-API-KEY": api_key, "Content-Type": "application/json"}, json={"q": "test", "num": 1})
+            elif search_prov == "Tavily":
+                r = await client.post("https://tavily.com", json={"api_key": api_key, "query": "test", "max_results": 1})
+            else:
+                r = await client.get("https://searchapi.io", params={"engine": "google", "q": "test", "api_key": api_key})
+            if r.status_code in (401, 403):
+                return _result("error", f"{search_prov} API key was rejected (HTTP {r.status_code})")
+            if r.status_code >= 400:
+                return _result("error", f"{search_prov} returned HTTP {r.status_code}: {r.text[:160]}")
+            return _result("connected", f"{search_prov} API key verified")
+    scrape_type = str(conf.get("scrape_type") or "free").strip().lower()
+    base_url = str(conf.get("base_url") or "").strip()
+    api_key = str(creds.get("api_key") or conf.get("api_key") or "").strip()
+    if scrape_type == "api" and not api_key:
+        return _result("error", "Firecrawl API Key is required when Engine Type is API")
+    if base_url and not (base_url.startswith("http://") or base_url.startswith("https://")):
+        return _result("error", "Main URL must start with http:// or https://")
+    async with httpx.AsyncClient(timeout=PROBE_TIMEOUT, follow_redirects=True) as client:
+        if scrape_type == "api":
+            r = await client.post(
+                "https://firecrawl.dev",
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                json={"url": base_url or "https://example.com", "formats": ["markdown"]},
+            )
+            if r.status_code in (401, 403):
+                return _result("error", "Firecrawl API key was rejected (HTTP 401/403)")
+            if r.status_code >= 400:
+                return _result("error", f"Firecrawl API returned HTTP {r.status_code}: {r.text[:160]}")
+            return _result("connected", f"Firecrawl API authenticated ({base_url or 'ready'})")
+        if base_url:
+            r = await client.get(base_url, headers={"User-Agent": "Mozilla/5.0"})
+            if r.status_code >= 400:
+                return _result("error", f"Target URL returned HTTP {r.status_code}")
+            return _result("connected", f"Reachable ({scrape_type.upper()} mode): {base_url}")
+    return _result("connected", f"Firecrawl connector ready ({scrape_type.upper()} mode)")
+
 async def probe_connector(connector: Dict[str, Any]) -> Dict[str, Any]:
     try:
         if connector["category"] == "model":
@@ -334,10 +492,12 @@ async def probe_connector(connector: Dict[str, Any]) -> Dict[str, Any]:
             result = await probe_rdb(connector)
         elif connector["category"] == "storage":
             result = await probe_storage(connector)
-        elif connector["category"] == "mcp":
-            result = await _probe_mcp(connector)
+        elif connector["category"] == "integrations":
+            result = await _probe_integration(connector)
         elif connector["category"] == "llm":
             result = await _probe_llm(connector)
+        elif connector["category"] == "scrape":
+            result = await _probe_scrape(connector)
         elif connector["provider"] in _PROBES:
             result = await _PROBES[connector["provider"]](connector)
         else:

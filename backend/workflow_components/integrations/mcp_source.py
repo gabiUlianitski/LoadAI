@@ -193,7 +193,7 @@ class MCPSourceComponent(BaseComponent):
         {"id": "query", "label": "Tool / Resource"},
     ]
     config_fields = [
-        ConfigField(name="connector_id", label="Saved MCP Connector (optional)", type=FieldType.CONNECTOR, connector_categories=["mcp"], required=False, tab="basic"),
+        ConfigField(name="connector_id", label="Saved MCP Connector (optional)", type=FieldType.CONNECTOR, connector_categories=["integrations"], required=False, tab="basic"),
         ConfigField(
             name="transport",
             label="Transport (if not using saved connector)",

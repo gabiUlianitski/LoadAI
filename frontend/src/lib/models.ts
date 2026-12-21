@@ -15,6 +15,7 @@ export interface ModelCalibration {
 }
 
 export interface EmbeddingModel {
+  is_verified?: boolean;
   id: string;
   name: string;
   model_id: string;

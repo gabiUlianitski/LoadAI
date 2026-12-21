@@ -1,65 +1,44 @@
 import { ComponentConfig } from '../types';
 
 export const GmailConfig: ComponentConfig = {
-  type: 'gmail',
-  category: 'integrations',
-  name: 'Gmail',
-  description: 'Send emails',
-  icon: '📧',
+  type: 'gmail-source',
+  category: 'vector',
+  name: 'Gmail Source',
+  description: 'Read and search emails from a connected Gmail account',
+  icon: '??',
   fields: [
     {
-      name: 'action',
-      label: 'Action',
-      type: 'select',
-      options: ['Send Email', 'Create Draft', 'Search Emails', 'Get Email'],
-      default: 'Send Email',
-    },
-    {
-      name: 'to',
-      label: 'To',
-      type: 'text',
-      placeholder: 'user@example.com',
-      helpText: 'Comma-separated for multiple recipients',
-    },
-    {
-      name: 'cc',
-      label: 'CC',
-      type: 'text',
-      placeholder: 'cc@example.com',
-    },
-    {
-      name: 'subject',
-      label: 'Subject',
-      type: 'text',
-      placeholder: 'Workflow Result: {{step1.title}}',
-    },
-    {
-      name: 'body',
-      label: 'Body',
-      type: 'textarea',
-      placeholder: '{{step1.output.summary}}',
-    },
-    {
-      name: 'body_type',
-      label: 'Body Type',
-      type: 'select',
-      options: ['Plain Text', 'HTML'],
-      default: 'Plain Text',
+      name: 'connector_id',
+      label: 'Gmail Connector',
+      type: 'connector',
+      required: true,
+      connectorCategories: ['integrations'],
+      connectorProviders: ['gmail'],
     },
     {
       name: 'search_query',
-      label: 'Search Query',
+      label: 'Gmail Search Query (optional)',
       type: 'text',
-      placeholder: 'from:user@example.com is:unread',
-      helpText: 'For Search Emails action',
+      placeholder: 'is:unread from:alerts@company.com',
+    },
+    {
+      name: 'label',
+      label: 'Folder / Label',
+      type: 'select',
+      options: ['INBOX', 'SENT', 'STARRED', 'IMPORTANT', 'ALL'],
+      default: 'INBOX',
+    },
+    {
+      name: 'max_results',
+      label: 'Max Emails',
+      type: 'number',
+      default: 20,
+    },
+    {
+      name: 'mark_as_read',
+      label: 'Mark Fetched Emails as Read',
+      type: 'boolean',
+      default: false,
     },
   ],
 };
-
-
-
-
-
-
-
-

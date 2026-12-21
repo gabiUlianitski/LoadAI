@@ -33,6 +33,7 @@ export function DocumentEmbedderFieldsTab({
   config: Record<string, any>;
   setConfig: (next: Record<string, any>) => void;
   upstreamFields: string[];
+  onFieldsResolved?: (resolved: string[]) => void;
   sampleRows?: Record<string, any>[];
   inputSx?: any;
 }) {
@@ -44,6 +45,7 @@ export function DocumentEmbedderFieldsTab({
   const embedFields: string[] = hasCfgEmbed ? config.embed_fields : inferred.embed;
   const metadataFields: string[] = hasCfgMeta ? config.metadata_fields : (hasCfgEmbed ? [] : inferred.metadata);
   const idField: string | null = config.id_field || null;
+  const idCandidate: string | null = fields.find((f) => /^(id|_id|doc_id|chunk_id)$/i.test(f)) || null;
   const upstreamSig = upstreamFields.join('\0');
   React.useEffect(() => {
     if (upstreamFields.length === 0) return;
@@ -54,7 +56,7 @@ export function DocumentEmbedderFieldsTab({
   }, [upstreamSig]);
 
   const toggleId = (field: string) => {
-    setConfig({ ...config, _upstream_fields: fields, id_field: idField === field ? null : field });
+    setConfig({ ...config, _upstream_fields: fields, id_field: idField === field ? null : field , incremental_id: false});
   };
 
   const toggle = (key: 'embed_fields' | 'metadata_fields', current: string[], field: string) => {
@@ -74,6 +76,14 @@ export function DocumentEmbedderFieldsTab({
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+        <input
+          type="checkbox"
+          checked={Boolean(config?.incremental_id)}
+          onChange={(e) => setConfig({ ...config, incremental_id: e.target.checked, ...(e.target.checked ? { id_field: '' } : {}) })}
+        />
+        <span>Incremental ID (auto-generate unique key per record)</span>
+      </label>
       <Typography sx={{ fontSize: 11.5, color: '#94a3b8' }}>
         Record ID: <strong style={{ color: '#e2e8f0' }}>{idField || 'Auto (SHA-256)'}</strong> - uncheck all ID boxes to hash embedded text.
       </Typography>

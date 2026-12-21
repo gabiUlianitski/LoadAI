@@ -1,4 +1,5 @@
 import { DialogTitle, DialogContent, DialogActions } from '@mui/material';
+import { useNavigate } from 'react-router-dom';
 import { confirmDialog, promptDialog, showToast } from '../components/UiDialogProvider';
 import { StartScheduleTab } from '../components/workflow/StartScheduleTab';
 import { VariablesManagerDialog, ManagedVariable } from '../components/workflow/VariablesManagerDialog';
@@ -18,6 +19,7 @@ import SourceNodeDialog from '../components/workflow/SourceNodeDialog';
 import ConnectorSelect from '../components/workflow/ConnectorSelect';
 import ConnectorsSidebarTab from '../components/workflow/ConnectorsSidebarTab';
 import { API_BASE_URL } from '../config';
+import { subscribeWorkflowRunner, getTabRunState, getAllRunningTabKeys, startBackgroundWorkflowRun, stopWorkflowRun, clearTabChat } from '../lib/workflowRunner';
 import { useLabels } from '../contexts/LabelsContext';
 import { Connector, connectorsApi, providerInfo } from '../lib/connectors';
 import { EmbeddingModel, modelsApi } from '../lib/models';
@@ -36,1933 +38,7 @@ interface WorkflowNode {
 // TransformDataDialog is now imported from ../components/workflow/TransformDataDialog
 
 
-// Inline API Request Dialog Component with Full Features
-function ApiRequestDialog({ 
-  node, 
-  component, 
-  flowVariables = [],
-  inputNode = null,
-  outputNode = null,
-  upstreamNode = null,
-  upstreamNodes = [],
-  onSave, 
-  onClose, connectorFieldsCache = {}}: { 
-  node: WorkflowNode; 
-  component: any; 
-  flowVariables?: FlowVariable[];
-  /** Vector Source wired upstream of this node (if any) */
-  inputNode?: WorkflowNode | null;
-  /** Vector Target wired downstream of this node (if any) */
-  outputNode?: WorkflowNode | null;
-  upstreamNode?: WorkflowNode | null;
-  upstreamNodes?: WorkflowNode[];
-  onSave: (config: Record<string, any>) => void; 
-  onClose: () => void;
-  connectorFieldsCache?: Record<string, string[]>;}) {
-  const { t } = useLabels();
-const [config, setConfig] = useState<Record<string, any>>(() => {
-    const initial = { ...node.config };
-    if (node.type === 'merge' && upstreamNodes.length > 0) {
-      upstreamNodes.forEach((uNode, idx) => {
-        const key = `source${idx + 1}`;
-        if (!initial[key]) initial[key] = `{{${uNode.id}.output}}`;
-      });
-      }
-    return initial;
-  });
-  const fields: any[] = React.useMemo(() => {
-    const activeStrategy = config.strategy || 'Shallow Merge';
-    const base = (component.fields || []).filter((f: any) =>
-      f.name !== 'conflict_resolution' || ['Shallow Merge', 'Deep Merge', 'Object Assign'].includes(activeStrategy)
-    );
-    if (node.type === 'merge') {
-      const extraCount = Math.max(
-        upstreamNodes.length,
-        Object.keys(node.config || {}).filter(k => /^source\d+$/.test(k) && node.config[k]).length
-      );
-      const s2Idx = base.findIndex(f => f.name === 'source2');
-      const extraFields = [];
-      for (let i = 3; i <= extraCount; i++) {
-        extraFields.push({ name: `source${i}`, label: `Source ${i}`, type: 'upstream-source', placeholder: `{{step${i}.output}}` });
-      }
-      if (s2Idx !== -1 && extraFields.length > 0) base.splice(s2Idx + 1, 0, ...extraFields);
-      const out: any[] = [];
-      const srcCount = base.filter(f => /^source([0-9]+)$/.test(f.name)).length;
-      for (const f of base) {
-        out.push(f);
-        const m = /^source([0-9]+)$/.exec(f.name);
-        if (m) {
-          const i = Number(m[1]);
-          out.push({ name: `merge_fields_${i}`, label: `Source ${i} Output Fields`, type: 'merge-output-fields', sourceIdx: i, showWhen: { field: 'strategy', value: 'Custom Key' } });
-          if (i === srcCount) {
-            out.push({ name: 'merge_join_correlate', label: 'Join Key Correlation (Match Fields Across Sources)', type: 'merge-join-correlate', srcCount, required: true, showWhen: { field: 'strategy', value: 'Custom Key' } });
-          }
-        }
-      }
-      return out.filter((f: any) => !f.showWhen || f.showWhen.value === activeStrategy || f.showWhen.values?.includes(activeStrategy));
-    }
-    return base;
-  }, [component.fields, node.type, node.config, config.strategy, upstreamNodes.length]);
-  const usesVectorLinks = fields.some((f) => f.type === 'model' || f.type === 'linked-connector');
-  const usesModels = fields.some((f) => f.type === 'model');
-
-  // Data connectors (to read vector sizes) and the model registry, loaded once per dialog
-  const [vectorConnectors, setVectorConnectors] = useState<Connector[] | null>(null);
-  useEffect(() => {
-    if (!usesVectorLinks) return;
-    connectorsApi.list(['db', 'file']).then(setVectorConnectors).catch(() => setVectorConnectors([]));
-  }, [usesVectorLinks]);
-  const [models, setModels] = useState<EmbeddingModel[]>([]);
-  const [modelsLoading, setModelsLoading] = useState(false);
-  const [modelsError, setModelsError] = useState<string | null>(null);
-  const [folderPickerField, setFolderPickerField] = useState<string | null>(null);
-  const loadModels = useCallback(async () => {
-    setModelsLoading(true);
-    setModelsError(null);
-    try {
-      setModels(await modelsApi.list());
-    } catch (err) {
-      setModelsError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setModelsLoading(false);
-    }
-  }, []);
-  useEffect(() => {
-    if (usesModels) loadModels();
-  }, [usesModels, loadModels]);
-
-  const linkedNodes: Record<LinkedNodeSide, WorkflowNode | null> = { input: inputNode, output: outputNode };
-  const connectorById = (id: unknown): Connector | null => (id && vectorConnectors?.find((c) => c.id === id)) || null;
-  const [mode, setMode] = useState<'internal' | 'external'>(
-    node.config.api_mode === 'External API' || node.config.api_mode === 'external' ? 'external' : 'internal'
-  );
-  const [externalTab, setExternalTab] = useState(0);
-
-  const [schemaPreview, setSchemaPreview] = useState<{
-    connectorId: string;
-    fileName: string;
-    columns: { name: string; sample: string }[];
-    rows: Record<string, any>[];
-  } | null>(null);
-  const [schemaLoading, setSchemaLoading] = useState(false);
-  const [upstreamFieldMap, setUpstreamFieldMap] = useState<Record<string, string[]>>({});
-  useEffect(() => {
-    if (node.type !== 'merge' || upstreamNodes.length === 0) return;
-    upstreamNodes.forEach((u) => {
-      const saved = Array.isArray(u.config?.parsed_fields)
-        ? u.config.parsed_fields.map((f: any) => (typeof f === 'string' ? f : f?.name)).filter(Boolean)
-        : [];
-      if (saved.length > 0) {
-        setUpstreamFieldMap((prev) => ({ ...prev, [u.id]: saved }));
-      } else if (u.config?.connector_id) {
-        fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(u.config.connector_id)}?limit=1`)
-          .then((r) => (r.ok ? r.json() : null))
-          .then((d) => {
-            const cols = Array.isArray(d?.columns) ? d.columns.map((c: any) => c.name).filter(Boolean) : [];
-            if (cols.length > 0) setUpstreamFieldMap((prev) => ({ ...prev, [u.id]: cols }));
-          })
-          .catch(() => {});
-      }
-    });
-  }, [node.type, upstreamNodes]);
-
-  const [schemaError, setSchemaError] = useState<string | null>(null);
-  const [showSampleRows, setShowSampleRows] = useState(true);
-
-  const columnSourceField = fields.find((f: any) => f.type === 'column')?.sourceConnectorField;
-  const activeSourceConnectorId = columnSourceField ? config[columnSourceField] : (node.type === 'file-target' ? upstreamNode?.config?.connector_id : null);
-
-  useEffect(() => {
-    if (!activeSourceConnectorId) {
-      setSchemaPreview(null);
-      setSchemaError(null);
-      return;
-    }
-    let cancelled = false;
-    setSchemaLoading(true);
-    setSchemaError(null);
-    fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(activeSourceConnectorId)}?limit=5`)
-      .then(async (res) => {
-        if (!res.ok) {
-          const err = await res.json().catch(() => ({}));
-          throw new Error(err.detail || 'Could not inspect sample rows');
-        }
-        return res.json();
-      })
-      .then((data) => {
-        if (cancelled) return;
-        const fname = data.file_name || '';
-        setSchemaPreview({
-          connectorId: activeSourceConnectorId,
-          fileName: fname,
-          columns: data.columns || [],
-          rows: data.rows || [],
-        });
-        if (fname.toLowerCase().endsWith('.pdf')) {
-          setConfig((prev: any) => ({ ...prev, text_column: 'text', positive_column: '' }));
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) setSchemaError(err.message || 'Could not inspect sample rows');
-      })
-      .finally(() => {
-        if (!cancelled) setSchemaLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [activeSourceConnectorId]);
-  const [availableApis, setAvailableApis] = useState<any[]>([]);
-  const [apiFields, setApiFields] = useState<string[]>([]);
-  const [externalApiFields, setExternalApiFields] = useState<string[]>(node.config.external_api_fields || []);
-  const [externalApiRawData, setExternalApiRawData] = useState<any>(node.config?.external_api_sample ?? null);
-  const [loadingApis, setLoadingApis] = useState(false);
-  const [loadingFields, setLoadingFields] = useState(false);
-  const [loadingExternalFields, setLoadingExternalFields] = useState(false);
-  const [externalApiError, setExternalApiError] = useState<string | null>(null);
-  const [outputMappings, setOutputMappings] = useState<{field: string; variable: string}[]>(
-    node.config.output_mappings || [{ field: '', variable: '' }]
-  );
-  const [externalOutputMappings, setExternalOutputMappings] = useState<{field: string; variable: string}[]>(
-    node.config.external_output_mappings || [{ field: '', variable: '' }]
-  );
-
-  useEffect(() => {
-    if (node.type === 'api-request') {
-      fetchApis();
-    }
-  }, [node.type]);
-
-  useEffect(() => {
-    if (config.internal_api_key && mode === 'internal') {
-      fetchApiFields(config.internal_api_key);
-    }
-  }, [config.internal_api_key, mode]);
-
-  const fetchApis = async () => {
-    setLoadingApis(true);
-    try {
-      const response = await fetch(`${API_BASE_URL}/custom-apis`);
-      if (response.ok) {
-        const data = await response.json();
-        // API returns { apis: [...] } or array directly
-        const apis = data.apis || data;
-        setAvailableApis(Array.isArray(apis) ? apis : []);
-      }
-    } catch (err) {
-      console.error('Failed to fetch APIs:', err);
-      setAvailableApis([]);
-    } finally {
-      setLoadingApis(false);
-    }
-  };
-
-  const fetchApiFields = async (apiKey: string) => {
-    setLoadingFields(true);
-    try {
-      const response = await fetch(`${API_BASE_URL}/custom-apis/${apiKey}/fields`);
-      if (response.ok) {
-        const data = await response.json();
-        setApiFields(Array.isArray(data.fields) ? data.fields : []);
-      }
-    } catch (err) {
-      console.error('Failed to fetch API fields:', err);
-      setApiFields(['data', 'result', 'id', 'name', 'status', 'message']);
-    } finally {
-      setLoadingFields(false);
-    }
-  };
-
-  const handleAddMapping = () => {
-    setOutputMappings([...outputMappings, { field: '', variable: '' }]);
-  };
-
-  const handleRemoveMapping = (index: number) => {
-    setOutputMappings(outputMappings.filter((_, i) => i !== index));
-  };
-
-  const handleMappingChange = (index: number, key: 'field' | 'variable', value: string) => {
-    const updated = [...outputMappings];
-    updated[index][key] = value;
-    setOutputMappings(updated);
-  };
-
-  // External API output mapping handlers
-  const handleAddExternalMapping = () => {
-    setExternalOutputMappings([...externalOutputMappings, { field: '', variable: '' }]);
-  };
-
-  const handleRemoveExternalMapping = (index: number) => {
-    setExternalOutputMappings(externalOutputMappings.filter((_, i) => i !== index));
-  };
-
-  const handleExternalMappingChange = (index: number, key: 'field' | 'variable', value: string) => {
-    const updated = [...externalOutputMappings];
-    updated[index][key] = value;
-    setExternalOutputMappings(updated);
-  };
-
-  const [creatingWebhookApi, setCreatingWebhookApi] = useState(false);
-  const [webhookApiMsg, setWebhookApiMsg] = useState<string | null>(null);
-  const [pollingEvent, setPollingEvent] = useState(false);
-  const [eventPollMsg, setEventPollMsg] = useState<string | null>(null);
-  const [eventTables, setEventTables] = useState<any[]>([]);
-  const [loadingEventTables, setLoadingEventTables] = useState(false);
-
-  const [vectorTables, setVectorTables] = useState<any[]>([]);
-  const [loadingVectorTables, setLoadingVectorTables] = useState(false);
-
-  useEffect(() => {
-    if (component.type !== 'vector-source' && component.type !== 'vector-target') return;
-    if (!config.connector_id) { setVectorTables([]); return; }
-    let cancelled = false;
-    setLoadingVectorTables(true);
-    connectorsApi.list(['db', 'rdb']).then(async (list) => {
-      const connObj = list.find((c) => c.id === config.connector_id);
-      if (!connObj) { if (!cancelled) setVectorTables([]); return; }
-      const res = await connectorsApi.discover({ provider: connObj.provider, connector_id: connObj.id, config: connObj.config || {} });
-      if (!cancelled) setVectorTables(res.tables || []);
-    }).catch(() => { if (!cancelled) setVectorTables([]); }).finally(() => { if (!cancelled) setLoadingVectorTables(false); });
-    return () => { cancelled = true; };
-  }, [component.type, config.connector_id]);
-
-  useEffect(() => {
-    if (component.type !== 'trigger-event') return;
-    if (!(config.platform || '').startsWith('Database Table') || !config.connector_id) {
-      setEventTables([]);
-      return;
-    }
-    let cancelled = false;
-    setLoadingEventTables(true);
-    connectorsApi.list(['db', 'rdb']).then(async (list) => {
-      const connObj = list.find((c) => c.id === config.connector_id);
-      if (!connObj) return;
-      const res = await connectorsApi.discover({
-        provider: connObj.provider,
-        connector_id: connObj.id,
-        config: connObj.config || {},
-      });
-      if (!cancelled) {
-        setEventTables(res.tables || []);
-      }
-    }).catch(() => {
-      if (!cancelled) setEventTables([]);
-    }).finally(() => {
-      if (!cancelled) setLoadingEventTables(false);
-    });
-    return () => { cancelled = true; };
-  }, [component.type, config.platform, config.connector_id]);
-
-  const handleTestPollEvent = async () => {
-    if (!config.watch_target) {
-      setEventPollMsg('Error: Please enter a target path, table, or channel first.');
-      return;
-    }
-    setPollingEvent(true);
-    setEventPollMsg(null);
-    try {
-      const res = await fetch(`${API_BASE_URL}/custom-apis/poll-event`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          flow_id: config.flow_id || null,
-          platform: config.platform || 'Local Folder (New File)',
-          connector_id: config.connector_id || '',
-          watch_target: config.watch_target,
-          cursor_field: config.cursor_field || 'mtime',
-          event_filter: config.event_filter || '',
-          run_workflow: true,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setEventPollMsg(`Found ${data.new_events_count} new event(s)${data.new_cursor ? ` (cursor: ${data.new_cursor})` : ''}`);
-      } else {
-        setEventPollMsg(`Error: ${data.detail || 'Poll failed'}`);
-      }
-    } catch (err: any) {
-      setEventPollMsg(`Error: ${err?.message || 'Network error'}`);
-    } finally {
-      setPollingEvent(false);
-    }
-  };
-
-  const handleCreateWebhookApi = async () => {
-    setCreatingWebhookApi(true);
-    setWebhookApiMsg(null);
-    try {
-      const res = await fetch(`${API_BASE_URL}/custom-apis/register-webhook`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          flow_id: config.flow_id || null,
-          flow_name: config.flow_name || null,
-          api_slug: config.api_slug || '',
-          payload_schema: config.payload_schema || '',
-          auth_type: config.auth_type || 'None',
-          auth_header: config.auth_header || '',
-          auth_secret: config.auth_secret || '',
-          allowed_methods: config.allowed_methods || 'POST only',
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setConfig((prev: Record<string, any>) => ({
-          ...prev,
-          api_slug: data.api_slug,
-          webhook_url: data.webhook_url,
-          auth_header: data.auth_header || prev.auth_header,
-          auth_secret: data.auth_secret || prev.auth_secret,
-          flow_id: data.flow_id || prev.flow_id,
-        }));
-        setWebhookApiMsg(`Registered in API Registry: ${data.webhook_url}`);
-      } else {
-        setWebhookApiMsg(`Error: ${data.detail || 'Failed to register API'}`);
-      }
-    } catch (err: any) {
-      setWebhookApiMsg(`Error: ${err?.message || 'Network error'}`);
-    } finally {
-      setCreatingWebhookApi(false);
-    }
-  };
-
-  // Test external API and extract response fields
-  const testExternalApi = async () => {
-    if (!config.url) {
-      setExternalApiError('URL is required');
-      return;
-    }
-    
-    setLoadingExternalFields(true);
-    setExternalApiError(null);
-    
-    try {
-      // Build headers
-      let headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      try {
-        if (config.headers) {
-          headers = { ...headers, ...JSON.parse(config.headers) };
-        }
-      } catch (e) {
-        // Invalid JSON headers, use defaults
-      }
-      
-      // Add auth if configured
-      if (config.auth_type === 'Bearer Token' && config.auth_token) {
-        headers[config.auth_header || 'Authorization'] = `Bearer ${config.auth_token}`;
-      } else if (config.auth_type === 'API Key' && config.auth_token) {
-        headers[config.auth_header || 'X-API-Key'] = config.auth_token;
-      }
-      
-      const response = await fetch(config.url, {
-        method: config.method || 'GET',
-        headers,
-        body: config.method !== 'GET' && config.body ? config.body : undefined,
-      });
-      
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-      
-      const data = await response.json();
-      
-      // Extract field names from response
-      const extractFields = (obj: any, prefix = ''): string[] => {
-        const fields: string[] = [];
-        if (Array.isArray(obj)) {
-          if (obj.length > 0) {
-            fields.push(...extractFields(obj[0], prefix ? `${prefix}[]` : '[]'));
-          }
-        } else if (obj && typeof obj === 'object') {
-          for (const key of Object.keys(obj)) {
-            const path = prefix ? `${prefix}.${key}` : key;
-            fields.push(path);
-            if (typeof obj[key] === 'object' && obj[key] !== null) {
-              fields.push(...extractFields(obj[key], path));
-            }
-          }
-        }
-        return fields;
-      };
-      
-      const fields = extractFields(data);
-      const sampleSlice = Array.isArray(data) ? data.slice(0, 50) : data;
-      setExternalApiFields(fields);
-      setExternalApiRawData(sampleSlice);
-      setConfig({ ...config, external_api_fields: fields, external_api_sample: sampleSlice });
-      
-    } catch (err: any) {
-      console.error('Failed to test external API:', err);
-      setExternalApiError(err.message || 'API check error');
-      setExternalApiFields([]);
-    } finally {
-      setLoadingExternalFields(false);
-    }
-  };
-
-  const handleSave = () => {
-    const finalConfig: Record<string, any> = { 
-      ...config, 
-      api_mode: mode === 'internal' ? 'Internal API' : 'External API',
-      output_mappings: outputMappings.filter(m => m.field && m.variable),
-      external_output_mappings: externalOutputMappings.filter(m => m.field && m.variable),
-      external_api_fields: externalApiFields,
-    };
-    // Only set output_variable to ApiResult for api-request nodes, not for templates
-    if (node.type === 'api-request' && mode === 'internal') {
-      finalConfig.output_variable = 'ApiResult';
-    }
-    onSave(finalConfig);
-  };
-
-  const inputSx = {
-    '& .MuiOutlinedInput-root': {
-      bgcolor: '#2a2a42',
-      color: '#ffffff',
-      '& fieldset': { borderColor: '#4a4a6a' },
-      '&:hover fieldset': { borderColor: '#6366f1' },
-      '&.Mui-focused fieldset': { borderColor: '#8b5cf6' },
-    },
-    '& .MuiOutlinedInput-input': {
-      color: '#ffffff',
-      '&::placeholder': { color: '#8080a0', opacity: 1 },
-    },
-    '& .MuiSelect-icon': { color: '#a0a0c0' },
-  };
-
-  const selectedApi = (availableApis || []).find(a => a.api_key === config.internal_api_key);
-  const isApiRequest = node.type === 'api-request';
-
-  return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '80vh', maxHeight: 700 }}>
-      {/* Header */}
-      <Box sx={{ 
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        p: 2.5, borderBottom: '1px solid #3a3a5a', 
-        background: 'linear-gradient(135deg, #2a2a48 0%, #3a3a5a 100%)',
-        flexShrink: 0,
-      }}>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          <Box sx={{
-            width: 44, height: 44, borderRadius: 2,
-            background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-            display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 22,
-            boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)',
-          }}>
-            {component.icon}
-          </Box>
-          <Box>
-            <Typography sx={{ fontSize: 18, fontWeight: 600 }}>
-              Configure {component.name}
-            </Typography>
-            <Typography sx={{ fontSize: 13, color: '#9090b0' }}>
-              {!isApiRequest ? component.description : mode === 'internal' ? 'System API' : 'External HTTP Request'}
-            </Typography>
-          </Box>
-        </Box>
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Button
-            size="small"
-            onClick={() => setConfig({ ...config, log_level: (config.log_level || 'normal') === 'verbose' ? 'normal' : 'verbose' })}
-            sx={{
-              fontSize: 11,
-              textTransform: 'none',
-              py: 0.4,
-              px: 1.25,
-              borderRadius: 1.5,
-              bgcolor: (config.log_level || 'normal') === 'verbose' ? 'rgba(34, 197, 94, 0.2)' : '#1e1e32',
-              color: (config.log_level || 'normal') === 'verbose' ? '#4ade80' : '#cbd5e1',
-              border: '1px solid',
-              borderColor: (config.log_level || 'normal') === 'verbose' ? '#22c55e' : '#4a4a6a',
-            }}
-          >
-            Log: {(config.log_level || 'normal') === 'verbose' ? 'Verbose' : 'Normal'}
-          </Button>
-          <IconButton onClick={onClose} sx={{ color: '#9090b0', '&:hover': { color: '#ef4444' } }}>
-            <Close />
-          </IconButton>
-        </Box>
-      </Box>
-
-      {/* API Mode Selection (only for api-request) */}
-      {isApiRequest && (
-        <Box sx={{ display: 'flex', bgcolor: '#252540', borderBottom: '1px solid #3a3a5a' }}>
-          <Box
-            onClick={() => setMode('internal')}
-            sx={{
-              flex: 1, py: 1.5, px: 3, textAlign: 'center', cursor: 'pointer',
-              bgcolor: mode === 'internal' ? '#3a3a5a' : 'transparent',
-              borderBottom: mode === 'internal' ? '3px solid #8b5cf6' : '3px solid transparent',
-              transition: 'all 0.2s',
-              '&:hover': { bgcolor: '#3a3a5a' },
-            }}
-          >
-            <Typography sx={{ fontSize: 14, fontWeight: 600, color: mode === 'internal' ? '#fff' : '#8080a0', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 0.75 }}><HomeIcon sx={{ fontSize: 17 }} /> Internal API</Typography>
-            <Typography sx={{ fontSize: 11, color: '#7070a0' }}>System registered APIs</Typography>
-          </Box>
-          <Box
-            onClick={() => setMode('external')}
-            sx={{
-              flex: 1, py: 1.5, px: 3, textAlign: 'center', cursor: 'pointer',
-              bgcolor: mode === 'external' ? '#3a3a5a' : 'transparent',
-              borderBottom: mode === 'external' ? '3px solid #8b5cf6' : '3px solid transparent',
-              transition: 'all 0.2s',
-              '&:hover': { bgcolor: '#3a3a5a' },
-            }}
-          >
-            <Typography sx={{ fontSize: 14, fontWeight: 600, color: mode === 'external' ? '#fff' : '#8080a0', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 0.75 }}><LanguageIcon sx={{ fontSize: 17 }} /> External API</Typography>
-            <Typography sx={{ fontSize: 11, color: '#7070a0' }}>Custom HTTP requests</Typography>
-          </Box>
-        </Box>
-      )}
-
-      {/* Content - Scrollable */}
-      <Box sx={{ p: 3, flex: 1, overflowY: 'auto' }}>
-        {isApiRequest && mode === 'internal' ? (
-          /* Internal API Mode - Full Features */
-          <Box sx={{ height: '100%' }}>
-            {/* API Selection with inline status */}
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
-              <FormControl size="small" sx={{ flex: 1 }}>
-                <Select
-                  value={config.internal_api_key || ''}
-                  onChange={(e) => {
-                    const selectedApiKey = e.target.value;
-                    const selectedApi = (availableApis || []).find(a => a.api_key === selectedApiKey);
-                    setConfig({ 
-                      ...config, 
-                      internal_api_key: selectedApiKey,
-                      internal_api_endpoint: selectedApi?.endpoint || '',
-                      internal_api_method: selectedApi?.method || 'GET',
-                    });
-                  }}
-                  displayEmpty
-                  sx={{
-                    bgcolor: '#2a2a42',
-                    color: '#ffffff',
-                    '& .MuiOutlinedInput-notchedOutline': { borderColor: '#4a4a6a' },
-                    '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#6366f1' },
-                    '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#8b5cf6' },
-                    '& .MuiSelect-icon': { color: '#a0a0c0' },
-                  }}
-                  MenuProps={{
-                    PaperProps: {
-                      sx: {
-                        bgcolor: '#2a2a42',
-                        border: '1px solid #4a4a6a',
-                        maxHeight: 350,
-                        '& .MuiMenuItem-root': {
-                          color: '#e0e0e0',
-                          py: 1.5,
-                          '&:hover': { bgcolor: '#3a3a5a' },
-                          '&.Mui-selected': { bgcolor: '#4a4a6a', '&:hover': { bgcolor: '#5a5a7a' } },
-                        },
-                      },
-                    },
-                  }}
-                >
-                  <MenuItem value="" disabled>
-                    <em style={{ color: '#8080a0' }}>{loadingApis ? 'Loading APIs...' : 'Select API...'}</em>
-                  </MenuItem>
-                  {(availableApis || []).map((api) => (
-                    <MenuItem key={api.api_key} value={api.api_key}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, width: '100%' }}>
-                        <Chip
-                          label={api.method}
-                          size="small"
-                          sx={{
-                            fontSize: 10, height: 20, minWidth: 45,
-                            bgcolor: api.method === 'GET' ? '#22c55e' :
-                                    api.method === 'POST' ? '#3b82f6' :
-                                    api.method === 'PUT' ? '#f59e0b' :
-                                    api.method === 'DELETE' ? '#ef4444' : '#6b7280',
-                            color: '#fff',
-                          }}
-                        />
-                        <Typography sx={{ fontSize: 13, color: '#e0e0e0' }}>{api.display_name || api.name}</Typography>
-                      </Box>
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-              
-              {/* Status indicators - only show when API selected */}
-              {selectedApi && (
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  {loadingFields ? (
-                    <CircularProgress size={16} sx={{ color: '#8b5cf6' }} />
-                  ) : apiFields.length > 0 && (
-                    <Chip 
-                      label={`${apiFields.length} fields`} 
-                      size="small" 
-                      color="success"
-                      sx={{ fontSize: 10, height: 22 }}
-                    />
-                  )}
-                  <Chip 
-                    label="ApiResult â†" 
-                    size="small" 
-                    sx={{ fontSize: 10, height: 22, bgcolor: '#f59e0b', color: '#000' }}
-                  />
-                </Box>
-              )}
-            </Box>
-
-            {selectedApi && (
-              <>
-
-                {/* Output Mappings */}
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 1.5, fontWeight: 500 }}>
-                  Map Results to Variables
-                </Typography>
-                
-                {outputMappings.map((mapping, index) => (
-                  <Box key={index} sx={{ display: 'flex', gap: 1.5, mb: 1.5, alignItems: 'center' }}>
-                    <FormControl size="small" sx={{ flex: 1 }}>
-                      <Select
-                        value={mapping.field}
-                        onChange={(e) => handleMappingChange(index, 'field', e.target.value)}
-                        displayEmpty
-                        sx={{
-                          bgcolor: '#2a2a42',
-                          color: '#ffffff',
-                          '& .MuiOutlinedInput-notchedOutline': { borderColor: '#4a4a6a' },
-                          '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#6366f1' },
-                          '& .MuiSelect-icon': { color: '#a0a0c0' },
-                        }}
-                        MenuProps={{
-                          PaperProps: {
-                            sx: { 
-                              bgcolor: '#2a2a42', 
-                              border: '1px solid #4a4a6a', 
-                              '& .MuiMenuItem-root': { 
-                                color: '#e0e0e0',
-                                '&:hover': { bgcolor: '#3a3a5a' },
-                              } 
-                            },
-                          },
-                        }}
-                      >
-                        <MenuItem value="" disabled>
-                          <em style={{ color: '#8080a0' }}>Field from API</em>
-                        </MenuItem>
-                        {apiFields.map((field) => (
-                          <MenuItem key={field} value={field}>{field}</MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-
-                    <Typography sx={{ color: '#6070a0', fontSize: 18 }}>→</Typography>
-
-                    <FormControl size="small" sx={{ flex: 1 }}>
-                      <Select
-                        value={mapping.variable}
-                        onChange={(e) => handleMappingChange(index, 'variable', e.target.value)}
-                        displayEmpty
-                        sx={{
-                          bgcolor: '#2a2a42',
-                          color: '#ffffff',
-                          '& .MuiOutlinedInput-notchedOutline': { borderColor: '#4a4a6a' },
-                          '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#6366f1' },
-                          '&.Mui-focused .MuiOutlinedInput-notchedOutline': { borderColor: '#8b5cf6' },
-                          '& .MuiSelect-icon': { color: '#a0a0c0' },
-                        }}
-                        MenuProps={{
-                          PaperProps: {
-                            sx: {
-                              bgcolor: '#2a2a42',
-                              border: '1px solid #4a4a6a',
-                              '& .MuiMenuItem-root': {
-                                color: '#e0e0e0',
-                                '&:hover': { bgcolor: '#3a3a5a' },
-                                '&.Mui-selected': { bgcolor: '#4a4a6a' },
-                              },
-                            },
-                          },
-                        }}
-                      >
-                        <MenuItem value="" disabled>
-                          <em style={{ color: '#8080a0' }}>Select variable...</em>
-                        </MenuItem>
-                        {flowVariables.map((v) => (
-                          <MenuItem key={v.name} value={v.name}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                              <Chip 
-                                label={v.type} 
-                                size="small" 
-                                sx={{ 
-                                  fontSize: 9, 
-                                  height: 18,
-                                  bgcolor: v.type === 'string' ? '#3b82f6' :
-                                          v.type === 'int' ? '#22c55e' :
-                                          v.type === 'json' ? '#f59e0b' :
-                                          v.type === 'array' ? '#8b5cf6' : '#6b7280',
-                                  color: '#fff',
-                                }} 
-                              />
-                              <span>{v.name}</span>
-                            </Box>
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </FormControl>
-
-                    <IconButton
-                      size="small"
-                      onClick={() => handleRemoveMapping(index)}
-                      sx={{ color: '#ef4444' }}
-                    >
-                      <Delete fontSize="small" />
-                    </IconButton>
-                  </Box>
-                ))}
-
-                <Button
-                  size="small"
-                  startIcon={<span>+</span>}
-                  onClick={handleAddMapping}
-                  sx={{ color: '#8b5cf6', mt: 1 }}
-                >
-                  Add Mapping
-                </Button>
-              </>
-            )}
-          </Box>
-        ) : isApiRequest && mode === 'external' ? (
-          /* External API Mode - Full Features */
-          <Box sx={{ height: '100%' }}>
-            <Tabs value={externalTab} onChange={(_, v) => setExternalTab(v)} sx={{
-              mb: 2,
-              '& .MuiTab-root': { 
-                color: '#8080a0', fontWeight: 500, fontSize: 13, textTransform: 'none',
-                '&.Mui-selected': { color: '#fff' } 
-              },
-              '& .MuiTabs-indicator': { bgcolor: '#8b5cf6', height: 2 },
-            }}>
-              <Tab label="Basic" />
-              <Tab label="Auth" />
-              <Tab label="Advanced" />
-              <Tab label="Results" />
-            </Tabs>
-
-            {/* Basic Tab */}
-            {externalTab === 0 && (
-              <Box>
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>
-                  URL <span style={{ color: '#ef4444' }}>*</span>
-                </Typography>
-                <TextField
-                  fullWidth size="small"
-                  value={config.url || ''}
-                  onChange={(e) => setConfig({ ...config, url: e.target.value })}
-                  placeholder="https://api.example.com/data"
-                  sx={{ ...inputSx, mb: 2 }}
-                />
-
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.5, fontWeight: 500 }}>Method</Typography>
-                <FormControl fullWidth size="small" sx={{ mb: 2 }}>
-                  <Select 
-                    value={config.method || 'GET'} 
-                    onChange={(e) => setConfig({ ...config, method: e.target.value })} 
-                    sx={inputSx}
-                    MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
-                  >
-                    {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(m => <MenuItem key={m} value={m}>{m}</MenuItem>)}
-                  </Select>
-                </FormControl>
-
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>Headers (JSON)</Typography>
-                <TextField
-                  fullWidth size="small" multiline rows={2}
-                  value={config.headers || '{\n  "Content-Type": "application/json"\n}'}
-                  onChange={(e) => setConfig({ ...config, headers: e.target.value })}
-                  sx={{ ...inputSx, mb: 2, '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: 12 } }}
-                />
-
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>Body (JSON)</Typography>
-                <TextField
-                  fullWidth size="small" multiline rows={3}
-                  value={config.body || ''}
-                  onChange={(e) => setConfig({ ...config, body: e.target.value })}
-                  placeholder='{\n  "key": "{{input.value}}"\n}'
-                  sx={{ ...inputSx, '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: 12 } }}
-                />
-                <Typography sx={{ fontSize: 11, color: '#7070a0', mt: 0.5 }}>
-                  Request body for POST/PUT/PATCH
-                </Typography>
-              </Box>
-            )}
-
-            {/* Auth Tab */}
-            {externalTab === 1 && (
-              <Box>
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>Auth Type</Typography>
-                <FormControl fullWidth size="small" sx={{ mb: 2.5 }}>
-                  <Select 
-                    value={config.auth_type || 'None'} 
-                    onChange={(e) => setConfig({ ...config, auth_type: e.target.value })} 
-                    sx={inputSx}
-                    MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
-                  >
-                    {['None', 'Bearer Token', 'API Key', 'Basic Auth'].map(t => <MenuItem key={t} value={t}>{t}</MenuItem>)}
-                  </Select>
-                </FormControl>
-
-                {config.auth_type && config.auth_type !== 'None' && (
-                  <>
-                    <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>Token/Key</Typography>
-                    <TextField
-                      fullWidth size="small" type="password"
-                      value={config.auth_token || ''}
-                      onChange={(e) => setConfig({ ...config, auth_token: e.target.value })}
-                      placeholder="Your API key or token"
-                      sx={{ ...inputSx, mb: 2.5 }}
-                    />
-
-                    <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>Auth Header Name</Typography>
-                    <TextField
-                      fullWidth size="small"
-                      value={config.auth_header || 'Authorization'}
-                      onChange={(e) => setConfig({ ...config, auth_header: e.target.value })}
-                      placeholder="X-API-Key"
-                      sx={inputSx}
-                    />
-                  </>
-                )}
-              </Box>
-            )}
-
-            {/* Advanced Tab */}
-            {externalTab === 2 && (
-              <Box>
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>Timeout (seconds)</Typography>
-                <TextField
-                  fullWidth size="small" type="number"
-                  value={config.timeout || 30}
-                  onChange={(e) => setConfig({ ...config, timeout: parseInt(e.target.value) || 30 })}
-                  sx={{ ...inputSx, mb: 2.5 }}
-                />
-
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>Retries</Typography>
-                <TextField
-                  fullWidth size="small" type="number"
-                  value={config.retries || 3}
-                  onChange={(e) => setConfig({ ...config, retries: parseInt(e.target.value) || 0 })}
-                  sx={{ ...inputSx, mb: 2.5 }}
-                />
-
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 2 }}>
-                  <Box>
-                    <Typography sx={{ fontSize: 12, color: '#b0b0d0', fontWeight: 500 }}>Follow Redirects</Typography>
-                  </Box>
-                  <Switch
-                    checked={config.follow_redirects !== false}
-                    onChange={(e) => setConfig({ ...config, follow_redirects: e.target.checked })}
-                    sx={{
-                      '& .MuiSwitch-switchBase.Mui-checked': { color: '#8b5cf6' },
-                      '& .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track': { backgroundColor: '#6366f1' },
-                    }}
-                  />
-                </Box>
-
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>Output Variable</Typography>
-                <TextField
-                  fullWidth size="small"
-                  value={config.external_output_variable || ''}
-                  onChange={(e) => setConfig({ ...config, external_output_variable: e.target.value })}
-                  placeholder="api_response"
-                  sx={inputSx}
-                />
-                <Typography sx={{ fontSize: 11, color: '#7070a0', mt: 0.5 }}>
-                  Variable name to store the response
-                </Typography>
-              </Box>
-            )}
-
-            {/* Results Tab */}
-            {externalTab === 3 && (
-              <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-                {/* Test API Button */}
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 2 }}>
-                  <Button
-                    variant="contained"
-                    startIcon={loadingExternalFields ? <CircularProgress size={16} color="inherit" /> : <Refresh />}
-                    onClick={testExternalApi}
-                    disabled={loadingExternalFields || !config.url}
-                    sx={{
-                      background: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)',
-                      '&:disabled': { bgcolor: '#4a4a6a' },
-                    }}
-                  >
-                    {loadingExternalFields ? 'Checking...' : 'Load fields from API'}
-                  </Button>
-                  
-                  {externalApiFields.length > 0 && (
-                    <Chip 
-                      label={`${externalApiFields.length} fields found`} 
-                      size="small" 
-                      color="success"
-                      sx={{ fontSize: 11 }}
-                    />
-                  )}
-                </Box>
-                
-                {externalApiError && (
-                  <Box sx={{ p: 1.5, bgcolor: 'rgba(239, 68, 68, 0.1)', borderRadius: 1, border: '1px solid #ef4444', mb: 2 }}>
-                    <Typography sx={{ fontSize: 12, color: '#ef4444' }}>
-                      ⚠️ {externalApiError}
-                    </Typography>
-                  </Box>
-                )}
-                
-                {!config.url && (
-                  <Box sx={{ p: 1.5, bgcolor: '#252540', borderRadius: 1, border: '1px solid #3a3a5a', mb: 2 }}>
-                    <Typography sx={{ fontSize: 12, color: '#f59e0b' }}>
-                      💡 Set the URL in the Basic tab before loading the fields
-                    </Typography>
-                  </Box>
-                )}
-
-                {(externalApiRawData !== null || externalApiFields.length > 0) && (() => {
-                  const topLimit = Math.max(1, Number(config.preview_limit ?? 5) || 5);
-                  const recordsList = Array.isArray(externalApiRawData)
-                    ? externalApiRawData
-                    : (externalApiRawData && typeof externalApiRawData === 'object'
-                        ? (externalApiRawData.records || externalApiRawData.items || externalApiRawData.data || externalApiRawData.results || null)
-                        : null);
-                  const slicedPreview = Array.isArray(recordsList)
-                    ? recordsList.slice(0, topLimit)
-                    : externalApiRawData;
-                  const totalCount = Array.isArray(recordsList) ? recordsList.length : (externalApiRawData ? 1 : 0);
-
-                  return (
-                    <Box sx={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', p: 1.5, bgcolor: '#252540', borderRadius: 1, border: '1px solid #3a3a5a', mb: 1.5, gap: 2 }}>
-                        <Typography sx={{ fontSize: 12, color: '#22c55e', fontWeight: 500 }}>
-                          {Array.isArray(recordsList)
-                            ? `Showing top ${Math.min(topLimit, totalCount)} of ${totalCount} JSON records`
-                            : 'JSON Response Preview'}
-                        </Typography>
-                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                          <Typography sx={{ fontSize: 12, color: '#b0b0d0' }}>Top</Typography>
-                          <TextField
-                            type="number"
-                            size="small"
-                            inputProps={{ min: 1, max: 100 }}
-                            value={config.preview_limit ?? 5}
-                            onChange={(e) => setConfig({ ...config, preview_limit: Math.max(1, parseInt(e.target.value || '5', 10) || 5) })}
-                            sx={{
-                              width: 72,
-                              '& .MuiOutlinedInput-root': {
-                                bgcolor: '#1e1e32',
-                                color: '#fff',
-                                fontSize: 12,
-                                '& fieldset': { borderColor: '#4a4a6a' },
-                              },
-                              '& input': { py: 0.6, px: 1, textAlign: 'center' },
-                            }}
-                          />
-                          <Typography sx={{ fontSize: 12, color: '#b0b0d0' }}>results</Typography>
-                        </Box>
-                      </Box>
-
-                      <Box
-                        component="pre"
-                        sx={{
-                          m: 0,
-                          p: 1.5,
-                          flex: 1,
-                          minHeight: 220,
-                          maxHeight: 340,
-                          overflow: 'auto',
-                          bgcolor: '#161628',
-                          color: '#e2e8f0',
-                          border: '1px solid #3a3a5a',
-                          borderRadius: 1.5,
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          lineHeight: 1.5,
-                          whiteSpace: 'pre-wrap',
-                          wordBreak: 'break-word',
-                        }}
-                      >
-                        {slicedPreview !== null && slicedPreview !== undefined
-                          ? JSON.stringify(slicedPreview, null, 2)
-                          : 'Click "Load fields from API" to preview JSON results.'}
-                      </Box>
-                    </Box>
-                  );
-                })()}
-              </Box>
-            )}
-          </Box>
-        ) : (
-          /* Generic component fields */
-          <Box>
-            {node.type === 'vector-field-mapper' ? <FieldMapperEditor config={config} setConfig={setConfig} inputNode={inputNode} outputNode={outputNode} apiBaseUrl={API_BASE_URL} /> : (<>
-            {/* Template node - show output variable selector for value_based */}
-            {node.type === 'template' && node.config?.template_type === 'value_based' && (
-              <Box sx={{ mb: 3, p: 2, bgcolor: '#252540', borderRadius: 2, border: '1px solid #3d3d54' }}>
-                <Typography sx={{ fontSize: 14, fontWeight: 600, mb: 2, display: 'flex', alignItems: 'center', gap: 1 }}>
-                  📋 Template settings
-                </Typography>
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 1, fontWeight: 500 }}>
-                  Variable to store the response
-                </Typography>
-                <FormControl fullWidth size="small">
-                  <Select
-                    value={config.output_variable || ''}
-                    onChange={(e) => setConfig({ ...config, output_variable: e.target.value })}
-                    sx={inputSx}
-                    displayEmpty
-                    MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
-                  >
-                    <MenuItem value="" sx={{ color: '#7070a0' }}>-- Select variable --</MenuItem>
-                    {(flowVariables || []).map((v) => (
-                      <MenuItem key={v.name} value={v.name}>
-                        {v.name} ({v.type})
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </FormControl>
-                <Typography sx={{ fontSize: 11, color: '#7070a0', mt: 0.5 }}>
-                  The user's selection will be stored in this variable
-                </Typography>
-              </Box>
-            )}
-            
-            {component.tabs && component.tabs.length > 1 && (
-              <Tabs 
-                value={externalTab} 
-                onChange={(_, v) => setExternalTab(v)} 
-                sx={{
-                  mb: 3,
-                  '& .MuiTab-root': { color: '#8080a0', '&.Mui-selected': { color: '#fff' } },
-                  '& .MuiTabs-indicator': { bgcolor: '#8b5cf6' },
-                }}
-              >
-                {component.tabs.map((tab: any) => (
-                  <Tab key={tab.id} label={tab.label} />
-                ))}
-              </Tabs>
-            )}
-            {node.type === 'document-embedder' && component.tabs?.[externalTab]?.id === 'fields' && (() => {
-              const up = inputNode || upstreamNodes?.[0];
-              const uCfg = up?.config || {};
-              const cid = uCfg.connectorId || uCfg.connector_id;
-              const cached = cid && Array.isArray(connectorFieldsCache?.[cid]) ? connectorFieldsCache[cid] : [];
-              const rawSample = uCfg.input_sample || uCfg.sample_message || uCfg.sample_data;
-              let sampleRows: Record<string, any>[] = [];
-              if (typeof rawSample === 'string' && rawSample.trim()) {
-                try {
-                  const parsed = JSON.parse(rawSample);
-                  sampleRows = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? [parsed] : []);
-                } catch {}
-              } else if (Array.isArray(rawSample)) {
-                sampleRows = rawSample;
-              }
-              const sampleKeys = sampleRows[0] && typeof sampleRows[0] === 'object' ? Object.keys(sampleRows[0]) : [];
-              const explicit = [
-                ...(Array.isArray(uCfg.output_fields) ? uCfg.output_fields : []),
-                ...(Array.isArray(uCfg.selected_fields) ? uCfg.selected_fields : []),
-                ...(Array.isArray(uCfg.output_mappings) ? uCfg.output_mappings.map((m: any) => m?.output || m?.target || m?.to || m?.field) : []),
-                ...(Array.isArray(config.in_fields) ? config.in_fields : []),
-              ]
-                .map((f: any) => (typeof f === 'string' ? f : f?.name || f?.field))
-                .filter((f: any): f is string => typeof f === 'string' && f.trim().length > 0);
-              const upstreamFields = Array.from(new Set(sampleKeys.length > 0 ? sampleKeys : (explicit.length > 0 ? explicit : cached)));
-              return (
-                <DocumentEmbedderFieldsTab
-                  config={config}
-                  setConfig={setConfig}
-                  upstreamFields={upstreamFields}
-                  onFieldsResolved={(resolved: string[]) => {
-                    const prev: string[] = Array.isArray(config._upstream_fields) ? config._upstream_fields : [];
-                    if (resolved.length > 0 && prev.join('\0') !== resolved.join('\0')) {
-                      setConfig((c: Record<string, any>) => ({ ...c, _upstream_fields: resolved }));
-                    }
-                  }}
-                  sampleRows={sampleRows}
-                  inputSx={inputSx}
-                />
-              );
-            })()}
-            {node.type === 'document-embedder' && component.tabs?.[externalTab]?.id === 'mapping' && (
-              <DocumentEmbedderMappingTab
-                config={config}
-                setConfig={setConfig}
-                outputNode={outputNode}
-                inputSx={inputSx}
-              />
-            )}
-            {node.type === 'document-embedder' && component.tabs?.[externalTab]?.id === 'model' && (
-              <Typography sx={{ fontSize: 11.5, color: '#94a3b8', mb: 2 }}>
-                Chunking only splits long text. Short DB and JSON rows pass through intact.
-              </Typography>
-            )}
-            
-            {component.type === 'trigger-manual' && externalTab === 1 ? (
-              <StartScheduleTab
-                config={config}
-                setConfig={setConfig}
-                selectMenuProps={{
-                  PaperProps: {
-                    sx: {
-                      bgcolor: '#2a2a42',
-                      border: '1px solid #4a4a6a',
-                      '& .MuiMenuItem-root': {
-                        color: '#e0e0e0',
-                        '&:hover': { bgcolor: '#3a3a5a' },
-                        '&.Mui-selected': { bgcolor: '#4a4a6a', '&:hover': { bgcolor: '#5a5a7a' } },
-                      },
-                    },
-                  },
-                }}
-              />
-            ) : fields
-              .filter((f: any) => {
-                if (node.type === 'document-embedder') {
-                  const activeTabId = component.tabs?.[externalTab]?.id;
-                  if (activeTabId === 'fields' || activeTabId === 'mapping') return false;
-                  return !f.tab || f.tab === activeTabId;
-                }
-                if (component.type !== 'trigger-event') return true;
-                const src = config.platform || 'Local Folder (New File)';
-                if (f.name === 'connector_id') return src !== 'Local Folder (New File)';
-                return true;
-              })
-              .map((rawField: any) => {
-                let field = rawField;
-                if (component.type === 'trigger-event') {
-                  const src = config.platform || 'Local Folder (New File)';
-                  if (src === 'Local Folder (New File)') {
-                    if (rawField.name === 'watch_target') field = { ...rawField, label: 'Folder Path', placeholder: 'e.g. C:\\python\\LoadAI\\uploads', helpText: 'Local or shared directory path to watch for incoming files' };
-                    if (rawField.name === 'cursor_field') field = { ...rawField, label: 'File Timestamp Field', placeholder: 'mtime', helpText: 'Uses file modified time (mtime) to process each new file once' };
-                    if (rawField.name === 'event_filter') field = { ...rawField, label: 'File Pattern Filter', placeholder: 'e.g. *.pdf or *.csv', helpText: 'Glob pattern to match specific file extensions' };
-                  } else if (src === 'Database Table (New / Updated Row)') {
-                    if (rawField.name === 'connector_id') field = { ...rawField, label: 'Database Connector', placeholder: 'Enter PostgreSQL / Oracle Connector ID', helpText: 'Registered database connection to query' };
-                    if (rawField.name === 'watch_target') field = { ...rawField, label: 'Table Name (schema.table)', placeholder: 'e.g. public.orders', helpText: 'Database table to poll for new or updated rows' };
-                    if (rawField.name === 'cursor_field') field = { ...rawField, label: 'Watermark / Cursor Column', placeholder: 'e.g. id or updated_at', helpText: 'Monotonically increasing ID or timestamp column' };
-                    if (rawField.name === 'event_filter') field = { ...rawField, label: 'SQL WHERE Filter', placeholder: "e.g. status = 'NEW'", helpText: 'Optional SQL condition to filter rows' };
-                  } else {
-                    if (rawField.name === 'connector_id') field = { ...rawField, label: 'Registered Connector', placeholder: 'Enter Connector ID', helpText: 'Select the connector configured in Connectors' };
-                    if (rawField.name === 'watch_target') field = { ...rawField, label: 'Mailbox / Channel / Topic', placeholder: 'e.g. INBOX or #orders', helpText: 'Specific folder, channel, or stream to monitor' };
-                    if (rawField.name === 'cursor_field') field = { ...rawField, label: 'Event Cursor / ID Field', placeholder: 'e.g. message_id or timestamp', helpText: 'Field used to deduplicate processed events' };
-                    if (rawField.name === 'event_filter') field = { ...rawField, label: 'Event Filter Expression', placeholder: "e.g. subject contains 'urgent'", helpText: 'Optional filter expression to match specific events' };
-                  }
-                }
-                return (
-              <Box key={field.name} sx={{ mb: 2.5 }}>
-                {component.type === 'trigger-event' && field.name === 'platform' && (
-                  <Box sx={{ mb: 2.5, p: 1.75, bgcolor: '#262642', borderRadius: 1.5, border: '1px solid #4c4c7a' }}>
-                    <Button fullWidth variant="contained" onClick={handleTestPollEvent} disabled={pollingEvent}
-                      sx={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', fontWeight: 600, textTransform: 'none' }}>
-                      {pollingEvent ? 'Polling Event Source...' : 'Test / Poll Now'}
-                    </Button>
-                    {eventPollMsg && (
-                      <Typography sx={{ mt: 1, fontSize: 11.5, color: eventPollMsg.startsWith('Error') ? '#f87171' : '#34d399', wordBreak: 'break-all' }}>
-                        {eventPollMsg}
-                      </Typography>
-                    )}
-                  </Box>
-                )}
-                {component.type === 'trigger-webhook' && field.name === 'api_slug' && (
-                  <Box sx={{ mb: 2.5, p: 1.75, bgcolor: '#262642', borderRadius: 1.5, border: '1px solid #4c4c7a' }}>
-                    <Button fullWidth variant="contained" onClick={handleCreateWebhookApi} disabled={creatingWebhookApi}
-                      sx={{ background: 'linear-gradient(135deg, #10b981, #059669)', fontWeight: 600, textTransform: 'none' }}>
-                      {creatingWebhookApi ? 'Creating API...' : 'Create / Update API in Registry'}
-                    </Button>
-                    {webhookApiMsg && (
-                      <Typography sx={{ mt: 1, fontSize: 11.5, color: webhookApiMsg.startsWith('Error') ? '#f87171' : '#34d399', wordBreak: 'break-all' }}>
-                        {webhookApiMsg}
-                      </Typography>
-                    )}
-                  </Box>
-                )}
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.5, fontWeight: 500 }}>
-                  {field.label} {field.required && <span style={{ color: '#ef4444' }}>*</span>}
-                </Typography>
-                {component.type === 'trigger-event' && field.name === 'connector_id' ? (
-                  <ConnectorSelect
-                    value={config.connector_id || ''}
-                    categories={(config.platform || '').startsWith('Database Table') ? ['db', 'rdb'] : ['db', 'rdb', 'file', 'storage']}
-                    onChange={(val) => setConfig({ ...config, connector_id: val, watch_target: '', cursor_field: 'id' })}
-                    sx={inputSx}
-                  />
-                ) : component.type === 'trigger-event' && field.name === 'watch_target' && (config.platform || '').startsWith('Database Table') ? (
-                  <FormControl fullWidth size="small" sx={inputSx}>
-                    <Select
-                      value={config.watch_target || ''}
-                      displayEmpty
-                      onChange={(e) => {
-                        const tblName = e.target.value;
-                        const tblObj = eventTables.find((t: any) => t.name === tblName);
-                        const defaultCursor = tblObj?.primary_key?.[0] || tblObj?.columns?.[0]?.name || 'id';
-                        setConfig({ ...config, watch_target: tblName, cursor_field: defaultCursor });
-                      }}
-                      MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0', maxHeight: 300 } } }}
-                    >
-                      <MenuItem value="" disabled>
-                        <em>{!config.connector_id ? 'Select a Database Connector first...' : loadingEventTables ? 'Loading tables...' : eventTables.length === 0 ? 'No tables found' : 'Select a table...'}</em>
-                      </MenuItem>
-                      {eventTables.map((t: any) => (
-                        <MenuItem key={t.name} value={t.name}>
-                          {t.name} ({t.kind})
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                ) : component.type === 'trigger-event' && field.name === 'cursor_field' && (config.platform || '').startsWith('Database Table') && eventTables.some((t: any) => t.name === config.watch_target) ? (
-                  <FormControl fullWidth size="small" sx={inputSx}>
-                    <Select
-                      value={config.cursor_field || ''}
-                      displayEmpty
-                      onChange={(e) => setConfig({ ...config, cursor_field: e.target.value })}
-                      MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0', maxHeight: 300 } } }}
-                    >
-                      {(eventTables.find((t: any) => t.name === config.watch_target)?.columns || []).map((col: any) => (
-                        <MenuItem key={col.name} value={col.name}>
-                          {col.name} ({col.type})
-                        </MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                ) : component.type === 'trigger-manual' && field.name === 'initial_variables' ? (
-                  (() => {
-                    const rows: Array<{ name: string; value: any }> = Array.isArray(config.initial_variables) ? config.initial_variables : [];
-                    const updateRows = (next: Array<{ name: string; value: any }>) => setConfig({ ...config, initial_variables: next });
-                    const usedNames = new Set(rows.map((r) => r.name).filter(Boolean));
-                    return (
-                      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                        {rows.map((row, idx) => {
-                          const varDef = (flowVariables || []).find((v) => v.name === row.name);
-                          return (
-                            <Box key={idx} sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
-                              <FormControl size="small" sx={{ ...inputSx, minWidth: 190, flex: 1 }}>
-                                <Select
-                                  value={row.name || ''}
-                                  displayEmpty
-                                  onChange={(e) => {
-                                    const picked = String(e.target.value);
-                                    const pickedDef = (flowVariables || []).find((v) => v.name === picked);
-                                    const next = [...rows];
-                                    next[idx] = { name: picked, value: pickedDef?.defaultValue ?? '' };
-                                    updateRows(next);
-                                  }}
-                                  MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0', maxHeight: 280 } } }}
-                                >
-                                  <MenuItem value="" disabled><em>Select variable...</em></MenuItem>
-                                  {(flowVariables || []).map((v) => (
-                                    <MenuItem key={v.name} value={v.name} disabled={usedNames.has(v.name) && v.name !== row.name}>
-                                      {v.name} ({v.type})
-                                    </MenuItem>
-                                  ))}
-                                </Select>
-                              </FormControl>
-                              {varDef?.type === 'boolean' ? (
-                                <FormControl size="small" sx={{ ...inputSx, flex: 1 }}>
-                                  <Select
-                                    value={String(row.value ?? 'false')}
-                                    onChange={(e) => {
-                                      const next = [...rows];
-                                      next[idx] = { ...row, value: e.target.value === 'true' };
-                                      updateRows(next);
-                                    }}
-                                    MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0' } } }}
-                                  >
-                                    <MenuItem value="true">true</MenuItem>
-                                    <MenuItem value="false">false</MenuItem>
-                                  </Select>
-                                </FormControl>
-                              ) : (
-                                <TextField
-                                  size="small"
-                                  type={varDef?.type === 'int' || varDef?.type === 'float' ? 'number' : 'text'}
-                                  placeholder={varDef ? `Initial ${varDef.type} value...` : 'Initial value...'}
-                                  value={row.value ?? ''}
-                                  onChange={(e) => {
-                                    const rawVal = e.target.value;
-                                    const parsedVal = (varDef?.type === 'int' || varDef?.type === 'float') && rawVal !== '' ? Number(rawVal) : rawVal;
-                                    const next = [...rows];
-                                    next[idx] = { ...row, value: parsedVal };
-                                    updateRows(next);
-                                  }}
-                                  sx={{ ...inputSx, flex: 1 }}
-                                />
-                              )}
-                              <IconButton size="small" onClick={() => updateRows(rows.filter((_, i) => i !== idx))} sx={{ color: '#f87171' }}>
-                                <Delete fontSize="small" />
-                              </IconButton>
-                            </Box>
-                          );
-                        })}
-                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 0.25 }}>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            startIcon={<Add />}
-                            disabled={(flowVariables || []).length === 0 || rows.length >= (flowVariables || []).length}
-                            onClick={() => updateRows([...rows, { name: '', value: '' }])}
-                            sx={{ textTransform: 'none', borderColor: '#4a4a6a', color: '#c4b5fd', '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139,92,246,0.1)' } }}
-                          >
-                            Add Variable
-                          </Button>
-                          {(flowVariables || []).length === 0 && (
-                            <Typography sx={{ fontSize: 11, color: '#94a3b8' }}>
-                              Define variables in the Variables tab first
-                            </Typography>
-                          )}
-                        </Box>
-                      </Box>
-                    );
-                  })()
-                ) : (component.type === 'vector-source' || component.type === 'vector-target') && field.name === 'collection' && vectorTables.length > 0 ? (
-                  <FormControl fullWidth size="small" sx={inputSx}>
-                    <Select value={config.collection || ''} displayEmpty onChange={(e) => {
-                      const tblName = e.target.value;
-                      const tblObj = vectorTables.find((t: any) => t.name === tblName);
-                      const vecColObj = (tblObj?.columns || []).find((c: any) => c.is_vector) || (tblObj?.columns || []).find((c: any) => c.name === 'embedding');
-                      const vecColName = vecColObj?.name || tblObj?.vector_columns?.[0] || config.vector_column || 'embedding';
-                      const detectedDims = vecColObj?.dimensions || '';
-                      const idColName = tblObj?.primary_key?.[0] || config.id_column || 'id';
-                      const discoveredCols = (tblObj?.columns || []).map((c: any) => c.dimensions ? `${c.name} (${c.dimensions}D)` : c.name);
-                      setConfig({ ...config, collection: tblName, vector_column: vecColName, id_column: idColName, dimensions: detectedDims || config.dimensions || '', parsed_fields: discoveredCols.length > 0 ? discoveredCols : [idColName, detectedDims ? `${vecColName} (${detectedDims}D)` : vecColName] });
-                    }} MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0', maxHeight: 300 } } }}>
-                      <MenuItem value="" disabled><em>{loadingVectorTables ? 'Loading tables...' : 'Select a table...'}</em></MenuItem>
-                      {vectorTables.map((t: any) => {
-                        const vCol = (t.columns || []).find((c: any) => c.is_vector);
-                        const dimLabel = vCol?.dimensions ? ` - ${vCol.dimensions}D` : vCol ? ` - ${vCol.name}` : '';
-                        return <MenuItem key={t.name} value={t.name}>{t.name} ({t.kind}{dimLabel})</MenuItem>;
-                      })}
-                    </Select>
-                  </FormControl>
-                ) : (component.type === 'vector-source' || component.type === 'vector-target') && field.name === 'vector_column' && vectorTables.some((t: any) => t.name === config.collection) ? (
-                  <FormControl fullWidth size="small" sx={inputSx}>
-                    <Select value={config.vector_column || ''} displayEmpty onChange={(e) => {
-                      const colName = e.target.value;
-                      const tblObj = vectorTables.find((t: any) => t.name === config.collection);
-                      const colObj = (tblObj?.columns || []).find((c: any) => c.name === colName);
-                      const nextDims = colObj?.dimensions || config.dimensions || '';
-                      const discoveredCols = (tblObj?.columns || []).map((c: any) => c.name === colName && nextDims ? `${c.name} (${nextDims}D)` : c.dimensions ? `${c.name} (${c.dimensions}D)` : c.name);
-                      setConfig({ ...config, vector_column: colName, dimensions: nextDims, parsed_fields: discoveredCols.length > 0 ? discoveredCols : [config.id_column || 'id', nextDims ? `${colName} (${nextDims}D)` : colName] });
-                    }} MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a4a', color: '#e2e8f0', maxHeight: 300 } } }}>
-                      {(vectorTables.find((t: any) => t.name === config.collection)?.columns || []).map((col: any) => (
-                        <MenuItem key={col.name} value={col.name}>{col.name} ({col.type}{col.dimensions ? ` - ${col.dimensions}D` : ''})</MenuItem>
-                      ))}
-                    </Select>
-                  </FormControl>
-                ) : field.type === 'linked-connector' ? (
-                  (() => {
-                    const side: LinkedNodeSide = field.linkedNode || 'input';
-                    const linked = linkedNodes[side];
-                    const connectorId = linked?.config.connector_id;
-                    const connector = connectorById(connectorId);
-                    const pending = Boolean(connectorId) && vectorConnectors === null;
-                    return (
-                      <Box
-                        sx={{
-                          display: 'flex', alignItems: 'center', gap: 1, px: 1.5, py: 1, borderRadius: 1,
-                          bgcolor: 'rgba(139, 92, 246, 0.08)', border: '1px solid rgba(139, 92, 246, 0.35)',
-                        }}
-                      >
-                        {connector ? (
-                          <>
-                            <Box sx={{ width: 8, height: 8, borderRadius: '50%', flexShrink: 0, bgcolor: connector.status === 'connected' ? '#22c55e' : connector.status === 'error' ? '#ef4444' : '#8080a0' }} />
-                            <Typography sx={{ fontSize: 13, color: '#fff', fontWeight: 600, flex: 1 }} noWrap>{connector.name}</Typography>
-                            <Typography sx={{ fontSize: 11, color: '#a0a0c0' }}>
-                              {providerInfo(connector.provider).label}
-                              {connector.dimensions ? ` · ${connector.dimensions}D` : ''}
-                            </Typography>
-                          </>
-                        ) : (
-                          <Typography sx={{ fontSize: 12, color: pending ? '#a0a0c0' : '#f59e0b' }}>
-                            {pending
-                              ? '…'
-                              : !linked
-                                ? t(`workflow.linked.${side}.none`)
-                                : !connectorId
-                                  ? t(`workflow.linked.${side}.no_connector`)
-                                  : t('workflow.linked.missing')}
-                          </Typography>
-                        )}
-                      </Box>
-                    );
-                  })()
-                ) : field.type === 'model' ? (
-                  (() => {
-                    // Models must fit the vector size of the data they describe (e.g. Vector Source test_old = 384D)
-                    const sizeFrom = field.modelDimensionsFrom as 'self' | LinkedNodeSide | undefined;
-                    const rawDims = sizeFrom === 'self' ? config.dimensions : sizeFrom ? linkedNodes[sizeFrom]?.config?.dimensions : null;
-                    const dimensions = rawDims ? Number(rawDims) || null : null;
-                    const inheritSide = field.inheritModelFrom as LinkedNodeSide | undefined;
-                    const inheritedId = inheritSide ? linkedNodes[inheritSide]?.config.embedding_model_id : '';
-                    const inherited = inheritedId ? models.find((m) => m.id === inheritedId) : undefined;
-                    const emptyLabel = inherited
-                      ? t(`workflow.model_match.inherit_${inheritSide}`).replace('{model}', inherited.name).replace('{dims}', String(inherited.dimensions))
-                      : field.autoDetectModel
-                        ? dimensions
-                          ? t('workflow.model_match.auto_dims').replace('{dims}', String(dimensions))
-                          : t('workflow.model_match.auto')
-                        : t('workflow.model_match.not_set');
-                    return (
-                      <>
-                        <ModelSelect
-                          value={config[field.name] || ''}
-                          models={models}
-                          loading={modelsLoading}
-                          error={modelsError}
-                          onChange={(id) => setConfig({ ...config, [field.name]: id })}
-                          onRefresh={loadModels}
-                          sx={inputSx}
-                          dimensions={dimensions}
-                          excludeId={field.excludeModelOfField ? config[field.excludeModelOfField] : undefined}
-                          emptyLabel={emptyLabel}
-                        />
-                        {dimensions && (<Typography sx={{ fontSize: 11, color: '#94a3b8', mt: 0.5 }}>{t('workflow.model_match.info').replace('{name}', (sizeFrom === 'self' ? config.collection : sizeFrom ? linkedNodes[sizeFrom]?.config?.collection : '') || 'table').replace(/\{dims\}/g, String(dimensions))}</Typography>)}
-                      </>
-                    );
-                  })()
-                ) : field.type === 'merge-join-correlate' ? (
-                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-                    {Array.from({ length: field.srcCount || 2 }, (_, idx) => {
-                      const sNum = idx + 1;
-                      const m = /^\{\{([^.}]+)\.output\}\}$/.exec(String(config[`source${sNum}`] || ''));
-                      const uNode = m ? upstreamNodes.find((u) => u.id === m[1]) : upstreamNodes[idx];
-                      const cols = uNode ? (upstreamFieldMap[uNode.id] || []) : [];
-                      const keyName = `merge_key_${sNum}`;
-                      const curVal = config[keyName] || '';
-                      return (
-                        <React.Fragment key={keyName}>
-                          {idx > 0 && <Typography sx={{ fontWeight: 700, color: '#94a3b8' }}>=</Typography>}
-                          <FormControl size="small" sx={{ flex: 1, minWidth: 160 }}>
-                            <Select
-                              displayEmpty
-                              value={curVal}
-                              onChange={(e) => setConfig({ ...config, [keyName]: e.target.value })}
-                              sx={inputSx}
-                              MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
-                            >
-                              <MenuItem value=""><em style={{ color: '#94a3b8' }}>Source {sNum} field...</em></MenuItem>
-                              {cols.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
-                              {curVal && !cols.includes(curVal) && <MenuItem value={curVal}>{curVal}</MenuItem>}
-                            </Select>
-                          </FormControl>
-                        </React.Fragment>
-                      );
-                    })}
-                  </Box>
-                ) : field.type === 'merge-output-fields' ? (
-                  (() => {
-                    const sNum = field.sourceIdx || 1;
-                    const m = /^\{\{([^.}]+)\.output\}\}$/.exec(String(config[`source${sNum}`] || ''));
-                    const uNode = m ? upstreamNodes.find((u) => u.id === m[1]) : upstreamNodes[sNum - 1];
-                    const cols = uNode ? (upstreamFieldMap[uNode.id] || []) : [];
-                    const selected = String(config[field.name] || '').split(',').map((s) => s.trim()).filter(Boolean);
-                    return (
-                      <FormControl fullWidth size="small">
-                        <Select
-                          multiple
-                          displayEmpty
-                          value={selected}
-                          onChange={(e) => {
-                            const arr = typeof e.target.value === 'string' ? e.target.value.split(',') : e.target.value;
-                            setConfig({ ...config, [field.name]: arr.join(', ') });
-                          }}
-                          renderValue={(vals: any) => (vals as string[]).length === 0 ? <em style={{ color: '#94a3b8' }}>All fields</em> : (vals as string[]).join(', ')}
-                          sx={inputSx}
-                          MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
-                        >
-                          {cols.length === 0 && <MenuItem disabled value=""><em>No parsed fields found</em></MenuItem>}
-                          {cols.map((c) => <MenuItem key={c} value={c}>{c}</MenuItem>)}
-                        </Select>
-                      </FormControl>
-                    );
-                  })()
-                ) : field.type === 'upstream-source' ? (
-                  <FormControl fullWidth size="small">
-                    <Select
-                      displayEmpty
-                      value={config[field.name] || ''}
-                      onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })}
-                      sx={inputSx}
-                      MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
-                    >
-                      <MenuItem value="">
-                        <em style={{ color: '#94a3b8' }}>
-                          {upstreamNodes.length === 0 ? 'No upstream node connected' : 'Select connected source...'}
-                        </em>
-                      </MenuItem>
-                      {upstreamNodes.map((uNode, idx) => {
-                        const uComp = getComponent(uNode.type);
-                        const label = uNode.config?.node_name?.trim() || uComp?.name || uNode.type;
-                        const val = `{{${uNode.id}.output}}`;
-                        return (
-                          <MenuItem key={uNode.id} value={val}>
-                            #{idx + 1} ? {label} ({val})
-                          </MenuItem>
-                        );
-                      })}
-                      {config[field.name] && !upstreamNodes.some(u => `{{${u.id}.output}}` === config[field.name]) && (
-                        <MenuItem value={config[field.name]}>{config[field.name]}</MenuItem>
-                      )}
-                    </Select>
-                  </FormControl>
-                ) : field.type === 'connector' ? (
-                  <ConnectorSelect
-                    value={config[field.name] || ''}
-                    categories={field.connectorCategories || []}
-                    onChange={(id) => setConfig({ ...config, [field.name]: id })}
-                    sx={inputSx}
-                  />
-                ) : field.type === 'select' ? (
-                  <FormControl fullWidth size="small">
-                    <Select
-                      value={config[field.name] || field.default || ''}
-                      onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })}
-                      sx={inputSx}
-                      MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
-                    >
-                      {(field.options || []).map((opt: any) => {
-                        const val = typeof opt === 'object' && opt !== null ? opt.value : opt;
-                        const lbl = typeof opt === 'object' && opt !== null ? (opt.label ?? opt.value) : opt;
-                        return <MenuItem key={String(val)} value={val}>{lbl}</MenuItem>;
-                      })}
-                    </Select>
-                  </FormControl>
-                ) : field.type === 'boolean' ? (
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Typography sx={{ fontSize: 11, color: '#7070a0' }}>{field.helpText}</Typography>
-                    <Switch
-                      checked={Boolean(config[field.name] ?? field.default)}
-                      onChange={(e) => setConfig({ ...config, [field.name]: e.target.checked })}
-                    />
-                  </Box>
-                ) : field.type === 'column' ? (
-                  <Box>
-                    {schemaPreview?.fileName?.toLowerCase().endsWith('.pdf') ? (
-                      <Box sx={{ px: 1.5, py: 1, borderRadius: 1, bgcolor: '#1c1c32', border: '1px solid #35355a' }}>
-                        <Typography sx={{ fontSize: 12.5, color: '#c4b5fd', fontWeight: 600 }}>
-                          {field.name === 'text_column'
-                            ? 'PDF Document ? all extracted text chunks are parsed automatically'
-                            : 'Not applicable for PDF documents (unsupervised single-column mode)'}
-                        </Typography>
-                      </Box>
-                    ) : (
-                    <FormControl fullWidth size="small">
-                      <Select
-                        displayEmpty
-                        value={config[field.name] ?? field.default ?? ''}
-                        onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })}
-                        sx={inputSx}
-                        MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', maxWidth: 520, '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
-                      >
-                        {field.allowEmpty && (
-                          <MenuItem value="">
-                            <em style={{ color: '#9090b8' }}>None (unsupervised / single-column mode)</em>
-                          </MenuItem>
-                        )}
-                        {(schemaPreview?.columns || []).map((col) => (
-                          <MenuItem key={col.name} value={col.name}>
-                            <Box sx={{ display: 'flex', flexDirection: 'column', py: 0.25, overflow: 'hidden' }}>
-                              <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#ffffff' }}>{col.name}</Typography>
-                              {col.sample && (
-                                <Typography sx={{ fontSize: 11, color: '#9a9ec4', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  Sample: "{col.sample}"
-                                </Typography>
-                              )}
-                            </Box>
-                          </MenuItem>
-                        ))}
-                        {config[field.name] && !(schemaPreview?.columns || []).some((c) => c.name === config[field.name]) && (
-                          <MenuItem value={config[field.name]}>{config[field.name]}</MenuItem>
-                        )}
-                      </Select>
-                    </FormControl>
-                    )}
-
-                    {field.name === 'text_column' && (
-                      <Box sx={{ mt: 1 }}>
-                        {schemaLoading ? (
-                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                            <CircularProgress size={14} />
-                            <Typography sx={{ fontSize: 11, color: '#9a9ec4' }}>Inspecting sample rows...</Typography>
-                          </Box>
-                        ) : schemaError ? (
-                          <Typography sx={{ fontSize: 11, color: '#ff8a80' }}>{schemaError}</Typography>
-                        ) : schemaPreview && schemaPreview.rows.length > 0 ? (
-                          <Box sx={{ bgcolor: '#171728', border: '1px solid #2e2e4a', borderRadius: 1, p: 1 }}>
-                            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                              <Typography sx={{ fontSize: 11, color: '#a5b4fc', fontWeight: 600 }}>
-                                Detected {schemaPreview.columns.length} field(s) from {schemaPreview.fileName}
-                              </Typography>
-                              <Button
-                                size="small"
-                                onClick={() => setShowSampleRows((v) => !v)}
-                                sx={{ fontSize: 11, py: 0, px: 1, minWidth: 0, color: '#c4b5fd', textTransform: 'none' }}
-                              >
-                                {showSampleRows ? 'Hide Sample Rows' : `Preview Sample (${schemaPreview.rows.length} rows)`}
-                              </Button>
-                            </Box>
-                            {showSampleRows && (
-                              <Box sx={{ mt: 1 }}>
-                                <Typography sx={{ fontSize: 10.5, color: '#9a9ec4', mb: 0.75 }}>
-                                  Click any column below to select it as <strong>Text Column</strong> (or click <strong>+ Pair</strong> for Positive Pair):
-                                </Typography>
-                                <Box sx={{ maxHeight: 190, overflow: 'auto', bgcolor: '#10101c', borderRadius: 1, border: '1px solid #252540' }}>
-                                  <Box component="table" sx={{ width: '100%', borderCollapse: 'collapse', fontSize: 11.5 }}>
-                                    <Box component="thead" sx={{ position: 'sticky', top: 0, bgcolor: '#1c1c30', zIndex: 1 }}>
-                                      <Box component="tr">
-                                        {schemaPreview.columns.map((col) => {
-                                          const activeText = (config.text_column ?? 'text') === col.name;
-                                          const activePair = config.positive_column === col.name;
-                                          return (
-                                            <Box
-                                              component="th"
-                                              key={col.name}
-                                              onClick={() => setConfig({ ...config, text_column: col.name })}
-                                              sx={{
-                                                textAlign: 'left',
-                                                px: 1.25,
-                                                py: 0.75,
-                                                borderBottom: '1px solid #2e2e4a',
-                                                borderRight: '1px solid #222238',
-                                                cursor: 'pointer',
-                                                bgcolor: activeText ? 'rgba(124, 77, 255, 0.25)' : activePair ? 'rgba(20, 184, 166, 0.2)' : 'transparent',
-                                                '&:hover': { bgcolor: activeText ? 'rgba(124, 77, 255, 0.35)' : 'rgba(255,255,255,0.06)' },
-                                                whiteSpace: 'nowrap',
-                                              }}
-                                            >
-                                              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
-                                                <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: activeText ? '#c4b5fd' : activePair ? '#5eead4' : '#e5e7eb' }}>
-                                                  {col.name}
-                                                </Typography>
-                                                {activeText ? (
-                                                  <Chip label="Text" size="small" sx={{ height: 17, fontSize: 10, bgcolor: '#7c4dff', color: '#fff' }} />
-                                                ) : activePair ? (
-                                                  <Chip label="Pair" size="small" sx={{ height: 17, fontSize: 10, bgcolor: '#0d9488', color: '#fff' }} />
-                                                ) : (
-                                                  <Chip
-                                                    label="+ Pair"
-                                                    size="small"
-                                                    onClick={(e) => {
-                                                      e.stopPropagation();
-                                                      setConfig({ ...config, positive_column: col.name });
-                                                    }}
-                                                    sx={{ height: 17, fontSize: 10, bgcolor: '#262640', color: '#a5b4fc', '&:hover': { bgcolor: '#0d9488', color: '#fff' } }}
-                                                  />
-                                                )}
-                                              </Box>
-                                            </Box>
-                                          );
-                                        })}
-                                      </Box>
-                                    </Box>
-                                    <Box component="tbody">
-                                      {schemaPreview.rows.map((r, rIdx) => (
-                                        <Box component="tr" key={rIdx} sx={{ '&:hover': { bgcolor: 'rgba(255,255,255,0.02)' } }}>
-                                          {schemaPreview.columns.map((col) => {
-                                            const activeText = (config.text_column ?? 'text') === col.name;
-                                            const activePair = config.positive_column === col.name;
-                                            const rawVal = r?.[col.name];
-                                            const displayVal = rawVal === null || rawVal === undefined
-                                              ? ''
-                                              : typeof rawVal === 'object'
-                                                ? JSON.stringify(rawVal)
-                                                : String(rawVal);
-                                            return (
-                                              <Box
-                                                component="td"
-                                                key={col.name}
-                                                onClick={() => setConfig({ ...config, text_column: col.name })}
-                                                title={displayVal}
-                                                sx={{
-                                                  px: 1.25,
-                                                  py: 0.65,
-                                                  borderBottom: '1px solid #1e1e32',
-                                                  borderRight: '1px solid #1e1e32',
-                                                  color: activeText ? '#ede9fe' : '#cbd5e1',
-                                                  bgcolor: activeText ? 'rgba(124, 77, 255, 0.10)' : activePair ? 'rgba(20, 184, 166, 0.08)' : 'transparent',
-                                                  cursor: 'pointer',
-                                                  maxWidth: 260,
-                                                  overflow: 'hidden',
-                                                  textOverflow: 'ellipsis',
-                                                  whiteSpace: 'nowrap',
-                                                }}
-                                              >
-                                                {displayVal}
-                                              </Box>
-                                            );
-                                          })}
-                                        </Box>
-                                      ))}
-                                    </Box>
-                                  </Box>
-                                </Box>
-                              </Box>
-                            )}
-                          </Box>
-                        ) : null}
-                      </Box>
-                    )}
-                  </Box>
-                ) : field.type === 'folder' ? (
-                  <Box sx={{ display: 'flex', gap: 1 }}>
-                    <TextField
-                      fullWidth size="small"
-                      autoComplete="off"
-                      value={config[field.name] ?? field.default ?? ''}
-                      onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })}
-                      placeholder={field.placeholder || 'Click Browse to choose a folder...'}
-                      sx={inputSx}
-                    />
-                    <Button
-                      variant="outlined"
-                      size="small"
-                      startIcon={<FolderOpen />}
-                      onClick={() => setFolderPickerField(field.name)}
-                      sx={{ color: '#c0c0e0', borderColor: '#3f3f60', whiteSpace: 'nowrap', '&:hover': { borderColor: '#7c4dff', bgcolor: '#252540' } }}
-                    >
-                      Browse
-                    </Button>
-                  </Box>
-                ) : node.type === 'file-target' && field.name === 'filename' ? (() => {
-                  const isSplitMode = Boolean(config.split_by);
-                  const fSet = new Set<string>();
-                  const addKeys = (s: any) => { const first = Array.isArray(s) ? s.at(0) : s?.records?.at?.(0) ?? s; if (first && typeof first === 'object') Object.keys(first).forEach(k => fSet.add(k)); };
-                  [upstreamNode, inputNode].filter(Boolean).forEach((srcNode: any) => {
-                    const ic = srcNode.config || {};
-                    (ic.output_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) fSet.add(String(n)); });
-                    (ic.output_mappings || []).forEach((m: any) => { const c = m?.output || m?.target || m?.to || m?.field; if (c) fSet.add(String(c)); });
-                    (ic.mappings || []).forEach((m: any) => { const c = m?.target || m?.output || m?.to || m?.field; if (c) fSet.add(String(c)); });
-                    (ic.selected_fields || []).forEach((f: any) => f && fSet.add(String(f)));
-                    (ic.parsed_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name; if (n) fSet.add(String(n)); });
-                    (ic.transform_blocks || []).forEach((b: any) => { if (b?.config?.target_field) fSet.add(String(b.config.target_field)); if (b?.config?.field) fSet.add(String(b.config.field)); });
-                    (ic.external_api_fields || []).forEach((f: any) => f && fSet.add(String(f)));
-                    if (ic.external_api_sample) addKeys(ic.external_api_sample);
-                    (ic.external_output_mappings || []).forEach((m: any) => m?.field && fSet.add(String(m.field)));
-                    if (srcNode.type === 'loop') { if (ic.loop_variable) fSet.add(String(ic.loop_variable)); if (ic.index_variable) fSet.add(String(ic.index_variable)); }
-                  });
-                  (schemaPreview?.columns || []).forEach(c => c?.name && fSet.add(c.name));
-                  const fList = Array.from(fSet);
-                  const srcLabel = upstreamNode?.config?.template_name || upstreamNode?.type || inputNode?.type || 'upstream';
-                  return (
-                    <Box sx={{ p: 1.5, bgcolor: '#171728', border: '1px solid #2e2e4a', borderRadius: 1.5 }}>
-                      <Typography sx={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, mb: 1 }}>File Output Mode (Choose One):</Typography>
-                      <Box sx={{ display: 'flex', bgcolor: '#10101e', borderRadius: 1.5, p: 0.4, mb: 1.5, border: '1px solid #2e2e4a' }}>
-                        <Box
-                          onClick={() => setConfig({ ...config, split_by: '', filename: config.filename || 'output.jsonl' })}
-                          sx={{
-                            flex: 1, textAlign: 'center', py: 0.65, px: 1, borderRadius: 1, cursor: 'pointer',
-                            background: !isSplitMode ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : 'transparent',
-                          }}
-                        >
-                          <Typography sx={{ fontSize: 11.5, fontWeight: !isSplitMode ? 600 : 400, color: !isSplitMode ? '#fff' : '#8080a0' }}>
-                            Single File (Output Filename)
-                          </Typography>
-                        </Box>
-                        <Box
-                          onClick={() => setConfig({ ...config, filename: '', split_by: config.split_by || fList[0] || '__split__' })}
-                          sx={{
-                            flex: 1, textAlign: 'center', py: 0.65, px: 1, borderRadius: 1, cursor: 'pointer',
-                            background: isSplitMode ? 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)' : 'transparent',
-                          }}
-                        >
-                          <Typography sx={{ fontSize: 11.5, fontWeight: isSplitMode ? 600 : 400, color: isSplitMode ? '#fff' : '#8080a0' }}>
-                            Split Into Separate Files By Field
-                          </Typography>
-                        </Box>
-                      </Box>
-
-                      {!isSplitMode ? (
-                        <Box>
-                          <TextField fullWidth size="small" autoComplete="off" value={config.filename ?? 'output.jsonl'} onChange={(e) => setConfig({ ...config, filename: e.target.value, split_by: '' })} placeholder="output.jsonl" sx={inputSx} />
-                          <Box sx={{ mt: 1, p: 1, bgcolor: '#121222', border: '1px solid #282842', borderRadius: 1 }}>
-                            <Typography sx={{ fontSize: 10.5, color: '#a5b4fc', fontWeight: 600, mb: 0.6 }}>Insert Defined Flow Variable into Filename:</Typography>
-                            {(flowVariables || []).length > 0 ? (
-                              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
-                                {(flowVariables || []).map((v) => (
-                                  <Chip key={v.name} label={`{{${v.name}}}`} size="small" onClick={() => { const cur = String(config.filename ?? 'output.jsonl'); const dot = cur.lastIndexOf('.'); setConfig({ ...config, split_by: '', filename: dot > 0 ? `${cur.slice(0, dot)}_{{${v.name}}}${cur.slice(dot)}` : `${cur}_{{${v.name}}}` }); }} sx={{ bgcolor: '#252545', color: '#c4b5fd', border: '1px solid rgba(139, 92, 246, 0.4)', fontFamily: 'monospace', fontSize: 11, cursor: 'pointer', '&:hover': { bgcolor: '#7c4dff', color: '#fff' } }} />
-                                ))}
-                              </Box>
-                            ) : <Typography sx={{ fontSize: 11, color: '#8080a0' }}>No Flow Variables defined yet. Add variables in the Variables tab first.</Typography>}
-                          </Box>
-                        </Box>
-                      ) : (
-                        <Box>
-                          <FormControl fullWidth size="small">
-                            <Select value={config.split_by === '__split__' ? '' : (config.split_by ?? '')} displayEmpty onChange={(e) => setConfig({ ...config, split_by: e.target.value, filename: '' })} sx={inputSx} MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}>
-                              <MenuItem value=""><em style={{ color: '#9090b0' }}>-- Select input field to name each file --</em></MenuItem>
-                              {fList.map(fn => <MenuItem key={fn} value={fn}>{fn}</MenuItem>)}
-                              {config.split_by && config.split_by !== '__split__' && !fList.includes(config.split_by) && <MenuItem value={config.split_by}>{config.split_by}</MenuItem>}
-                            </Select>
-                          </FormControl>
-                          <Typography sx={{ fontSize: 11, color: '#7070a0', mt: 0.5 }}>{fList.length ? `Detected ${fList.length} field(s) from connected ${srcLabel} node` : `Connected node (${srcLabel}) has no detected schema fields yet.`}</Typography>
-                        </Box>
-                      )}
-                    </Box>
-                  );
-                })() : (
-                  <Box>
-                    <TextField fullWidth size="small" autoComplete="off" type={field.type === 'number' ? 'number' : field.type === 'password' ? 'password' : 'text'} value={config[field.name] ?? field.default ?? ''} onChange={(e) => setConfig({ ...config, [field.name]: e.target.value })} placeholder={field.placeholder} multiline={field.type === 'textarea' || field.type === 'json' || field.type === 'code'} rows={field.type === 'textarea' || field.type === 'json' ? 3 : field.type === 'code' ? 6 : 1} sx={{ ...inputSx, '& .MuiInputBase-input': field.type === 'code' || field.type === 'json' ? { fontFamily: 'monospace', fontSize: 12 } : {} }} />
-
-                  </Box>
-                )}
-                {field.helpText && field.type !== 'boolean' && (
-                  <Typography sx={{ fontSize: 11, color: '#7070a0', mt: 0.5 }}>
-                    {field.helpText}
-                  </Typography>
-                )}
-              </Box>
-                );
-              })}
-            </>)}
-          </Box>
-        )}
-      </Box>
-
-      {/* Footer */}
-      <Box sx={{ 
-        display: 'flex', gap: 1.5, p: 2.5, 
-        borderTop: '1px solid #3a3a5a', bgcolor: '#252540',
-        flexShrink: 0,
-      }}>
-        <Button
-          variant="contained"
-          startIcon={<Save />}
-          onClick={handleSave}
-          sx={{ 
-            px: 3, py: 1,
-            background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-            fontWeight: 600,
-            boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)',
-            '&:hover': { background: 'linear-gradient(135deg, #5558e8, #7c4fe0)' },
-          }}
-        >
-          💾 Save
-        </Button>
-        <Button 
-          variant="outlined" 
-          onClick={onClose} 
-          sx={{ 
-            px: 3, py: 1,
-            color: '#a0a0c0', borderColor: '#4a4a6a',
-            '&:hover': { borderColor: '#6a6a8a', bgcolor: 'rgba(100, 100, 140, 0.1)' },
-          }}
-        >
-          Cancel
-        </Button>
-      </Box>
-      <FolderPickerDialog
-        open={Boolean(folderPickerField)}
-        initialPath={folderPickerField ? (config[folderPickerField] || '') : ''}
-        onSelect={(selectedPath) => {
-          if (folderPickerField) {
-            setConfig({ ...config, [folderPickerField]: selectedPath });
-          }
-        }}
-        onClose={() => setFolderPickerField(null)}
-      />
-    </Box>
-  );
-}
+import ApiRequestDialog from '../components/workflow/ApiRequestDialog';
 
 interface FlowVariable {
   name: string;
@@ -1976,6 +52,7 @@ interface ChatMessage {
   sender: 'bot' | 'user' | 'system';
   text: string;
   timestamp: Date;
+  durationMs?: number;
   // Interactive elements
   interactiveType?: 'buttons' | 'dropdown' | 'date';
   options?: { label: string; value: string }[];
@@ -1993,7 +70,49 @@ interface WorkflowEdge {
   conditionValue?: string;
 }
 
-const VECTOR_NODE_TYPES = new Set(['file-source', 'file-target', 'rdb-source', 'rdb-target', 'data-transform', 'vector-source', 'document-embedder', 'vectorvault-projector', 'vector-target', 'vectorvault-trainer', 'vectorvault-model-target']);
+const FirecrawlLogo = ({ size = 20 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ display: 'block', flexShrink: 0 }}>
+    <path d="M12.5 2.2C12.5 2.2 17.8 6.4 17.8 12.1C17.8 15.6 15.3 18.4 12 18.4C8.7 18.4 6.2 15.6 6.2 12.1C6.2 10.2 7.1 8.3 8.1 7.1C8.1 7.1 8.2 9.2 9.6 9.6C9.1 7.1 10.6 4.1 12.5 2.2Z" fill="#FB923C" stroke="#FFF7ED" strokeWidth="1.3" strokeLinejoin="round"/>
+    <path d="M12.1 10.4C12.1 10.4 14.3 12.2 14.3 14.4C14.3 15.8 13.2 16.9 11.9 16.9C10.6 16.9 9.6 15.8 9.6 14.4C9.6 13.4 10.3 12.2 12.1 10.4Z" fill="#FEF08A"/>
+    <path d="M4.2 13.5H6.3M17.7 13.5H19.8M5.2 17.5L7.1 16.3M18.8 17.5L16.9 16.3M7.5 20.6L9.1 18.4M16.5 20.6L14.9 18.4" stroke="#FDBA74" strokeWidth="1.5" strokeLinecap="round"/>
+  </svg>
+);
+
+const ChromeExtLogo = ({ size = 20 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ display: 'block', flexShrink: 0 }}>
+    <path d="M13 3a2 2 0 0 1 2 2v1h3a2 2 0 0 1 2 2v3h-1a2 2 0 0 0 0 4h1v3a2 2 0 0 1-2 2h-3v-1a2 2 0 0 0-4 0v1H8a2 2 0 0 1-2-2v-3h1a2 2 0 0 0 0-4H6V8a2 2 0 0 1 2-2h3V5a2 2 0 0 1 2-2Z" fill="#38BDF8" fillOpacity="0.25" stroke="#BAE6FD" strokeWidth="1.5" strokeLinejoin="round"/>
+    <circle cx="13" cy="12" r="2.2" fill="#E0F2FE"/>
+  </svg>
+);
+
+const WebAgentLogo = ({ size = 20 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ display: 'block', flexShrink: 0 }}>
+    <rect x="4" y="6" width="16" height="12" rx="3.5" fill="#34D399" fillOpacity="0.25" stroke="#A7F3D0" strokeWidth="1.5"/>
+    <path d="M12 3v3M9 12h.01M15 12h.01" stroke="#ECFDF5" strokeWidth="1.8" strokeLinecap="round"/>
+    <path d="M9.5 15c.8.7 4.2.7 5 0" stroke="#6EE7B7" strokeWidth="1.4" strokeLinecap="round"/>
+  </svg>
+);
+
+const SearchApiLogo = ({ size = 20 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ display: 'block', flexShrink: 0 }}>
+    <circle cx="10.5" cy="10.5" r="5.8" fill="#818CF8" fillOpacity="0.28" stroke="#E0E7FF" strokeWidth="1.6"/>
+    <path d="M15 15l4.8 4.8" stroke="#C7D2FE" strokeWidth="1.8" strokeLinecap="round"/>
+    <path d="M10.5 7.8v5.4M7.8 10.5h5.4" stroke="#FDE047" strokeWidth="1.3" strokeLinecap="round"/>
+  </svg>
+);
+
+const renderComponentIcon = (comp: any, size = 18) => {
+  const id = String(comp?.type || comp?.component_type || '').toLowerCase();
+  const ic = String(comp?.icon || '').trim().toLowerCase();
+  if (id === 'firecrawl') return <FirecrawlLogo size={size} />;
+  if (id === 'chrome-ext' || ic === 'extension') return <ChromeExtLogo size={size} />;
+  if (id === 'web-agent' || ic === 'bot') return <WebAgentLogo size={size} />;
+  if (id === 'searchapi' || ic === 'search') return <SearchApiLogo size={size} />;
+  if (ic === 'globe') return <LanguageIcon sx={{ fontSize: size, color: '#cbd5e1' }} />;
+  return comp?.icon || '??';
+};
+
+const VECTOR_NODE_TYPES = new Set(['file-source', 'file-target', 'rdb-source', 'rdb-target', 'data-transform', 'vector-source', 'document-embedder', 'vectorvault-projector', 'vector-target', 'vectorvault-trainer', 'vectorvault-model-target', 'firecrawl', 'searchapi']);
 
 /**
  * The Vector Source feeding `nodeId` (side `input`, follows edges backwards) or the Vector Target it feeds
@@ -2154,23 +273,254 @@ export default function AdvancedWorkflowPage() {
   const [chatInput, setChatInput] = useState('');
   const chatMessagesEndRef = useRef<HTMLDivElement>(null);
   
-  // Flow execution states
+  // Flow execution states synced across page switches
   const [isRunning, setIsRunning] = useState(false);
-  const [runningNodeId, setRunningNodeId] = useState<string | null>(null);
+  const [runningNodeIds, setRunningNodeIds] = useState<Set<string>>(new Set());
+  const [runningTabKeys, setRunningTabKeys] = useState<string[]>(() => getAllRunningTabKeys());
+
   const isRunningRef = useRef(false);
   const runTraceRef = useRef<any[]>([]);
   const chatMessagesRef = useRef<ChatMessage[]>([]);
   useEffect(() => { chatMessagesRef.current = chatMessages; }, [chatMessages]);
   const lastNodeOutputRef = useRef<Record<string, any> | null>(null);
+  const runtimeVarsRef = useRef<Record<string, any>>({});
+  const loopRuntimeRef = useRef<Record<string, { current: number; iteration: number; active: boolean }>>({});
+  const loopJumpRef = useRef<{ jumpToNodeId?: string; exitAfterNodeId?: string } | null>(null);
   const nodeOutputsRef = useRef<Record<string, any>>({});
+  interface WorkflowTab {
+    key: string;
+    flow: FlowData | null;
+    newFlowName: string;
+    nodes: WorkflowNode[];
+    edges: WorkflowEdge[];
+    flowVariables: FlowVariable[];
+    wfProperties: { logging: { storage_target: 'database' | 'file' | 'both' | 'none'; file_path: string; retention_days: number; override_mode: 'component' | 'override'; level: 'off' | 'error' | 'normal' | 'verbose' } };
+    lastSavedSnapshot: string;
+  }
+
+  const TABS_STORAGE_KEY = 'loadai_wf_open_tabs_v1';
+  const ACTIVE_TAB_STORAGE_KEY = 'loadai_wf_active_tab_v1';
+
   const [flows, setFlows] = useState<FlowData[]>([]);
   const [selectedFlow, setSelectedFlow] = useState<FlowData | null>(null);
   const [newFlowName, setNewFlowName] = useState('');
+  const [openTabs, setOpenTabs] = useState<WorkflowTab[]>(() => {
+    try {
+      const raw = localStorage.getItem(TABS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  });
+  const [activeTabKey, setActiveTabKey] = useState<string | null>(() => {
+    try { return localStorage.getItem(ACTIVE_TAB_STORAGE_KEY) || null; } catch { return null; }
+  });
+  const tabsHydratedRef = useRef(false);
+
+  useEffect(() => {
+    const sync = () => {
+      setRunningTabKeys(getAllRunningTabKeys());
+      const st = getTabRunState(activeTabKey);
+      if (st) {
+        setIsRunning(st.isRunning);
+        setRunningNodeIds(new Set(st.runningNodeIds));
+        setChatMessages(st.chatMessages as any);
+      } else {
+        setIsRunning(false);
+        setRunningNodeIds(new Set());
+      }
+    };
+    sync();
+    return subscribeWorkflowRunner(sync);
+  }, [activeTabKey]);
   const [wfPropsOpen, setWfPropsOpen] = useState(false);
-  const [wfPropsTab, setWfPropsTab] = useState<'logging' | 'general'>('logging');
+  const [wfPropsTab, setWfPropsTab] = useState<'logging' | 'general'>('general');
   const [wfProperties, setWfProperties] = useState<{ logging: { storage_target: 'database' | 'file' | 'both' | 'none'; file_path: string; retention_days: number; override_mode: 'component' | 'override'; level: 'off' | 'error' | 'normal' | 'verbose' } }>({ logging: { storage_target: 'database', file_path: 'logs/workflow_executions.jsonl', retention_days: 30, override_mode: 'component', level: 'normal' } });
+  const navigate = useNavigate();
+  const buildFlowSnapshot = useCallback((name: string, nList: WorkflowNode[], eList: WorkflowEdge[], vList: FlowVariable[], propsObj: any) =>
+    JSON.stringify({
+      name: (name || '').trim(),
+      nodes: nList.map(n => ({ id: n.id, type: n.type, x: n.x, y: n.y, config: n.config })),
+      edges: eList.map(e => ({ id: e.id, source: e.source, target: e.target, label: e.label || '', condition: e.condition || '' })),
+      variables: vList.map(v => ({ name: v.name, type: v.type, defaultValue: v.defaultValue })),
+      properties: propsObj,
+    }), []);
+  const lastSavedSnapshotRef = useRef<string>(JSON.stringify({
+    name: '', nodes: [], edges: [], variables: [],
+    properties: { logging: { storage_target: 'database', file_path: 'logs/workflow_executions.jsonl', retention_days: 30, override_mode: 'component', level: 'normal' } },
+  }));
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [showLeaveDiff, setShowLeaveDiff] = useState(false);
+  const [saveConfirmOpen, setSaveConfirmOpen] = useState(false);
+  const [showSaveDiff, setShowSaveDiff] = useState(false);
+  const pendingLeaveActionRef = useRef<(() => void) | null>(null);
+  const bypassLeaveGuardRef = useRef(false);
+
+  const hasUnsavedChanges = useCallback(() => {
+    if (!selectedFlow && nodes.length === 0 && edges.length === 0 && !newFlowName.trim()) {
+      return false;
+    }
+    return buildFlowSnapshot(selectedFlow?.flow_name || newFlowName, nodes, edges, flowVariables, wfProperties) !== lastSavedSnapshotRef.current;
+  }, [buildFlowSnapshot, selectedFlow, newFlowName, nodes, edges, flowVariables, wfProperties]);
+
+  const getUnsavedChangesList = useCallback((): string[] => {
+    try {
+      const prev = JSON.parse(lastSavedSnapshotRef.current || '{}');
+      const cur = JSON.parse(buildFlowSnapshot(selectedFlow?.flow_name || newFlowName, nodes, edges, flowVariables, wfProperties));
+      const diffs: string[] = [];
+      if ((prev.name || '') !== (cur.name || '')) {
+        diffs.push(`Flow name: "${prev.name || '(unnamed)'}" -> "${cur.name || '(unnamed)'}"`);
+      }
+      const prevNodes = new Map<string, any>((prev.nodes || []).map((n: any) => [n.id, n]));
+      const curNodes = new Map<string, any>((cur.nodes || []).map((n: any) => [n.id, n]));
+      const nodeLabel = (n: any) => n?.config?.node_name?.trim() || getComponent(n?.type)?.name || n?.type || n?.id;
+      for (const [id, n] of curNodes) {
+        if (!prevNodes.has(id)) {
+          diffs.push(`+ Added component: ${nodeLabel(n)}`);
+        } else {
+          const pn = prevNodes.get(id);
+          const pCfg = pn.config || {};
+          const cCfg = n.config || {};
+          const keys = Array.from(new Set([...Object.keys(pCfg), ...Object.keys(cCfg)]));
+          const changedKeys = keys.filter((k) => JSON.stringify(pCfg[k]) !== JSON.stringify(cCfg[k]));
+          if (changedKeys.length > 0) {
+            diffs.push(`~ Modified ${nodeLabel(n)} (${changedKeys.join(', ')})`);
+          } else if (pn.x !== n.x || pn.y !== n.y) {
+            diffs.push(`~ Moved component: ${nodeLabel(n)}`);
+          }
+        }
+      }
+      for (const [id, pn] of prevNodes) {
+        if (!curNodes.has(id)) diffs.push(`- Removed component: ${nodeLabel(pn)}`);
+      }
+      const edgeKey = (e: any) => `${e.source}->${e.target}|${e.label || ''}|${e.condition || ''}`;
+      const prevEdges = new Set((prev.edges || []).map(edgeKey));
+      const curEdges = new Set((cur.edges || []).map(edgeKey));
+      for (const e of cur.edges || []) {
+        if (!prevEdges.has(edgeKey(e))) diffs.push(`+ Added connection: ${e.source} -> ${e.target}`);
+      }
+      for (const e of prev.edges || []) {
+        if (!curEdges.has(edgeKey(e))) diffs.push(`- Removed connection: ${e.source} -> ${e.target}`);
+      }
+      const prevVars = new Map<string, any>((prev.variables || []).map((v: any) => [v.name, v]));
+      const curVars = new Map<string, any>((cur.variables || []).map((v: any) => [v.name, v]));
+      for (const [name, v] of curVars) {
+        if (!prevVars.has(name)) diffs.push(`+ Added variable: ${name} (${v.type})`);
+        else if (JSON.stringify(prevVars.get(name)) !== JSON.stringify(v)) diffs.push(`~ Modified variable: ${name}`);
+      }
+      for (const name of prevVars.keys()) {
+        if (!curVars.has(name)) diffs.push(`- Removed variable: ${name}`);
+      }
+      if (JSON.stringify(prev.properties || {}) !== JSON.stringify(cur.properties || {})) {
+        diffs.push('~ Updated workflow properties');
+      }
+      return diffs.length > 0 ? diffs : ['Minor layout or metadata changes'];
+    } catch {
+      return ['Workflow changes detected'];
+    }
+  }, [buildFlowSnapshot, selectedFlow, newFlowName, nodes, edges, flowVariables, wfProperties]);
+
+  const guardUnsavedLeave = useCallback((action: () => void) => {
+    if (bypassLeaveGuardRef.current || !hasUnsavedChanges()) { action(); return; }
+    pendingLeaveActionRef.current = action;
+    setLeaveConfirmOpen(true);
+  }, [hasUnsavedChanges]);
+
+  useEffect(() => {
+    (window as any).__loadaiGuardLeave = guardUnsavedLeave;
+    return () => {
+      delete (window as any).__loadaiGuardLeave;
+    };
+  }, [guardUnsavedLeave]);
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => { if (hasUnsavedChanges()) { e.preventDefault(); e.returnValue = ''; } };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [hasUnsavedChanges]);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (bypassLeaveGuardRef.current || !hasUnsavedChanges()) return;
+      const anchor = (e.target as HTMLElement | null)?.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor || anchor.target === '_blank') return;
+      const dest = new URL(anchor.href, window.location.origin);
+      if (dest.origin === window.location.origin && dest.pathname !== window.location.pathname) {
+        e.preventDefault(); e.stopPropagation();
+        guardUnsavedLeave(() => {
+          bypassLeaveGuardRef.current = true;
+          navigate(dest.pathname + dest.search + dest.hash);
+          setTimeout(() => { bypassLeaveGuardRef.current = false; }, 100);
+        });
+      }
+    };
+    document.addEventListener('click', onDocClick, true);
+    return () => document.removeEventListener('click', onDocClick, true);
+  }, [hasUnsavedChanges, guardUnsavedLeave, navigate]);
+
   const canvasRef = useRef<HTMLDivElement>(null);
   const nodeIdCounter = useRef(0);
+
+  const applyTabToCanvas = useCallback((tab: WorkflowTab | null) => {
+    if (!tab) {
+      setSelectedFlow(null); setNewFlowName(''); setNodes([]); setEdges([]); setFlowVariables([]);
+      setConnectingFrom(null); setSelectedNode(null); setSelectedEdge(null);
+      lastSavedSnapshotRef.current = JSON.stringify({
+        name: '', nodes: [], edges: [], variables: [],
+        properties: { logging: { storage_target: 'database', file_path: 'logs/workflow_executions.jsonl', retention_days: 30, override_mode: 'component', level: 'normal' } },
+      });
+      return;
+    }
+    setSelectedFlow(tab.flow);
+    setNewFlowName(tab.newFlowName || '');
+    setNodes(Array.isArray(tab.nodes) ? tab.nodes : []);
+    setEdges(Array.isArray(tab.edges) ? tab.edges : []);
+    setFlowVariables(Array.isArray(tab.flowVariables) ? tab.flowVariables : []);
+    if (tab.wfProperties) setWfProperties(tab.wfProperties);
+    setConnectingFrom(null); setSelectedNode(null); setSelectedEdge(null);
+    const freshSnap = buildFlowSnapshot(tab.flow?.flow_name || tab.newFlowName || '', tab.nodes || [], tab.edges || [], tab.flowVariables || [], tab.wfProperties || wfProperties);
+    lastSavedSnapshotRef.current = tab.flow ? freshSnap : (tab.lastSavedSnapshot || freshSnap);
+    const maxId = (tab.nodes || []).reduce((m, n) => Math.max(m, parseInt(String(n.id || '').replace('node-', '')) || 0), 0);
+    nodeIdCounter.current = maxId + 1;
+  }, [buildFlowSnapshot, wfProperties]);
+
+  useEffect(() => {
+    if (tabsHydratedRef.current) return;
+    tabsHydratedRef.current = true;
+    if (openTabs.length > 0) {
+      const target = openTabs.find((t) => t.key === activeTabKey) || openTabs[0];
+      if (target) {
+        if (target.key !== activeTabKey) setActiveTabKey(target.key);
+        applyTabToCanvas(target);
+      }
+    }
+  }, [openTabs, activeTabKey, applyTabToCanvas]);
+
+  useEffect(() => {
+    if (!tabsHydratedRef.current) return;
+    if (!activeTabKey) {
+      try { localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(openTabs)); localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY); } catch {}
+      return;
+    }
+    setOpenTabs((prev) => {
+      const idx = prev.findIndex((t) => t.key === activeTabKey);
+      if (idx === -1) return prev;
+      const cur = prev[idx];
+      const nextTab: WorkflowTab = { ...cur, flow: selectedFlow, newFlowName, nodes, edges, flowVariables, wfProperties, lastSavedSnapshot: lastSavedSnapshotRef.current };
+      if (cur.flow === nextTab.flow && cur.newFlowName === nextTab.newFlowName && cur.nodes === nextTab.nodes && cur.edges === nextTab.edges && cur.flowVariables === nextTab.flowVariables && cur.wfProperties === nextTab.wfProperties && cur.lastSavedSnapshot === nextTab.lastSavedSnapshot) return prev;
+      const next = [...prev];
+      next[idx] = nextTab;
+      try { localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(next)); localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTabKey); } catch {}
+      return next;
+    });
+  }, [activeTabKey, selectedFlow, newFlowName, nodes, edges, flowVariables, wfProperties]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(TABS_STORAGE_KEY, JSON.stringify(openTabs));
+      if (activeTabKey) localStorage.setItem(ACTIVE_TAB_STORAGE_KEY, activeTabKey);
+      else localStorage.removeItem(ACTIVE_TAB_STORAGE_KEY);
+    } catch {}
+  }, [openTabs, activeTabKey]);
 
   // Fetch templates and flows on mount
   useEffect(() => {
@@ -2216,14 +566,52 @@ export default function AdvancedWorkflowPage() {
     }
   };
 
-  const loadFlow = (flow: FlowData) => {
+  const switchToTab = (tabKey: string) => {
+    if (tabKey === activeTabKey) return;
+    const target = openTabs.find((t) => t.key === tabKey);
+    if (!target) return;
+    setActiveTabKey(tabKey);
+    applyTabToCanvas(target);
+  };
+
+  const closeTab = (tabKey: string, skipGuard = false) => {
+    const target = openTabs.find((t) => t.key === tabKey);
+    if (!target) return;
+    const isTargetActive = tabKey === activeTabKey;
+    const curName = isTargetActive ? (selectedFlow?.flow_name || newFlowName) : (target.flow?.flow_name || target.newFlowName);
+    const curNodes = isTargetActive ? nodes : target.nodes;
+    const curEdges = isTargetActive ? edges : target.edges;
+    const curVars = isTargetActive ? flowVariables : target.flowVariables;
+    const curProps = isTargetActive ? wfProperties : target.wfProperties;
+    const snap = isTargetActive ? lastSavedSnapshotRef.current : target.lastSavedSnapshot;
+    const isDirty = (Boolean(target.flow) || curNodes.length > 0 || curEdges.length > 0 || Boolean(curName.trim())) &&
+      buildFlowSnapshot(curName, curNodes, curEdges, curVars, curProps) !== snap;
+
+    if (!skipGuard && isDirty) {
+      if (!isTargetActive) { setActiveTabKey(tabKey); applyTabToCanvas(target); }
+      pendingLeaveActionRef.current = () => closeTab(tabKey, true);
+      setLeaveConfirmOpen(true);
+      return;
+    }
+
+    const idx = openTabs.findIndex((t) => t.key === tabKey);
+    const remaining = openTabs.filter((t) => t.key !== tabKey);
+    setOpenTabs(remaining);
+    if (isTargetActive) {
+      const nextTab = remaining[idx] || remaining[idx - 1] || null;
+      setActiveTabKey(nextTab ? nextTab.key : null);
+      applyTabToCanvas(nextTab);
+    }
+  };
+
+  const loadFlow = (flow: FlowData, _skipGuard = false) => {
+    const tabKey = `flow-${flow.id}`;
+    const existing = openTabs.find((t) => t.key === tabKey);
+    if (existing) { setActiveTabKey(tabKey); applyTabToCanvas(existing); return; }
     try {
-      // Parse states/nodes
       const states = typeof flow.states === 'string' ? JSON.parse(flow.states) : flow.states || [];
-      const edges = typeof flow.edges === 'string' ? JSON.parse(flow.edges) : flow.edges || [];
+      const rawEdges = typeof flow.edges === 'string' ? JSON.parse(flow.edges) : flow.edges || [];
       const variables = typeof flow.variables === 'string' ? JSON.parse(flow.variables) : flow.variables || [];
-      
-      // Convert to WorkflowNode format
       const loadedNodes: WorkflowNode[] = states.map((state: any, index: number) => ({
         id: state.id || `node-${index}`,
         type: state.type || state.data?.nodeType || 'unknown',
@@ -2231,42 +619,28 @@ export default function AdvancedWorkflowPage() {
         y: state.position?.y || 100 + index * 50,
         config: state.data?.config || state.data || {},
       }));
-      
-      setNodes(loadedNodes);
-      // Load edges
-      const loadedEdges: WorkflowEdge[] = edges.map((edge: any, index: number) => ({
+      const loadedEdges: WorkflowEdge[] = rawEdges.map((edge: any, index: number) => ({
         id: edge.id || `edge-${index}`,
         source: edge.source || edge.sourceHandle || '',
         target: edge.target || edge.targetHandle || '',
         label: edge.label || '',
       }));
-      setEdges(loadedEdges);
-      setConnectingFrom(null);
-      // Ensure variables have the correct structure with type field
       const normalizedVariables = variables.map((v: any) => ({
-        name: v.name || '',
-        type: v.type || 'string',
-        defaultValue: v.defaultValue || '',
-        currentValue: v.currentValue || v.defaultValue || '',
+        name: v.name || '', type: v.type || 'string',
+        defaultValue: v.defaultValue || '', currentValue: v.currentValue || v.defaultValue || '',
       }));
       let finalVars = normalizedVariables;
       if (finalVars.length === 0) {
         try { const c = localStorage.getItem(`loadai_flow_vars_${flow.id}`); if (c) finalVars = JSON.parse(c); } catch {}
       }
-      setFlowVariables(finalVars);
-      setSelectedFlow(flow);
-    const p = (flow as any).properties || {};
-    setWfProperties({ logging: { storage_target: p.logging?.storage_target || 'database', file_path: p.logging?.file_path || 'logs/workflow_executions.jsonl', retention_days: p.logging?.retention_days ?? 30, override_mode: p.logging?.override_mode || 'component', level: p.logging?.level || 'normal' } });
-      
-      // Update node counter
-      const maxId = loadedNodes.reduce((max, node) => {
-        const num = parseInt(node.id.replace('node-', '')) || 0;
-        return Math.max(max, num);
-      }, 0);
-      nodeIdCounter.current = maxId + 1;
-    } catch (err) {
-      console.error('Failed to load flow:', err);
-    }
+      const p = (flow as any).properties || {};
+      const nextProps = { logging: { storage_target: p.logging?.storage_target || 'database', file_path: p.logging?.file_path || 'logs/workflow_executions.jsonl', retention_days: p.logging?.retention_days ?? 30, override_mode: p.logging?.override_mode || 'component', level: p.logging?.level || 'normal' } };
+      const snap = buildFlowSnapshot(flow.flow_name, loadedNodes, loadedEdges, finalVars, nextProps);
+      const newTab: WorkflowTab = { key: tabKey, flow, newFlowName: '', nodes: loadedNodes, edges: loadedEdges, flowVariables: finalVars, wfProperties: nextProps, lastSavedSnapshot: snap };
+      setOpenTabs((prev) => [...prev.filter((t) => t.key !== tabKey), newTab]);
+      setActiveTabKey(tabKey);
+      applyTabToCanvas(newTab);
+    } catch (err) { console.error('Failed to load flow:', err); }
   };
 
   const arrangeFlow = () => {
@@ -2349,14 +723,48 @@ export default function AdvancedWorkflowPage() {
     );
   };
 
-  const saveCurrentFlow = async () => {
-    if (!selectedFlow && !newFlowName.trim()) {
-      showToast('Please enter a flow name');
-      return;
+  const saveCurrentFlow = async (skipOverwritePrompt = false): Promise<boolean> => {
+    const targetName = (selectedFlow?.flow_name || newFlowName).trim();
+    if (!targetName) {
+      showToast('Please enter a flow name', 'error');
+      return false;
+    }
+    if (flows.some(f => f.id !== selectedFlow?.id && f.flow_name.trim().toLowerCase() === targetName.toLowerCase())) {
+      showToast(`A flow named "${targetName}" already exists`, 'error');
+      return false;
+    }
+
+    if (selectedFlow && !skipOverwritePrompt) {
+      if (!hasUnsavedChanges()) {
+        showToast('No changes to save', 'info');
+        return true;
+      }
+      const parseCount = (val: unknown) => {
+        if (Array.isArray(val)) return val.length;
+        if (typeof val === 'string' && val.trim()) {
+          try {
+            const parsed = JSON.parse(val);
+            return Array.isArray(parsed) ? parsed.length : 0;
+          } catch {
+            return 0;
+          }
+        }
+        return 0;
+      };
+      const hasExistingContent =
+        parseCount(selectedFlow.states) > 0 ||
+        parseCount(selectedFlow.edges) > 0 ||
+        nodes.length > 0 ||
+        edges.length > 0;
+      if (hasExistingContent) {
+        setShowSaveDiff(false);
+        setSaveConfirmOpen(true);
+        return false;
+      }
     }
     
     const flowData = {
-      flow_name: selectedFlow?.flow_name || newFlowName.trim(),
+      flow_name: targetName,
       description: selectedFlow?.description || '',
       is_main: selectedFlow?.is_main || false,
       states: JSON.stringify(nodes.map(node => ({
@@ -2383,15 +791,42 @@ export default function AdvancedWorkflowPage() {
       });
       
       if (response.ok) {
+        const saved = await response.json().catch(() => null);
+        const nextId = selectedFlow?.id || saved?.id;
+        const nextSnap = buildFlowSnapshot(saved?.flow_name || targetName, nodes, edges, flowVariables, wfProperties);
+        lastSavedSnapshotRef.current = nextSnap;
+        if (nextId) {
+          const nextFlowObj: FlowData = {
+            id: nextId,
+            flow_name: saved?.flow_name || targetName,
+            description: flowData.description,
+            is_main: flowData.is_main,
+            states: flowData.states,
+            edges: flowData.edges,
+            variables: flowData.variables,
+          };
+          const nextKey = `flow-${nextId}`;
+          setSelectedFlow(nextFlowObj);
+          setOpenTabs((prev) => {
+            const exists = prev.some((t) => t.key === activeTabKey || t.key === nextKey);
+            if (!exists) return [...prev, { key: nextKey, flow: nextFlowObj, newFlowName: '', nodes, edges, flowVariables, wfProperties, lastSavedSnapshot: nextSnap }];
+            return prev.map((t) => (t.key === activeTabKey || t.key === nextKey) ? { ...t, key: nextKey, flow: nextFlowObj, newFlowName: '', lastSavedSnapshot: nextSnap } : t);
+          });
+          setActiveTabKey(nextKey);
+        }
         showToast('Flow saved successfully!');
         fetchFlows();
         setNewFlowName('');
+        return true;
       } else {
-        showToast('Error saving the flow');
+        const err = await response.json().catch(() => ({}));
+        showToast(err.detail || 'Error saving the flow', 'error');
+        return false;
       }
     } catch (err) {
       console.error('Failed to save flow:', err);
-      showToast('Error saving the flow');
+      showToast('Error saving the flow', 'error');
+      return false;
     }
   };
 
@@ -2403,13 +838,7 @@ export default function AdvancedWorkflowPage() {
         method: 'DELETE',
       });
       if (response.ok) {
-        if (selectedFlow?.id === flow.id) {
-          setSelectedFlow(null);
-          setNodes([]);
-          setEdges([]);
-          setFlowVariables([]);
-          setNewFlowName('');
-        }
+        closeTab(`flow-${flow.id}`, true);
         fetchFlows();
       } else {
         showToast('Failed to delete flow');
@@ -2420,13 +849,14 @@ export default function AdvancedWorkflowPage() {
     }
   };
 
-  const createNewFlow = () => {
-    setNodes([]);
-    setEdges([]);
-    setFlowVariables([]);
-    setSelectedFlow(null);
-    setNewFlowName('');
-    setConnectingFrom(null);
+  const createNewFlow = (_skipGuard = false) => {
+    const newKey = `new-${Date.now()}`;
+    const defaultProps = { logging: { storage_target: 'database' as const, file_path: 'logs/workflow_executions.jsonl', retention_days: 30, override_mode: 'component' as const, level: 'normal' as const } };
+    const snap = buildFlowSnapshot('', [], [], [], defaultProps);
+    const tab: WorkflowTab = { key: newKey, flow: null, newFlowName: '', nodes: [], edges: [], flowVariables: [], wfProperties: defaultProps, lastSavedSnapshot: snap };
+    setOpenTabs((prev) => [...prev, tab]);
+    setActiveTabKey(newKey);
+    applyTabToCanvas(tab);
   };
 
   const startConnection = (nodeId: string, e?: React.MouseEvent) => {
@@ -2880,7 +1310,7 @@ export default function AdvancedWorkflowPage() {
       addChatMessage('system', `âŒ Error running ${componentName}: ${error}`);
       isRunningRef.current = false;
       setIsRunning(false);
-      setRunningNodeId(null);
+      setRunningNodeIds(new Set());
     };
 
     // The projector inherits the embedding models set on the Vector Source / Target wired to it
@@ -2893,7 +1323,7 @@ export default function AdvancedWorkflowPage() {
           }
         : node.config || {};
     const controller = new AbortController();
-    const timeoutMs = node.type === 'vectorvault-trainer' ? 300000 : 25000;
+    const timeoutMs = node.type === 'vectorvault-trainer' ? 300000 : 180000;
     const timer = window.setTimeout(() => controller.abort(), timeoutMs);
     try {
       const response = await fetch(`${API_BASE_URL}/workflow-components/${node.type}/execute`, {
@@ -2903,12 +1333,19 @@ export default function AdvancedWorkflowPage() {
         body: JSON.stringify({
           component_type: node.type,
           inputs: {
-            ...(lastNodeOutputRef.current || {}),
+            ...((() => {
+              const inSrcs = edges.filter(e => e.target === node.id).map(e => e.source).filter(sid => nodeOutputsRef.current[sid] !== undefined);
+              if (inSrcs.length === 1) {
+                const d = nodeOutputsRef.current[inSrcs[0]];
+                return Array.isArray(d) ? { records: d, items: d } : (d || {});
+              }
+              return lastNodeOutputRef.current || {};
+            })()),
             ...(node.type === 'merge' ? Object.fromEntries(
               Object.entries(config).filter(([k, v]) => /^source[0-9]+$/.test(k) && typeof v === 'string')
                 .map(([k, v]) => { const m = /^\{\{([^.}]+)\.output\}\}$/.exec(String(v)); return [k, m ? (nodeOutputsRef.current[m[1]] ?? null) : v]; })
             ) : {}),
-            _flow_variables: Object.fromEntries(flowVariables.map(v => [v.name, v.currentValue !== '' ? v.currentValue : v.defaultValue])) },
+            _flow_variables: { ...Object.fromEntries(flowVariables.map(v => [v.name, v.currentValue !== '' ? v.currentValue : v.defaultValue])), ...runtimeVarsRef.current } },
           config,
         }),
       });
@@ -3168,6 +1605,7 @@ export default function AdvancedWorkflowPage() {
   };
 
   const clearChat = () => {
+    if (activeTabKey) clearTabChat(activeTabKey);
     setChatMessages([]);
   };
 
@@ -3306,9 +1744,12 @@ export default function AdvancedWorkflowPage() {
     const startNodeX = node.x;
     const startNodeY = node.y;
 
+    let dragged = false;
     const onMouseMove = (moveEvent: MouseEvent) => {
       const deltaX = moveEvent.clientX - startX;
       const deltaY = moveEvent.clientY - startY;
+      if (!dragged && Math.hypot(deltaX, deltaY) < 4) return;
+      dragged = true;
       
       setNodes(prev => prev.map(n => 
         n.id === nodeId 
@@ -3326,7 +1767,12 @@ export default function AdvancedWorkflowPage() {
     document.addEventListener('mouseup', onMouseUp);
   }, [nodes]);
 
-  const deleteNode = (nodeId: string) => {
+  const deleteNode = async (nodeId: string) => {
+    const target = nodes.find(n => n.id === nodeId);
+    const label = target?.config?.node_name?.trim() || target?.config?.template_name || getComponent(target?.type || '')?.name || target?.type || 'this component';
+    if (!await confirmDialog(`Are you sure you want to delete "${label}" from the workflow?`)) {
+      return;
+    }
     setNodes(prev => prev.filter(n => n.id !== nodeId));
     setEdges(prev => prev.filter(e => e.source !== nodeId && e.target !== nodeId));
     if (selectedNode === nodeId) setSelectedNode(null);
@@ -3342,20 +1788,10 @@ export default function AdvancedWorkflowPage() {
     }
   };
 
-  const closeCurrentFlow = async () => {
-    if (nodes.length > 0 || edges.length > 0) {
-      if (!await confirmDialog('Close the flow? Unsaved changes will be lost.')) {
-        return;
-      }
-    }
-    setNodes([]);
-    setEdges([]);
-    setFlowVariables([]);
-    setSelectedFlow(null);
-    setNewFlowName('');
-    setConnectingFrom(null);
-    setSelectedNode(null);
-    setSelectedEdge(null);
+  const closeCurrentFlow = (skipGuard = false) => {
+    if (activeTabKey) { closeTab(activeTabKey, skipGuard); return; }
+    if (!skipGuard) { guardUnsavedLeave(() => closeCurrentFlow(true)); return; }
+    applyTabToCanvas(null);
     setChatMessages([]);
   };
 
@@ -3364,12 +1800,26 @@ export default function AdvancedWorkflowPage() {
       showToast('There are no components in the flow to run');
       return;
     }
+    const runTabKey = activeTabKey || (selectedFlow ? `flow-${selectedFlow.id}` : 'default-run-tab');
+    if (isRunning || getTabRunState(runTabKey)?.isRunning) {
+      stopWorkflowRun(runTabKey);
+      return;
+    }
+    setSidebarTab(4);
+    startBackgroundWorkflowRun({
+      tabKey: runTabKey,
+      flowId: selectedFlow?.id,
+      flowName: selectedFlow?.flow_name || newFlowName || 'Unnamed',
+      nodes, edges, flowVariables, wfProperties,
+      onUpdateVariables: setFlowVariables,
+    });
+    return;
     
     if (isRunning) {
       // Stop running
       isRunningRef.current = false;
       setIsRunning(false);
-      setRunningNodeId(null);
+      setRunningNodeIds(new Set());
       const stopMessage: ChatMessage = {
         id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         sender: 'system',
@@ -3382,9 +1832,12 @@ export default function AdvancedWorkflowPage() {
     
     // Switch to variables tab to see chat
     setSidebarTab(4);
+    const workflowStartTime = Date.now();
     isRunningRef.current = true;
     runTraceRef.current = [];
     lastNodeOutputRef.current = null;
+    runtimeVarsRef.current = {};
+    loopRuntimeRef.current = {};
     nodeOutputsRef.current = {};
     setIsRunning(true);
     
@@ -3454,7 +1907,7 @@ export default function AdvancedWorkflowPage() {
     }
 
     // Execute flow starting strictly from Manual Trigger
-    // Topological execution so fan-out branches (e.g. Start -> Source 1 & Source 2 -> Merge -> Target) all run in order
+    // Topological execution with parallel wave execution for fan-out branches
     const visited = new Set<string>();
     const order: string[] = [];
     const visit = (id: string) => {
@@ -3465,12 +1918,62 @@ export default function AdvancedWorkflowPage() {
     };
     visit(manualTrigger.id);
     order.reverse();
-    for (const nid of order) {
-      if (!isRunningRef.current) break;
-      await executeFlowFromNode(nid, true);
+
+    const hasLoops = order.some(id => {
+      const t = nodes.find(n => n.id === id)?.type;
+      return t === 'loop' || t === 'loop_end';
+    });
+
+    if (!hasLoops) {
+      const reachableSet = new Set(order);
+      const inDegree = new Map<string, number>();
+      order.forEach(id => {
+        const deps = edges.filter(e => e.target === id && reachableSet.has(e.source));
+        inDegree.set(id, deps.length);
+      });
+      const completed = new Set<string>();
+      while (completed.size < order.length && isRunningRef.current) {
+        const readyBatch = order.filter(id => !completed.has(id) && (inDegree.get(id) || 0) === 0);
+        if (readyBatch.length === 0) break;
+        await Promise.all(readyBatch.map(nid => executeFlowFromNode(nid, true)));
+        if (!isRunningRef.current) break;
+        for (const nid of readyBatch) {
+          completed.add(nid);
+          for (const e of edges.filter(edge => edge.source === nid && reachableSet.has(edge.target))) {
+            inDegree.set(e.target, Math.max(0, (inDegree.get(e.target) || 0) - 1));
+          }
+        }
+      }
+    } else {
+      let stepIdx = 0;
+      let safetySteps = 0;
+      while (stepIdx < order.length && safetySteps < 5000) {
+        if (!isRunningRef.current) break;
+        safetySteps += 1;
+        loopJumpRef.current = null;
+        const nid = order[stepIdx];
+        await executeFlowFromNode(nid, true);
+        if (!isRunningRef.current) break;
+        const jump = loopJumpRef.current as { jumpToNodeId?: string; exitAfterNodeId?: string } | null;
+        if (jump?.jumpToNodeId) {
+          const targetIdx = order.indexOf(jump.jumpToNodeId);
+          if (targetIdx >= 0) {
+            stepIdx = targetIdx;
+            continue;
+          }
+        }
+        if (jump?.exitAfterNodeId) {
+          const endIdx = order.indexOf(jump.exitAfterNodeId);
+          if (endIdx >= 0) {
+            stepIdx = endIdx + 1;
+            continue;
+          }
+        }
+        stepIdx += 1;
+      }
     }
     if (isRunningRef.current) {
-      setChatMessages(prev => [...prev, { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, sender: 'system', text: 'Workflow finished successfully!', timestamp: new Date() }]);
+      setChatMessages(prev => [...prev, { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, sender: 'system', text: 'Workflow finished successfully!', timestamp: new Date(), durationMs: Date.now() - workflowStartTime }]);
       if (selectedFlow?.id && wfProperties.logging.storage_target !== 'none') {
         const effLevel = wfProperties.logging.override_mode === 'override' ? wfProperties.logging.level : 'component';
         if (effLevel !== 'off') {
@@ -3499,12 +2002,15 @@ export default function AdvancedWorkflowPage() {
                       name: s.name,
                       status: s.status,
                       duration_ms: s.duration_ms,
+                      ...(s.error ? { error: s.error } : {}),
                     };
                   });
+                const latestErr = [...rawSteps].reverse().find(s => s.error)?.error || '';
                 return {
                   steps_executed: order.length,
                   override_mode: wfProperties.logging.override_mode,
                   log_level: effLevel,
+                  ...(latestErr ? { error: latestErr } : {}),
                   steps: shapedSteps,
                 };
               })(),
@@ -3514,7 +2020,7 @@ export default function AdvancedWorkflowPage() {
       }
       isRunningRef.current = false;
       setIsRunning(false);
-      setRunningNodeId(null);
+      setRunningNodeIds(new Set());
     }
   };
 
@@ -3525,12 +2031,12 @@ export default function AdvancedWorkflowPage() {
     if (!node) {
       isRunningRef.current = false;
       setIsRunning(false);
-      setRunningNodeId(null);
+      setRunningNodeIds(new Set());
       return;
     }
     
     // Highlight current node
-    setRunningNodeId(nodeId);
+    setRunningNodeIds(prev => new Set(prev).add(nodeId));
     
     const component = getComponent(node.type);
     const componentName = node.config?.template_name || component?.name || node.type;
@@ -3553,8 +2059,81 @@ export default function AdvancedWorkflowPage() {
       await executeApiRequestNode(node);
     } else if (node.type === 'template') {
       await executeTemplateNode(node);
-    } else if (VECTOR_NODE_TYPES.has(node.type)) {
+    } else if (VECTOR_NODE_TYPES.has(node.type) || ['slack', 'slack-source', 'slack-target', 'airtable', 'airtable-source', 'airtable-target', 'google-sheets', 'google-sheets-source', 'google-sheets-target', 'gmail', 'gmail-source', 'pipedream', 'mcp-source'].includes(node.type)) {
       await executeVectorNode(node, componentName);
+    } else if (node.type === 'loop') {
+      const cfg = node.config || {};
+      const idxVar = String(cfg.index_variable || cfg.index_var || 'index').trim() || 'index';
+      const startVal = Number(cfg.range_start ?? 0);
+      const endVal = Number(cfg.range_end ?? 10);
+      const stepVal = Number(cfg.range_step ?? 1) || 1;
+      const inclusive = Boolean(cfg.range_inclusive);
+      const state = loopRuntimeRef.current[node.id] || { current: startVal, iteration: 0, active: true };
+      const shouldContinue = stepVal >= 0
+        ? (inclusive ? state.current <= endVal : state.current < endVal)
+        : (inclusive ? state.current >= endVal : state.current > endVal);
+      if (!shouldContinue) {
+        delete loopRuntimeRef.current[node.id];
+        setChatMessages(prev => [...prev, {
+          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          sender: 'bot',
+          text: `?? ${componentName} completed (${state.iteration} iterations).`,
+          timestamp: new Date(),
+        }]);
+        const endNode = nodes.find(n => n.type === 'loop_end' && (n.config?.paired_loop_id === node.id || !n.config?.paired_loop_id));
+        if (singleStep) {
+          loopJumpRef.current = { exitAfterNodeId: endNode ? endNode.id : node.id };
+          return;
+        }
+        if (endNode) {
+          const afterEnd = edges.find(e => e.source === endNode.id);
+          if (afterEnd) {
+            await executeFlowFromNode(afterEnd.target);
+            return;
+          }
+        }
+        isRunningRef.current = false;
+        setIsRunning(false);
+        setRunningNodeIds(new Set());
+        setChatMessages(prev => [...prev, {
+          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          sender: 'system',
+          text: '? Flow finished successfully!',
+          timestamp: new Date(),
+        }]);
+        return;
+      }
+      state.iteration += 1;
+      loopRuntimeRef.current[node.id] = state;
+      runtimeVarsRef.current[idxVar] = state.current;
+      setFlowVariables(prev => prev.map(v => v.name === idxVar ? { ...v, currentValue: String(state.current) } : v));
+      setChatMessages(prev => [...prev, {
+        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        sender: 'bot',
+        text: `?? ${componentName} ? Pass #${state.iteration} (${idxVar} = ${state.current})`,
+        timestamp: new Date(),
+      }]);
+    } else if (node.type === 'loop_end') {
+      const cfg = node.config || {};
+      const pairedId = String(cfg.paired_loop_id || '').trim()
+        || nodes.find(n => n.type === 'loop')?.id
+        || '';
+      const loopNode = nodes.find(n => n.id === pairedId);
+      if (loopNode && loopRuntimeRef.current[loopNode.id]) {
+        const lCfg = loopNode.config || {};
+        const stepVal = Number(lCfg.range_step ?? 1) || 1;
+        const idxVar = String(lCfg.index_variable || lCfg.index_var || 'index').trim() || 'index';
+        const st = loopRuntimeRef.current[loopNode.id];
+        st.current += stepVal;
+        runtimeVarsRef.current[idxVar] = st.current;
+        setFlowVariables(prev => prev.map(v => v.name === idxVar ? { ...v, currentValue: String(st.current) } : v));
+        if (singleStep) {
+          loopJumpRef.current = { jumpToNodeId: loopNode.id };
+        } else {
+          await executeFlowFromNode(loopNode.id);
+          return;
+        }
+      }
     } else {
       // Other node types - just simulate for now
       await new Promise(resolve => setTimeout(resolve, 300));
@@ -3562,18 +2141,38 @@ export default function AdvancedWorkflowPage() {
     
     // Check if stopped during execution
     if (!isRunningRef.current) {
-      setRunningNodeId(null);
+      setRunningNodeIds(new Set());
       return;
     }
     
     const elapsed = Date.now() - startTime;
+    setChatMessages(prev => {
+      const next = [...prev];
+      const runIdx = next.findIndex(m => m.id === nodeMessage.id);
+      if (runIdx >= 0) {
+        if (next.length > runIdx + 1) {
+          for (let i = next.length - 1; i > runIdx; i--) {
+            if (next[i].sender === 'bot' || next[i].sender === 'system') {
+              next[i] = { ...next[i], durationMs: elapsed };
+              break;
+            }
+          }
+        } else {
+          next[runIdx] = { ...next[runIdx], durationMs: elapsed };
+        }
+      }
+      return next;
+    });
     const stepMsgs = chatMessagesRef.current.slice(msgStartIdx).map(m => ({ sender: m.sender, text: m.text }));
-    const stepFailed = !isRunningRef.current || stepMsgs.some(m => m.text.includes('Error') || m.text.toLowerCase().includes('error'));
+    const errMsgObj = [...stepMsgs].reverse().find(m => /error|failed|exception|unauthorized|invalid|timeout/i.test(m.text));
+    const stepErrorText = errMsgObj ? errMsgObj.text.replace(/^[???\s]+/, '').trim() : '';
+    const stepFailed = !isRunningRef.current || Boolean(stepErrorText);
     runTraceRef.current.push({
       node_id: node.id,
       node_type: node.type,
       name: componentName,
       status: stepFailed ? 'error' : 'completed',
+      ...(stepFailed ? { error: stepErrorText || 'Step execution failed' } : {}),
       duration_ms: elapsed,
       component_log_level: node.config?.log_level || 'normal',
       config: node.config || {},
@@ -3588,10 +2187,11 @@ export default function AdvancedWorkflowPage() {
     
     // Check again if stopped
     if (!isRunningRef.current) {
-      setRunningNodeId(null);
+      setRunningNodeIds(new Set());
       return;
     }
     
+    setRunningNodeIds(prev => { const next = new Set(prev); next.delete(nodeId); return next; });
     if (singleStep) return;
     // Find next node(s) via edges
     const outgoingEdges = edges.filter(e => e.source === nodeId);
@@ -3607,7 +2207,7 @@ export default function AdvancedWorkflowPage() {
       setChatMessages(prev => [...prev, endMessage]);
       isRunningRef.current = false;
       setIsRunning(false);
-      setRunningNodeId(null);
+      setRunningNodeIds(new Set());
       return;
     }
     
@@ -3719,104 +2319,101 @@ export default function AdvancedWorkflowPage() {
     <Box sx={{ display: 'flex', position: 'relative', height: 'calc(100vh - 64px)', bgcolor: '#0a0a14', color: '#e0e0e0' }}>
       {/* Toolbar */}
       <Box sx={{
-        position: 'absolute', top: 0, left: leftPanelCollapsed ? 48 : 280, right: 340, height: 50, transition: 'left 0.18s ease',
+        position: 'absolute', top: 0, left: leftPanelCollapsed ? 48 : 280, right: 0, height: 50, transition: 'left 0.18s ease',
         background: 'linear-gradient(135deg, #1a1a2e 0%, #16162a 100%)',
         borderBottom: '1px solid #2d2d44',
         display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, zIndex: 10,
       }}>
-        {/* Left side - Current flow info */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
-          {selectedFlow ? (
-            <Box sx={{ 
-              display: 'flex', alignItems: 'center', gap: 1.5,
-              bgcolor: '#252540', px: 2, py: 0.75, borderRadius: 2,
-              border: '1px solid #3d3d54',
-            }}>
-              <Box sx={{ 
-                width: 28, height: 28, borderRadius: 1,
-                background: selectedFlow.is_main 
-                  ? 'linear-gradient(135deg, #f59e0b, #fbbf24)' 
-                  : 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                {selectedFlow.is_main ? '⭐' : '🔄'}
-              </Box>
-              <Box>
-                <Typography sx={{ fontSize: 10, color: '#707090' }}>
-                  Edit flow:
-                </Typography>
-                <Typography sx={{ fontSize: 14, fontWeight: 700, color: '#e0e0e0' }}>
-                  {selectedFlow.flow_name}
-                </Typography>
-              </Box>
-              {selectedFlow.is_main && (
-                <Chip label="Main" size="small" sx={{ bgcolor: '#f59e0b', color: '#000', height: 20, fontSize: 10 }} />
-              )}
-            </Box>
-          ) : null}
-          
-          {/* Selected Component Info */}
-          {selectedComponent && selectedNodeData && (
-            <Box sx={{ 
-              display: 'flex', alignItems: 'center', gap: 1,
-              bgcolor: '#252540', px: 1.5, py: 0.5, borderRadius: 2,
-              border: '1px solid #6366f1',
-              ml: 1,
-            }}>
-              <Box sx={{
-                width: 24, height: 24,
-                background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                borderRadius: 1,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: 14,
-              }}>
-                {selectedComponent.icon}
-              </Box>
-              <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#e0e0e0' }}>
-                {selectedComponent.name}
-              </Typography>
-            </Box>
-          )}
-          
-          {!selectedFlow && (
-            <Box sx={{ 
-              display: 'flex', alignItems: 'center', gap: 1.5,
-              bgcolor: '#1a3a1a', px: 2, py: 0.75, borderRadius: 2,
-              border: '1px solid #22c55e',
-            }}>
-              <Box sx={{ 
-                width: 28, height: 28, borderRadius: 1,
-                background: 'linear-gradient(135deg, #22c55e, #4ade80)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-              }}>
-                ✨
-              </Box>
-              <Box>
-                <Typography sx={{ fontSize: 10, color: '#22c55e' }}>
-                  New flow:
-                </Typography>
-                <TextField
+        {/* Left side - Persistent Open Workflow Tabs */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0, overflowX: 'auto', mr: 1.5, py: 0.5 }}>
+          {openTabs.map((tab) => {
+            const isActive = tab.key === activeTabKey;
+            const label = isActive
+              ? (selectedFlow?.flow_name || newFlowName.trim() || 'New Flow')
+              : (tab.flow?.flow_name || tab.newFlowName.trim() || 'New Flow');
+            const isDirty = isActive
+              ? hasUnsavedChanges()
+              : (Boolean(tab.flow) || tab.nodes.length > 0 || tab.edges.length > 0) &&
+                buildFlowSnapshot(tab.flow?.flow_name || tab.newFlowName || '', tab.nodes, tab.edges, tab.flowVariables, tab.wfProperties) !== tab.lastSavedSnapshot;
+            const isMain = Boolean(isActive ? selectedFlow?.is_main : tab.flow?.is_main);
+            return (
+              <Box
+                key={tab.key}
+                onClick={() => switchToTab(tab.key)}
+                sx={{
+                  display: 'flex', alignItems: 'center', gap: 1,
+                  bgcolor: isActive ? '#252540' : '#16162a',
+                  px: 1.5, py: 0.6, borderRadius: 2, cursor: 'pointer', flexShrink: 0,
+                  border: isActive ? '1px solid #6366f1' : '1px solid #2d2d44',
+                  transition: 'all 0.15s ease',
+                  '&:hover': { bgcolor: '#252540', borderColor: isActive ? '#6366f1' : '#4a4a6a' },
+                }}
+              >
+                <Box sx={{
+                  width: 24, height: 24, borderRadius: 1, fontSize: 13,
+                  background: isMain ? 'linear-gradient(135deg, #f59e0b, #fbbf24)' : tab.flow ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : 'linear-gradient(135deg, #22c55e, #4ade80)',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}>
+                  {isMain ? '?' : tab.flow ? '??' : '?'}
+                </Box>
+                <Box>
+                  <Typography sx={{ fontSize: 9.5, color: isActive ? '#a5b4fc' : '#707090', lineHeight: 1.1 }}>
+                    {tab.flow ? (isActive ? 'Editing:' : 'Open:') : 'New flow:'}
+                  </Typography>
+                  <Typography sx={{ fontSize: 13, fontWeight: isActive ? 700 : 500, color: isActive ? '#f8fafc' : '#cbd5e1', lineHeight: 1.2, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                    <span>{label}{isDirty ? ' ?' : ''}</span>
+                    {runningTabKeys.includes(tab.key) && (
+                      <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#22c55e', boxShadow: '0 0 8px #22c55e', flexShrink: 0 }} />
+                    )}
+                  </Typography>
+                </Box>
+                <IconButton
                   size="small"
-                  placeholder="Type a name..."
-                  value={newFlowName}
-                  onChange={(e) => setNewFlowName(e.target.value)}
-                  variant="standard"
-                  sx={{
-                    width: 150,
-                    '& .MuiInput-root': { color: '#e0e0e0', fontSize: 14, fontWeight: 600 },
-                    '& .MuiInput-underline:before': { borderBottomColor: '#3d3d54' },
-                    '& .MuiInput-underline:hover:before': { borderBottomColor: '#22c55e' },
-                    '& .MuiInput-underline:after': { borderBottomColor: '#22c55e' },
-                  }}
-                />
+                  onClick={(e) => { e.stopPropagation(); closeTab(tab.key); }}
+                  title="Close tab"
+                  sx={{ p: 0.25, ml: 0.25, color: '#94a3b8', '&:hover': { color: '#ef4444', bgcolor: 'rgba(239,68,68,0.14)' } }}
+                >
+                  <Close sx={{ fontSize: 14 }} />
+                </IconButton>
               </Box>
+            );
+          })}
+
+          {!selectedFlow && (
+            <Box sx={{
+              display: 'flex', alignItems: 'center', gap: 1,
+              bgcolor: '#1a3a1a', px: 1.5, py: 0.5, borderRadius: 2,
+              border: '1px solid #22c55e', flexShrink: 0,
+            }}>
+              <TextField
+                size="small"
+                placeholder="New flow name..."
+                value={newFlowName}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setNewFlowName(val);
+                  if (!activeTabKey) {
+                    const newKey = `new-${Date.now()}`;
+                    const snap = buildFlowSnapshot('', nodes, edges, flowVariables, wfProperties);
+                    setOpenTabs((prev) => [...prev, { key: newKey, flow: null, newFlowName: val, nodes, edges, flowVariables, wfProperties, lastSavedSnapshot: snap }]);
+                    setActiveTabKey(newKey);
+                  }
+                }}
+                variant="standard"
+                sx={{
+                  width: 140,
+                  '& .MuiInput-root': { color: '#e0e0e0', fontSize: 13, fontWeight: 600 },
+                  '& .MuiInput-underline:before': { borderBottomColor: '#3d3d54' },
+                  '& .MuiInput-underline:after': { borderBottomColor: '#22c55e' },
+                }}
+              />
             </Box>
           )}
         </Box>
 
         {/* Right side - Actions */}
         <Box sx={{ display: 'flex', gap: 1 }}>
-          <Button size="small" variant="outlined" startIcon={<Close />} onClick={closeCurrentFlow}
+          <Button size="small" variant="outlined" startIcon={<Close />} onClick={() => closeCurrentFlow()}
             sx={{ color: '#e0e0e0', borderColor: '#3d3d54', '&:hover': { borderColor: '#ef4444', color: '#ef4444' } }}>
             Close
           </Button>
@@ -3836,7 +2433,7 @@ export default function AdvancedWorkflowPage() {
             sx={{ color: '#c4b5fd', borderColor: 'rgba(139,92,246,0.5)', '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139,92,246,0.12)' } }}>
             Arrange Flow
           </Button>
-          <Button size="small" variant="contained" startIcon={<Save />} onClick={saveCurrentFlow}
+          <Button size="small" variant="contained" startIcon={<Save />} onClick={() => saveCurrentFlow()}
             sx={{ bgcolor: '#22c55e', '&:hover': { bgcolor: '#16a34a' } }}>
             Save
           </Button>
@@ -3867,7 +2464,7 @@ export default function AdvancedWorkflowPage() {
       {/* Sidebar with Tabs */}
       <Box sx={{
         width: leftPanelCollapsed ? 48 : 280, transition: 'width 0.18s ease', bgcolor: '#1a1a2e', borderRight: '1px solid #2d2d44',
-        display: 'flex', flexDirection: 'column', mt: '50px', overflow: 'hidden',
+        display: 'flex', flexDirection: 'column', mt: 0, overflow: 'hidden',
       }}>
         {leftPanelCollapsed ? (
           <Box sx={{ display: 'flex', flexDirection: 'column', alignItems: 'center', pt: 1, gap: 1 }}>
@@ -4030,7 +2627,7 @@ export default function AdvancedWorkflowPage() {
                         borderRadius: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
                         fontSize: 16, flexShrink: 0,
                       }}>
-                        {component.icon}
+                        {renderComponentIcon(component, 17)}
                       </Box>
                       <Box sx={{ flex: 1, minWidth: 0 }}>
                         <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#e0e0e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -4140,7 +2737,7 @@ export default function AdvancedWorkflowPage() {
               {/* New Flow Button */}
               <Button 
                 fullWidth size="small" variant="contained"
-                onClick={createNewFlow}
+                onClick={() => createNewFlow()}
                 startIcon={<Add />}
                 sx={{ 
                   mb: 2,
@@ -4375,6 +2972,13 @@ export default function AdvancedWorkflowPage() {
                           <Typography sx={{ fontSize: 10, whiteSpace: 'pre-wrap', textAlign: 'right' }}>
                             {msg.text}
                           </Typography>
+                          {typeof msg.durationMs === 'number' && (
+                            <Box sx={{ display: 'flex', justifyContent: 'flex-start', mt: 0.4 }}>
+                              <Typography sx={{ fontSize: 9, fontFamily: 'monospace', color: '#93c5fd', bgcolor: 'rgba(15, 23, 42, 0.65)', px: 0.6, py: 0.1, borderRadius: 0.75 }}>
+                                ? {msg.durationMs >= 1000 ? `${(msg.durationMs / 1000).toFixed(2)}s` : `${msg.durationMs}ms`}
+                              </Typography>
+                            </Box>
+                          )}
                           
                           {/* Interactive Buttons */}
                           {msg.interactiveType === 'buttons' && msg.options && (
@@ -4763,23 +3367,23 @@ export default function AdvancedWorkflowPage() {
               onMouseDown={(e) => handleNodeDrag(node.id, e)}
               sx={{
                 position: 'absolute', left: node.x, top: node.y, width: 260,
-                bgcolor: runningNodeId === node.id ? '#1a2a1e' : 
+                bgcolor: runningNodeIds.has(node.id) ? '#1a2a1e' : 
                          selectedNode === node.id ? '#1e1e35' : '#1a1a2e', 
-                border: `2px solid ${runningNodeId === node.id ? '#22c55e' : 
+                border: `2px solid ${runningNodeIds.has(node.id) ? '#22c55e' : 
                          selectedNode === node.id ? '#22c55e' : '#3d3d54'}`,
                 borderRadius: 2, p: 2, cursor: 'move',
-                boxShadow: runningNodeId === node.id 
+                boxShadow: runningNodeIds.has(node.id) 
                   ? '0 0 0 6px rgba(34, 197, 94, 0.3), 0 0 30px rgba(34, 197, 94, 0.4)' 
                   : selectedNode === node.id 
                     ? '0 0 0 4px rgba(34, 197, 94, 0.2), 0 8px 20px rgba(34, 197, 94, 0.15)' 
                     : '0 4px 12px rgba(0,0,0,0.3)',
                 transition: 'all 0.3s',
-                animation: runningNodeId === node.id ? 'pulse 1s infinite' : 'none',
+                animation: runningNodeIds.has(node.id) ? 'pulse 1s infinite' : 'none',
                 '@keyframes pulse': {
                   '0%, 100%': { boxShadow: '0 0 0 6px rgba(34, 197, 94, 0.3), 0 0 30px rgba(34, 197, 94, 0.4)' },
                   '50%': { boxShadow: '0 0 0 10px rgba(34, 197, 94, 0.1), 0 0 50px rgba(34, 197, 94, 0.6)' },
                 },
-                '&:hover': { borderColor: runningNodeId === node.id ? '#22c55e' : 
+                '&:hover': { borderColor: runningNodeIds.has(node.id) ? '#22c55e' : 
                              selectedNode === node.id ? '#22c55e' : '#6366f1', zIndex: 10 },
               }}
             >
@@ -4851,7 +3455,7 @@ export default function AdvancedWorkflowPage() {
                     : 'linear-gradient(135deg, #6366f1, #8b5cf6)',
                   borderRadius: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18,
                 }}>
-                  {displayComponent?.icon || '📋'}
+                  {renderComponentIcon({ ...displayComponent, type: node.type }, 21)}
                 </Box>
                 <Box sx={{ flex: 1 }}>
                   <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#e0e0e0' }}>{node.config?.node_name?.trim() || displayComponent?.name || 'Unknown'}</Typography>
@@ -4877,9 +3481,9 @@ export default function AdvancedWorkflowPage() {
                       Configuration
                     </Typography>
                     {(() => {
-                      const incomingSrcId = edges.find((c: any) => (c.target ?? c.to) === node.id)?.source ?? edges.find((c: any) => (c.target ?? c.to) === node.id)?.from;
+                      const incomingSrcId = edges.find((c: any) => (c.target ?? c.to) === node.id)?.source ?? (edges.find((c: any) => (c.target ?? c.to) === node.id) as any)?.from;
                       const incomingNode = incomingSrcId ? nodes.find((n) => n.id === incomingSrcId) : undefined;
-                      const incomingSample = incomingNode?.data?.sample?.[0] || incomingNode?.config?.sample?.[0];
+                      const incomingSample = (incomingNode as any)?.data?.sample?.[0] || incomingNode?.config?.sample?.[0];
                       const liveUpstreamFields = incomingSample && typeof incomingSample === 'object' ? Object.keys(incomingSample) : [];
                       const compVal = getComponentValidation(node, liveUpstreamFields);
                       if (!compVal.valid) {
@@ -4944,8 +3548,14 @@ export default function AdvancedWorkflowPage() {
 
               {expandedCardIds[node.id] && (() => {
                 const cfg = node.config || {};
-                const inEdge = edges.find((e) => e.target === node.id);
-                const upNode = inEdge ? nodes.find((n) => n.id === inEdge.source) : null;
+                const inNodes = edges
+                  .filter((e) => e.target === node.id)
+                  .map((e) => nodes.find((n) => n.id === e.source))
+                  .filter((n): n is WorkflowNode => Boolean(n));
+                const upNode =
+                  inNodes.find((n) => (Array.isArray(n.config?.output_fields) && n.config.output_fields.length > 0) || (Array.isArray(n.config?.parsed_fields) && n.config.parsed_fields.length > 0) || (Array.isArray(n.config?.selected_fields) && n.config.selected_fields.length > 0)) ||
+                  inNodes[0] ||
+                  null;
 
                 const extractFieldsFromCfg = (c: any, targetSet: Set<string>, nType?: string) => {
                   (c.parsed_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name; if (n) targetSet.add(String(n)); });
@@ -4959,6 +3569,14 @@ export default function AdvancedWorkflowPage() {
                   (c.output_mappings || []).forEach((m: any) => { const n = m?.output || m?.target || m?.to || m?.field; if (n) targetSet.add(String(n)); });
                   (c.external_api_fields || []).forEach((f: any) => f && targetSet.add(String(f)));
                   (c.external_output_mappings || []).forEach((m: any) => m?.field && targetSet.add(String(m.field)));
+                  const regComp = nType ? getComponent(nType) : undefined;
+                  if (targetSet.size === 0 && Array.isArray(regComp?.outputFields)) {
+                    regComp.outputFields.forEach((f: any) => {
+                      const raw = typeof f === 'string' ? f : f?.name;
+                      if (!raw || raw === 'records' || raw === 'count') return;
+                      targetSet.add(String(raw).replace(/^records\[\]\./, ''));
+                    });
+                  }
                   const cid = c.connectorId || c.connector_id;
                   if (targetSet.size === 0 && cid && Array.isArray(connectorFieldsCache[cid])) {
                     connectorFieldsCache[cid].forEach((k) => targetSet.add(k));
@@ -4976,7 +3594,7 @@ export default function AdvancedWorkflowPage() {
                 };
 
                 const inSet = new Set<string>();
-                const hasUpstreamFields = Boolean(upNode && !String(upNode.type || '').includes('trigger') && !String(node.type || '').endsWith('-source'));
+                const hasUpstreamFields = Boolean(upNode);
                 if (hasUpstreamFields && upNode) {
                   const uCfg = upNode.config || {};
                   if (upNode.type === 'data-transform') {
@@ -5083,10 +3701,15 @@ export default function AdvancedWorkflowPage() {
                         ).map((fn) => {
                           const isEmbedder = node.type === 'document-embedder';
                           const isTargetOut = fn === 'id' || fn === 'embed' || fn === 'metadata';
-                          const hasExplicitIn = Array.isArray(cfg.in_fields) && cfg.in_fields.length > 0;
+                          const explicitInList: string[] = Array.isArray(cfg.in_fields) && cfg.in_fields.length > 0
+                            ? cfg.in_fields
+                            : (node.type === 'data-transform' && Array.isArray(cfg.selected_fields) && cfg.selected_fields.length > 0 ? cfg.selected_fields : []);
+                          const hasExplicitIn = explicitInList.length > 0;
                           const isIn = isEmbedder
-                            ? (allFields.includes(fn) && (hasExplicitIn ? cfg.in_fields.includes(fn) : inSet.has(fn)))
-                            : (isSourceNode ? ((hasExplicitIn ? cfg.in_fields.includes(fn) : inSet.has(fn)) || outSet.has(fn)) : (hasExplicitIn ? cfg.in_fields.includes(fn) : inSet.has(fn)));
+                            ? (allFields.includes(fn) && (hasExplicitIn ? explicitInList.includes(fn) : inSet.has(fn)))
+                            : (isSourceNode
+                                ? ((hasExplicitIn ? explicitInList.includes(fn) : inSet.has(fn)) || outSet.has(fn))
+                                : (inSet.has(fn) && (!hasExplicitIn || explicitInList.includes(fn))));
                           const isOut = isEmbedder ? isTargetOut : outSet.has(fn);
                           return (
                             <Box key={fn} sx={{ display: 'grid', gridTemplateColumns: '1fr 34px 38px', alignItems: 'center', px: 1, py: 0.4, borderBottom: '1px solid rgba(50,50,78,0.45)', '&:hover': { bgcolor: 'rgba(99,102,241,0.08)' } }}>
@@ -5111,7 +3734,7 @@ export default function AdvancedWorkflowPage() {
       <Dialog 
         open={configDialogOpen} 
         onClose={closeConfigDialog}
-        maxWidth={isDialogMaximized ? false : "md"}
+        maxWidth={isDialogMaximized ? false : (configNode?.type === "firecrawl" ? "xl" : "md")}
         fullWidth
         fullScreen={isDialogMaximized}
         PaperProps={{
@@ -5147,11 +3770,24 @@ export default function AdvancedWorkflowPage() {
             />
           ) : configNode.type === 'data-transform' ? (
             <TransformDataDialog
+              downstreamNode={(() => {
+                const outNodes = edges
+                  .filter(e => e.source === configNode.id)
+                  .map(e => nodes.find(n => n.id === e.target))
+                  .filter((n): n is WorkflowNode => Boolean(n));
+                return outNodes.find(n => (Array.isArray(n.config?.output_fields) && n.config.output_fields.length > 0) || Boolean(n.config?.table_name) || Boolean(n.config?.sheet_name)) || outNodes[0];
+              })()}
               node={configNode}
               mode="transform" 
               upstreamNode={(() => {
-                const inEdge = edges.find(e => e.target === configNode.id);
-                return inEdge ? nodes.find(n => n.id === inEdge.source) : undefined;
+                const inNodes = edges
+                  .filter(e => e.target === configNode.id)
+                  .map(e => nodes.find(n => n.id === e.source))
+                  .filter((n): n is WorkflowNode => Boolean(n));
+                return (
+                  inNodes.find(n => (Array.isArray(n.config?.output_fields) && n.config.output_fields.length > 0) || (Array.isArray(n.config?.parsed_fields) && n.config.parsed_fields.length > 0)) ||
+                  inNodes[0]
+                );
               })()}
               component={configComponent}
               flowVariables={flowVariables}
@@ -5173,6 +3809,7 @@ export default function AdvancedWorkflowPage() {
               node={configNode}
               component={configComponent}
               flowVariables={flowVariables}
+              allNodes={nodes}
               inputNode={findLinkedVectorNode(configNode.id, nodes, edges, 'input')}
               outputNode={findLinkedVectorNode(configNode.id, nodes, edges, 'output')}
               upstreamNode={(() => {
@@ -5187,6 +3824,24 @@ export default function AdvancedWorkflowPage() {
                 setNodes(prev => prev.map(n => 
                   n.id === configNodeId ? { ...n, config } : n
                 ));
+                if (configNode?.type === 'trigger-manual' && selectedFlow?.id) {
+                  const nextNodes = nodes.map(n => n.id === configNodeId ? { ...n, config } : n);
+                  const serializedStates = JSON.stringify(nextNodes.map(node => ({
+                    id: node.id,
+                    type: node.type,
+                    position: { x: node.x, y: node.y },
+                    data: { nodeType: node.type, config: node.config },
+                  })));
+                  fetch(`${API_BASE_URL}/state-flows/${selectedFlow.id}`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ states: serializedStates }),
+                  }).then(res => {
+                    if (res.ok) {
+                      lastSavedSnapshotRef.current = buildFlowSnapshot(selectedFlow.flow_name, nextNodes, edges, flowVariables, wfProperties);
+                    }
+                  }).catch(() => {});
+                }
                 if (configNode?.type === 'merge') {
                   const chosen = Object.keys(config).filter(k => /^merge_fields_[0-9]+$/.test(k))
                     .flatMap(k => String(config[k] || '').split(',').map(s => s.trim()).filter(Boolean));
@@ -5194,6 +3849,26 @@ export default function AdvancedWorkflowPage() {
                     const uniq = Array.from(new Set(chosen));
                     setNodes(prev => prev.map(n => n.id === configNodeId ? { ...n, config: { ...config, output_fields: uniq, selected_fields: uniq } } : n));
                   }
+                }
+                if (configNode?.type === 'loop') {
+                  const idxName = String(config.index_variable || config.index_var || 'index').trim();
+                  const startVal = String(config.range_start ?? 0);
+                  const modeStr = String(config.loop_mode || '');
+                  const extraVar = modeStr.startsWith('For Each')
+                    ? { name: String(config.loop_variable || 'item').trim(), type: 'json' as const, defaultValue: '' }
+                    : modeStr.startsWith('Pagination')
+                    ? { name: String(config.cursor_variable || config.cursor_var || 'cursor').trim(), type: 'string' as const, defaultValue: '' }
+                    : null;
+                  setFlowVariables(prev => {
+                    let next = [...prev];
+                    if (idxName && !next.some(v => v.name === idxName)) {
+                      next.push({ name: idxName, type: 'int', defaultValue: startVal });
+                    }
+                    if (extraVar && extraVar.name && !next.some(v => v.name === extraVar.name)) {
+                      next.push(extraVar);
+                    }
+                    return next;
+                  });
                 }
                 // Auto-add ApiResult variable if it doesn't exist (for Internal API)
                 if (config.api_mode === 'Internal API') {
@@ -5431,8 +4106,8 @@ export default function AdvancedWorkflowPage() {
         </DialogTitle>
         <DialogContent sx={{ p: 0, display: 'flex', minHeight: 320 }}>
           <Box sx={{ width: 195, borderRight: '1px solid #2d2d44', p: 1.5, display: 'flex', flexDirection: 'column', gap: 0.5, bgcolor: '#171726' }}>
+            <Button fullWidth onClick={() => setWfPropsTab('general')} sx={{ justifyContent: 'flex-start', textTransform: 'none', color: wfPropsTab === 'general' ? '#fff' : '#94a3b8', bgcolor: wfPropsTab === 'general' ? 'rgba(99,102,241,0.22)' : 'transparent', fontWeight: 600 }}>General</Button>
             <Button fullWidth onClick={() => setWfPropsTab('logging')} sx={{ justifyContent: 'flex-start', textTransform: 'none', color: wfPropsTab === 'logging' ? '#fff' : '#94a3b8', bgcolor: wfPropsTab === 'logging' ? 'rgba(99,102,241,0.22)' : 'transparent', fontWeight: 600 }}>Execution Logs & Level</Button>
-            <Button fullWidth onClick={() => setWfPropsTab('general')} sx={{ justifyContent: 'flex-start', textTransform: 'none', color: wfPropsTab === 'general' ? '#fff' : '#94a3b8', bgcolor: wfPropsTab === 'general' ? 'rgba(99,102,241,0.22)' : 'transparent', fontWeight: 600 }}>General & Future Options</Button>
           </Box>
           <Box sx={{ flex: 1, p: 3, display: 'flex', flexDirection: 'column', gap: 2 }}>
             {wfPropsTab === 'logging' ? (
@@ -5470,13 +4145,174 @@ export default function AdvancedWorkflowPage() {
                 )}
               </>
             ) : (
-              <Typography variant="body2" sx={{ color: '#94a3b8' }}>Stored in JSONB per workflow - ready for future timeouts, retry policies, and failure alerts.</Typography>
+              <>
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Workflow Name</Typography>
+                <TextField
+                  size="small"
+                  fullWidth
+                  placeholder="Enter workflow name..."
+                  value={selectedFlow ? selectedFlow.flow_name : newFlowName}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (selectedFlow) {
+                      setSelectedFlow(prev => prev ? { ...prev, flow_name: val } : null);
+                    } else {
+                      setNewFlowName(val);
+                    }
+                  }}
+                  InputProps={{ sx: { color: '#f1f5f9', bgcolor: '#252538' } }}
+                />
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>Description</Typography>
+                <TextField
+                  size="small"
+                  fullWidth
+                  multiline
+                  minRows={2}
+                  placeholder="Optional workflow description..."
+                  value={selectedFlow?.description || ''}
+                  disabled={!selectedFlow}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setSelectedFlow(prev => prev ? { ...prev, description: val } : null);
+                  }}
+                  InputProps={{ sx: { color: '#f1f5f9', bgcolor: '#252538' } }}
+                />
+              </>
             )}
           </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 1.5, borderTop: '1px solid #2d2d44' }}>
           <Button onClick={() => setWfPropsOpen(false)} sx={{ color: '#94a3b8' }}>Close</Button>
           <Button variant="contained" onClick={async () => { setWfPropsOpen(false); if (selectedFlow) { await saveCurrentFlow(); } else { showToast('Properties applied - click Save after naming the workflow', 'info'); } }} sx={{ bgcolor: '#6366f1' }}>Apply & Save</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={leaveConfirmOpen}
+        onClose={() => { setLeaveConfirmOpen(false); setShowLeaveDiff(false); pendingLeaveActionRef.current = null; }}
+        maxWidth={showLeaveDiff ? 'sm' : 'xs'}
+        fullWidth
+        PaperProps={{ sx: { bgcolor: '#1e1e2f', color: '#e2e8f0', border: '1px solid #2d2d44', borderRadius: 2 } }}
+      >
+        <DialogTitle sx={{ fontSize: '1rem', fontWeight: 600, borderBottom: '1px solid #2d2d44', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span>Unsaved Changes</span>
+          <Button
+            size="small"
+            onClick={() => setShowLeaveDiff((v) => !v)}
+            sx={{ textTransform: 'none', fontSize: 12, color: '#a5b4fc', bgcolor: 'rgba(99,102,241,0.14)', px: 1.25, '&:hover': { bgcolor: 'rgba(99,102,241,0.25)' } }}
+          >
+            {showLeaveDiff ? 'Hide Changes' : 'Show Changes'}
+          </Button>
+        </DialogTitle>
+        <DialogContent sx={{ pt: 2.5 }}>
+          <Typography variant="body2" sx={{ color: '#cbd5e1', lineHeight: 1.6 }}>
+            Do you want to save your changes to this flow before leaving?
+          </Typography>
+          {showLeaveDiff && (
+            <Box sx={{ mt: 2, p: 1.5, bgcolor: '#131322', border: '1px solid #2d2d44', borderRadius: 1.5, maxHeight: 220, overflowY: 'auto' }}>
+              <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', mb: 1, textTransform: 'uppercase' }}>
+                Changes Since Last Save
+              </Typography>
+              {getUnsavedChangesList().map((line, idx) => (
+                <Typography
+                  key={idx}
+                  sx={{
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                    py: 0.35,
+                    color: line.startsWith('+') ? '#4ade80' : line.startsWith('-') ? '#f87171' : '#fbbf24',
+                  }}
+                >
+                  {line}
+                </Typography>
+              ))}
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5, borderTop: '1px solid #2d2d44', gap: 1 }}>
+          <Button onClick={() => { setLeaveConfirmOpen(false); setShowLeaveDiff(false); pendingLeaveActionRef.current = null; }} sx={{ color: '#94a3b8' }}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => { const act = pendingLeaveActionRef.current; setLeaveConfirmOpen(false); setShowLeaveDiff(false); pendingLeaveActionRef.current = null; if (act) act(); }}
+            sx={{ color: '#f87171', '&:hover': { bgcolor: 'rgba(248,113,113,0.1)' } }}
+          >
+            Don't Save
+          </Button>
+          <Button
+            variant="contained"
+            onClick={async () => {
+              const ok = await saveCurrentFlow(true);
+              const act = pendingLeaveActionRef.current;
+              setLeaveConfirmOpen(false);
+              setShowLeaveDiff(false);
+              pendingLeaveActionRef.current = null;
+              if (ok && act) act();
+            }}
+            sx={{ bgcolor: '#22c55e', '&:hover': { bgcolor: '#16a34a' } }}
+          >
+            Save
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog
+        open={saveConfirmOpen}
+        onClose={() => { setSaveConfirmOpen(false); setShowSaveDiff(false); }}
+        maxWidth={showSaveDiff ? 'sm' : 'xs'}
+        fullWidth
+        PaperProps={{ sx: { bgcolor: '#1e1e2f', color: '#e2e8f0', border: '1px solid #2d2d44', borderRadius: 2 } }}
+      >
+        <DialogTitle sx={{ fontSize: '1rem', fontWeight: 600, borderBottom: '1px solid #2d2d44', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+          <span>Save Changes</span>
+          <Button
+            size="small"
+            onClick={() => setShowSaveDiff((v) => !v)}
+            sx={{ textTransform: 'none', fontSize: 12, color: '#a5b4fc', bgcolor: 'rgba(99,102,241,0.14)', px: 1.25, '&:hover': { bgcolor: 'rgba(99,102,241,0.25)' } }}
+          >
+            {showSaveDiff ? 'Hide Changes' : 'Show Changes'}
+          </Button>
+        </DialogTitle>
+        <DialogContent sx={{ pt: 2.5 }}>
+          <Typography variant="body2" sx={{ color: '#cbd5e1', lineHeight: 1.6 }}>
+            Overwrite existing flow "{selectedFlow?.flow_name || newFlowName}" with your new changes?
+          </Typography>
+          {showSaveDiff && (
+            <Box sx={{ mt: 2, p: 1.5, bgcolor: '#131322', border: '1px solid #2d2d44', borderRadius: 1.5, maxHeight: 220, overflowY: 'auto' }}>
+              <Typography sx={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', mb: 1, textTransform: 'uppercase' }}>
+                Changes Since Last Save
+              </Typography>
+              {getUnsavedChangesList().map((line, idx) => (
+                <Typography
+                  key={idx}
+                  sx={{
+                    fontSize: 12,
+                    fontFamily: 'monospace',
+                    py: 0.35,
+                    color: line.startsWith('+') ? '#4ade80' : line.startsWith('-') ? '#f87171' : '#fbbf24',
+                  }}
+                >
+                  {line}
+                </Typography>
+              ))}
+            </Box>
+          )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 1.5, borderTop: '1px solid #2d2d44', gap: 1 }}>
+          <Button onClick={() => { setSaveConfirmOpen(false); setShowSaveDiff(false); }} sx={{ color: '#94a3b8' }}>
+            Cancel
+          </Button>
+          <Button
+            variant="contained"
+            onClick={async () => {
+              setSaveConfirmOpen(false);
+              setShowSaveDiff(false);
+              await saveCurrentFlow(true);
+            }}
+            sx={{ bgcolor: '#22c55e', '&:hover': { bgcolor: '#16a34a' } }}
+          >
+            Confirm & Save
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

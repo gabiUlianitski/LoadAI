@@ -1,4 +1,4 @@
-"""
+﻿"""
 Streaming readers / writers for vector connectors.
 
 Readers yield `VectorBatch` objects of at most `batch_size` rows, so a whole
@@ -476,6 +476,10 @@ class PgvectorWriter(VectorWriter):
         self.table = quote_ident(self.table_name)
         self.column = quote_ident(cfg(self.c, "vector_column", "embedding"))
         self.id_column = quote_ident(cfg(self.c, "id_column", "id"))
+        self.text_col_name = str(cfg(self.c, "text_column", "text") or "text").strip()
+        self.metadata_col_name = str(cfg(self.c, "metadata_column", "metadata") or "metadata").strip()
+        self.text_column = quote_ident(self.text_col_name)
+        self.metadata_column = quote_ident(self.metadata_col_name)
         self.conn = await pg_connect(self.c)
         try:
             await self._prepare(dimensions)
@@ -487,10 +491,10 @@ class PgvectorWriter(VectorWriter):
         if self.create_if_missing:
             await self.conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
             await self.conn.execute(
-                f"CREATE TABLE IF NOT EXISTS {self.table} ({self.id_column} TEXT PRIMARY KEY, {self.column} vector({int(dimensions)}), text TEXT, metadata JSONB)"
+                f"CREATE TABLE IF NOT EXISTS {self.table} ({self.id_column} TEXT PRIMARY KEY, {self.column} vector({int(dimensions)}), {self.text_column} TEXT, {self.metadata_column} JSONB)"
             )
-            await self.conn.execute(f"ALTER TABLE {self.table} ADD COLUMN IF NOT EXISTS text TEXT")
-            await self.conn.execute(f"ALTER TABLE {self.table} ADD COLUMN IF NOT EXISTS metadata JSONB")
+            await self.conn.execute(f"ALTER TABLE {self.table} ADD COLUMN IF NOT EXISTS {self.text_column} TEXT")
+            await self.conn.execute(f"ALTER TABLE {self.table} ADD COLUMN IF NOT EXISTS {self.metadata_column} JSONB")
         id_type = await self.conn.fetchval(
             "SELECT format_type(atttypid, atttypmod) FROM pg_attribute "
             "WHERE attrelid = to_regclass($1) AND attname = $2 AND NOT attisdropped",
@@ -499,16 +503,24 @@ class PgvectorWriter(VectorWriter):
         )
         if not id_type:
             raise ConnectorIOError(f"Table {self.table_name} (or its id column) does not exist")
+        if str(cfg(self.c, "write_mode", "append") or "append").strip().lower() == "overwrite":
+            await self.conn.execute(f"TRUNCATE TABLE {self.table}")
         has_text = await self.conn.fetchval(
-            "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = 'text' AND NOT attisdropped",
+            "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = $2 AND NOT attisdropped",
             self.table_name,
+            self.text_col_name,
         )
-        self._store_payload = bool(has_text)
+        has_meta = await self.conn.fetchval(
+            "SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = $2 AND NOT attisdropped",
+            self.table_name,
+            self.metadata_col_name,
+        )
+        self._store_payload = bool(has_text and has_meta)
         if self._store_payload:
             self.sql = (
-                f"INSERT INTO {self.table} ({self.id_column}, {self.column}, text, metadata) "
+                f"INSERT INTO {self.table} ({self.id_column}, {self.column}, {self.text_column}, {self.metadata_column}) "
                 f"VALUES (($1::text)::{id_type}, ($2::text)::vector, $3, ($4::text)::jsonb) "
-                f"ON CONFLICT ({self.id_column}) DO UPDATE SET {self.column} = EXCLUDED.{self.column}, text = EXCLUDED.text, metadata = EXCLUDED.metadata"
+                f"ON CONFLICT ({self.id_column}) DO UPDATE SET {self.column} = EXCLUDED.{self.column}, {self.text_column} = EXCLUDED.{self.text_column}, {self.metadata_column} = EXCLUDED.{self.metadata_column}"
             )
         else:
             self.sql = (

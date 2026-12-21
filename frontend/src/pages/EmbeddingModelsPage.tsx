@@ -1,475 +1,367 @@
-import { confirmDialog, promptDialog, showToast } from '../components/UiDialogProvider';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Alert,
-  Autocomplete,
-  Box,
-  Button,
-  Card,
-  CardActions,
-  CardContent,
-  Chip,
-  CircularProgress,
-  Dialog,
-  DialogActions,
-  DialogContent,
-  DialogTitle,
-  Divider,
-  FormControl,
-  IconButton,
-  InputLabel,
-  MenuItem,
-  Paper,
-  Select,
-  Snackbar,
-  Tab,
-  Tabs,
-  TextField,
-  Tooltip,
-  Typography,
-} from '@mui/material';
-import Grid from '@mui/material/Grid';
-import { Add, Delete, Edit, GridOn, Psychology, Refresh } from '@mui/icons-material';
-import { useLabels } from '../contexts/LabelsContext';
-import {
-  EmbeddingModel,
-  EmbeddingModelPayload,
-  MODEL_PROVIDERS,
-  ModelProvider,
-  SUGGESTED_MODELS,
-  modelProviderInfo,
-  modelsApi,
-} from '../lib/models';
+import { FormEvent, useEffect, useState } from 'react';
+import CheckCircle2 from '@mui/icons-material/CheckCircleOutline';
+import ChevronRight from '@mui/icons-material/ChevronRight';
+import Cloud from '@mui/icons-material/CloudOutlined';
+import Cpu from '@mui/icons-material/Memory';
+import Key from '@mui/icons-material/VpnKeyOutlined';
+import Loader2 from '@mui/icons-material/Autorenew';
+import Plus from '@mui/icons-material/Add';
+import RefreshCw from '@mui/icons-material/Refresh';
+import Server from '@mui/icons-material/DnsOutlined';
+import ShieldCheck from '@mui/icons-material/VerifiedUserOutlined';
+import Trash2 from '@mui/icons-material/DeleteOutline';
+import Wand2 from '@mui/icons-material/Tune';
+import X from '@mui/icons-material/Close';
+import XCircle from '@mui/icons-material/HighlightOff';
+import Zap from '@mui/icons-material/Bolt';
+import { apiFetch } from '../lib/apiClient';
+import EmbeddingModelModal from '../components/EmbeddingModelModal';
+import { EmbeddingModelRecord } from '../components/ModelSelect';
 
-const ACCENT = '#8b5cf6';
-
-type ProviderTab = 'all' | ModelProvider;
-
-interface FormState {
-  name: string;
-  model_id: string;
-  provider: ModelProvider;
-  dimensions: string;
-  notes: string;
-}
-
-interface Feedback {
+interface TestResult {
+  ok: boolean;
   message: string;
-  severity: 'success' | 'error' | 'info' | 'warning';
+  dimensions?: number;
+  latency_ms?: number;
 }
 
-const emptyForm = (provider: ModelProvider = 'huggingface'): FormState => ({
-  name: '',
-  model_id: '',
-  provider,
-  dimensions: '',
-  notes: '',
-});
+type TabKey = 'all' | 'local' | 'cloud' | 'custom';
+type WizardCategory = 'local' | 'cloud' | 'custom';
 
-/** Default display name: the last part of the model ID (sentence-transformers/all-MiniLM-L6-v2 -> all-MiniLM-L6-v2). */
-const shortName = (modelId: string) => modelId.trim().split('/').pop() || '';
+const CATEGORY_PRESETS: Record<WizardCategory, {
+  label: string;
+  description: string;
+  defaultProvider: string;
+  examples: { name: string; model_id: string; provider: string; dimensions: number; base_url?: string }[];
+}> = {
+  local: {
+    label: 'Built-in (Local FastEmbed)',
+    description: 'Runs offline on your machine. No API key or external network required.',
+    defaultProvider: 'huggingface',
+    examples: [
+      { name: 'all-MiniLM-L6-v2', model_id: 'sentence-transformers/all-MiniLM-L6-v2', provider: 'huggingface', dimensions: 384 },
+      { name: 'bge-small-en-v1.5', model_id: 'BAAI/bge-small-en-v1.5', provider: 'huggingface', dimensions: 384 },
+      { name: 'bge-base-en-v1.5', model_id: 'BAAI/bge-base-en-v1.5', provider: 'huggingface', dimensions: 768 },
+    ],
+  },
+  cloud: {
+    label: 'Cloud API (BYOK)',
+    description: 'Bring your own OpenAI, Cohere, or Hugging Face API key. Verified before activating in workflows.',
+    defaultProvider: 'openai',
+    examples: [
+      { name: 'OpenAI text-embedding-3-small', model_id: 'text-embedding-3-small', provider: 'openai', dimensions: 1536 },
+      { name: 'OpenAI text-embedding-3-large', model_id: 'text-embedding-3-large', provider: 'openai', dimensions: 3072 },
+      { name: 'Cohere embed-english-v3.0', model_id: 'embed-english-v3.0', provider: 'cohere', dimensions: 1024 },
+    ],
+  },
+  custom: {
+    label: 'Custom / Self-Hosted Erpoint',
+    description: 'Connect to Ollama, vLM, TEI, or any OpenAI-compatible /v1/embeddings server.',
+    defaultProvider: 'custom',
+    examples: [
+      { name: 'Ollama nomic-embed-text', model_id: 'nomic-embed-text', provider: 'custom', dimensions: 768, base_url: 'http://localhost:11434/v1' },
+      { name: 'Local vLLM / TEI Embedder', model_id: 'BAAI/bge-large-en-v1.5', provider: 'custom', dimensions: 1024, base_url: 'http://localhost:8080/v1' },
+    ],
+  },
+};
+function categoryOfModel(m: EmbeddingModelRecord): WizardCategory {
+  if (m.base_url || m.provider === 'custom') return 'custom';
+  if (m.provider === 'openai' || m.provider === 'cohere' || m.has_api_key) return 'cloud';
+  return 'local';
+}
 
 export default function EmbeddingModelsPage() {
-  const { t, direction: uiDirection } = useLabels();
-  const [models, setModels] = useState<EmbeddingModel[]>([]);
+  const [models, setModels] = useState<EmbeddingModelRecord[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [tab, setTab] = useState<ProviderTab>('all');
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editing, setEditing] = useState<EmbeddingModel | null>(null);
-  const [form, setForm] = useState<FormState>(emptyForm());
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>('all');
+  const [toast, setToast] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
-  const fetchModels = useCallback(async () => {
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3>(1);
+  const [wizardCat, setWizardCat] = useState<WizardCategory>('local');
+  const [editingModel, setEditingModel] = useState<EmbeddingModelRecord | null>(null);
+
+  const [name, setName] = useState('');
+  const [modelId, setModelId] = useState('');
+  const [provider, setProvider] = useState('huggingface');
+  const [dimensions, setDimensions] = useState('384');
+  const [apiKey, setApiKey] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [notes, setNotes] = useState('');
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<TestResult | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const load = async () => {
     setLoading(true);
-    setLoadError(null);
     try {
-      setModels(await modelsApi.list());
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : String(err));
+      const res = await apiFetch<{ models: EmbeddingModelRecord[] }>('/models');
+      setModels(res.models || []);
+    } catch (e) {
+      setToast({ type: 'err', text: e instanceof Error ? e.message : 'Failed to load models' });
     } finally {
       setLoading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    fetchModels();
-  }, [fetchModels]);
-
-  const counts = useMemo(() => {
-    const result: Record<ProviderTab, number> = { all: models.length, huggingface: 0, openai: 0, cohere: 0, custom: 0 };
-    models.forEach((m) => {
-      result[m.provider] = (result[m.provider] || 0) + 1;
-    });
-    return result;
-  }, [models]);
-
-  const visible = tab === 'all' ? models : models.filter((m) => m.provider === tab);
-
-  const openCreate = () => {
-    setEditing(null);
-    setForm(emptyForm(tab === 'all' ? 'huggingface' : tab));
-    setFormError(null);
-    setDialogOpen(true);
   };
 
-  const openEdit = (model: EmbeddingModel) => {
-    setEditing(model);
-    setForm({
-      name: model.name,
-      model_id: model.model_id,
-      provider: model.provider,
-      dimensions: String(model.dimensions),
-      notes: model.notes || '',
-    });
-    setFormError(null);
-    setDialogOpen(true);
+  useEffect(() => { load(); }, []);
+
+  const openAddWizard = (cat: WizardCategory = 'local') => {
+    setEditingModel(null);
+    setWizardCat(cat);
+    setWizardStep(1);
+    setName('');
+    setModelId('');
+    setProvider(CATEGORY_PRESETS[cat].defaultProvider);
+    setDimensions(cat === 'cloud' ? '1536' : cat === 'custom' ? '768' : '384');
+    setApiKey('');
+    setBaseUrl(cat === 'custom' ? 'http://localhost:11434/v1' : '');
+    setNotes('');
+    setTestResult(null);
+    setWizardOpen(true);
   };
 
-  const handleDelete = async (model: EmbeddingModel) => {
-    if (!await confirmDialog(t('models.confirm_delete').replace('{name}', model.name))) return;
+  const openEditWizard = (m: EmbeddingModelRecord) => {
+    const cat = categoryOfModel(m);
+    setEditingModel(m);
+    setWizardCat(cat);
+    setWizardStep(2);
+    setName(m.name);
+    setModelId (m.model_id);
+    setProvider(m.provider);
+    setDimensions(String(m.dimensions));
+    setApiKey('');
+    setBaseUrl(m.base_url || '');
+    setNotes(m.notes || '');
+    setTestResult(m.is_verified ? { ok: true, message: 'Previously verified' } : null);
+    setWizardOpen(true);
+  };
+
+  const runWizardTest = async () => {
+    setTesting(true);
+    setTestResult(null);
     try {
-      await modelsApi.remove(model.id);
-      setModels((prev) => prev.filter((m) => m.id !== model.id));
-      setFeedback({ message: t('models.deleted').replace('{name}', model.name), severity: 'success' });
-    } catch (err) {
-      setFeedback({ message: err instanceof Error ? err.message : String(err), severity: 'error' });
+      const res = await apiFetch<TestResult>('/models/validate', {
+        method: 'POST',
+        body: JSON.stringify({
+          model_id: modelId.trim(),
+          provider,
+          dimensions: Number(dimensions) || undefined,
+          api_key: apiKey.trim() || undefined,
+          base_url: baseUrl.trim() || undefined,
+          existing_model_record_id: editingModel?.id,
+        }),
+      });
+      setTestResult(res);
+      setWizardStep(3);
+    } catch (e) {
+      setTestResult({ ok: false, message: e instanceof Error ? e.message : 'Connection test failed' });
+    } finally {
+      setTesting(false);
     }
   };
 
-  const handleSave = async () => {
-    const dimensions = Number(form.dimensions);
-    if (!form.model_id.trim()) return setFormError(t('models.error.model_id'));
-    if (!Number.isInteger(dimensions) || dimensions <= 0) return setFormError(t('models.error.dimensions'));
-    const payload: EmbeddingModelPayload = {
-      name: form.name.trim() || shortName(form.model_id),
-      model_id: form.model_id.trim(),
-      provider: form.provider,
-      dimensions,
-      notes: form.notes.trim() || null,
-    };
+  const saveWizardModel = async (e?: FormEvent) => {
+    e?.preventDefault();
     setSaving(true);
-    setFormError(null);
     try {
-      const saved = editing ? await modelsApi.update(editing.id, payload) : await modelsApi.create(payload);
-      setModels((prev) =>
-        (prev.some((m) => m.id === saved.id) ? prev.map((m) => (m.id === saved.id ? saved : m)) : [...prev, saved]).sort(
-          (a, b) => a.dimensions - b.dimensions || a.name.localeCompare(b.name),
-        ),
-      );
-      setDialogOpen(false);
-      setFeedback({ message: t(editing ? 'models.updated' : 'models.created').replace('{name}', saved.name), severity: 'success' });
+      const payload: Record<string, unknown> = {
+        name: name.trim(),
+        model_id: modelId.trim(),
+        provider,
+        dimensions: Number(dimensions),
+        notes: notes.trim() || null,
+        base_url: baseUrl.trim() || null,
+        is_verified: Boolean(testResult?.ok),
+      };
+      if (apiKey.trim()) payload.api_key = apiKey.trim();
+      if (editingModel) {
+        await apiFetch(`/models/${editingModel.id}`, { method: 'PATCH', body: JSON.stringify(payload) });
+        setToast({ type: 'ok', text: `Updated ${name.trim()}`});
+      } else {
+        await apiFetch('/models', { method: 'POST', body: JSON.stringify(payload) });
+        setToast({ type: 'ok', text: `Added ${name.trim()}` });
+      }
+      setWizardOpen(false);
+      await load();
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : String(err));
+      setToast({ type: 'err', text: err instanceof Error ? err.message : 'Save failed' });
     } finally {
       setSaving(false);
     }
   };
 
-  const suggestions = SUGGESTED_MODELS[form.provider] || [];
+  const verifyCard = async (m: EmbeddingModelRecord) => {
+    setVerifyingId(m.id);
+    try {
+      const res = await apiFetch<{ ok: boolean; message: string }>(`/models/${m.id}/validate`, { method: 'POST' });
+      setToast({ type: res.ok ? 'ok' : 'err', text: `${m.name}: ${res.message}` });
+      await load();
+    } catch (err) {
+      setToast({ type: 'err', text: err instanceof Error ? err.message : 'Verification failed' });
+    } finally {
+      setVerifyingId(null);
+    }
+  };
 
+  const deleteModel = async (m: EmbeddingModelRecord) => {
+    if (!window.confirm(`Delete "${m.name}"?`)) return;
+    await apiFetch(`/models/${m.id}`, { method: 'DELETE' });
+    await load();
+  };
+
+  const filtered = activeTab === 'all' ? models : models.filter((m) => categoryOfModel(m) === activeTab);
   return (
-    <Box sx={{ p: 3, direction: uiDirection }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3, gap: 2, flexWrap: 'wrap' }}>
-        <Box>
-          <Typography variant="h4">{t('models.title')}</Typography>
-          <Typography variant="body2" color="text.secondary">
-            {t('models.subtitle')}
-          </Typography>
-        </Box>
-        <Box sx={{ display: 'flex', gap: 1 }}>
-          <Button startIcon={<Refresh />} onClick={fetchModels} disabled={loading}>
-            {t('common.refresh')}
-          </Button>
-          <Button variant="contained" startIcon={<Add />} onClick={openCreate} sx={{ bgcolor: ACCENT, '&:hover': { bgcolor: '#7c3aed' } }}>
-            {t('models.add')}
-          </Button>
-        </Box>
-      </Box>
-
-      <Paper sx={{ mb: 3 }}>
-        <Tabs
-          value={tab}
-          onChange={(_, value) => setTab(value)}
-          variant="scrollable"
-          sx={{
-            px: 1,
-            '& .MuiTab-root': { minHeight: 56, textTransform: 'none', fontWeight: 600 },
-            '& .Mui-selected': { color: `${ACCENT} !important` },
-            '& .MuiTabs-indicator': { bgcolor: ACCENT, height: 3 },
-          }}
+    <div className="space-y-6 max-6xx">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold text-gray-900">Embedding Models</h1>
+          <p className="text-sm text-gray-600 mt-1">
+            Configure local FastEmbed models, bring your own cloud API keys (BYOK), or test custom endpoints before using them in workflows.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => openAddWizard('local')}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700 shadow-sm"
         >
-          {(['all', ...MODEL_PROVIDERS.map((p) => p.id)] as ProviderTab[]).map((value) => (
-            <Tab
-              key={value}
-              value={value}
-              icon={
-                value === 'all' ? (
-                  <Psychology fontSize="small" />
-                ) : (
-                  <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: modelProviderInfo(value).color }} />
-                )
-              }
-              iconPosition="start"
-              label={
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  {value === 'all' ? t('models.tab.all') : modelProviderInfo(value).label}
-                  <Chip
-                    label={counts[value]}
-                    size="small"
-                    sx={{
-                      height: 20,
-                      fontSize: 11,
-                      bgcolor: tab === value ? ACCENT : '#e2e8f0',
-                      color: tab === value ? 'white' : '#475569',
-                    }}
-                  />
-                </Box>
-              }
-            />
-          ))}
-        </Tabs>
-      </Paper>
+          <Plus className="w-4 h-4" />
+          Add Model
+        </button>
+      </div>
 
-      {loadError && (
-        <Alert severity="error" sx={{ mb: 2 }} action={<Button color="inherit" size="small" onClick={fetchModels}>{t('common.refresh')}</Button>}>
-          {t('models.load_error')}: {loadError}
-        </Alert>
+      {toast && (
+        <div className={`text-sm px-4 py-3 rounded-lg border flex items-center justify-between ${toast.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-800'}`}>
+          <span>{toast.text}</span>
+          <button type="button" onClick={() => setToast(null)} className="text-xs underline ml-4">Dismiss</button>
+        </div>
       )}
 
-      <Grid container spacing={2}>
-        {visible.map((model) => {
-          const provider = modelProviderInfo(model.provider);
-          const calibrated = model.matrix_status === 'calibrated';
+      <div className="flex flex-wrap gap-2 border-b border-gray-200 pb-3">
+        {([
+          { key: 'all', label: 'All Models', icon: ShieldCheck },
+          { key: 'local', label: 'Built-in (Local)', icon: Cpu },
+          { key: 'cloud', label: 'Cloud API (BYOK)', icon: Cloud },
+          { key: 'custom', label: 'Custom / Self-Hosted', icon: Server },
+        ] as const).map((t) => {
+          const Icon = t.icon;
+          const count = t.key === 'all' ? models.length : models.filter((m) => categoryOfModel(m) === t.key).length;
+          const active = activeTab === t.key;
           return (
-            <Grid size={{ xs: 12, sm: 6, md: 4, lg: 3 }} key={model.id}>
-              <Card sx={{ height: '100%', display: 'flex', flexDirection: 'column', borderTop: `4px solid ${provider.color}` }}>
-                <CardContent sx={{ flex: 1 }}>
-                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, mb: 1 }}>
-                    <Typography variant="h6" component="div" sx={{ overflowWrap: 'break-word', minWidth: 0 }}>
-                      {model.name}
-                    </Typography>
-                    <Chip
-                      label={`${model.dimensions}D`}
-                      size="small"
-                      variant="outlined"
-                      sx={{ borderColor: ACCENT, color: ACCENT, fontWeight: 700, flexShrink: 0 }}
-                    />
-                  </Box>
-
-                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 1.5 }}>
-                    <Chip label={provider.label} size="small" sx={{ bgcolor: provider.color, color: 'white' }} />
-                    <Chip
-                      size="small"
-                      icon={<GridOn sx={{ fontSize: 14 }} />}
-                      label={
-                        calibrated
-                          ? t('models.matrices').replace('{count}', String(model.calibrations.length))
-                          : t('models.no_matrix')
-                      }
-                      sx={{
-                        bgcolor: calibrated ? '#dcfce7' : '#f1f5f9',
-                        color: calibrated ? '#166534' : '#475569',
-                        fontWeight: 600,
-                        '& .MuiChip-icon': { color: 'inherit' },
-                      }}
-                    />
-                  </Box>
-
-                  <Tooltip title={model.model_id} arrow>
-                    <Typography
-                      variant="body2"
-                      noWrap
-                      dir="ltr"
-                      sx={{ fontFamily: 'monospace', fontSize: 12, bgcolor: '#f1f5f9', borderRadius: 1, px: 1, py: 0.5, mb: 1 }}
-                    >
-                      {model.model_id}
-                    </Typography>
-                  </Tooltip>
-
-                  {model.calibrations.length > 0 && (
-                    <Box sx={{ mb: 1 }} dir="ltr">
-                      {model.calibrations.map((c) => (
-                        <Tooltip key={c.file} title={`${c.file}${c.shape ? ` (${c.shape.join(' × ')})` : ''}`} arrow>
-                          <Typography variant="body2" noWrap sx={{ fontSize: 12, color: 'text.secondary' }}>
-                            {c.direction === 'to' ? '→' : '←'} {c.model}
-                          </Typography>
-                        </Tooltip>
-                      ))}
-                    </Box>
-                  )}
-
-                  {model.notes && (
-                    <Typography variant="body2" sx={{ fontSize: 12, color: 'text.secondary', wordBreak: 'break-word' }}>
-                      {model.notes}
-                    </Typography>
-                  )}
-                </CardContent>
-
-                <Divider />
-
-                <CardActions sx={{ justifyContent: 'flex-end' }}>
-                  <IconButton size="small" onClick={() => openEdit(model)} title={t('common.edit')}>
-                    <Edit fontSize="small" />
-                  </IconButton>
-                  <IconButton size="small" color="error" onClick={() => handleDelete(model)} title={t('common.delete')}>
-                    <Delete fontSize="small" />
-                  </IconButton>
-                </CardActions>
-              </Card>
-            </Grid>
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setActiveTab(t.key)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-medium transition ${
+                active ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-gray-700 border border-gray-200 hover:bg-gray-50'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              {t.label}
+              <span className={`text-xs px-1.5 py-0.5 rounded-full ${active ? 'bg-indigo-500 text-white' : 'bg-gray-100 text-gray-600'}`}>{count}</span>
+            </button>
           );
         })}
-
-        {visible.length === 0 && (
-          <Grid size={{ xs: 12 }}>
-            <Paper sx={{ p: 4, textAlign: 'center' }}>
-              {loading ? (
-                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
-                  <CircularProgress size={18} sx={{ color: ACCENT }} />
-                  <Typography color="text.secondary">{t('models.loading')}</Typography>
-                </Box>
-              ) : (
-                <>
-                  <Typography color="text.secondary" sx={{ mb: 2 }}>
-                    {t('models.empty')}
-                  </Typography>
-                  <Button variant="outlined" startIcon={<Add />} onClick={openCreate} sx={{ borderColor: ACCENT, color: ACCENT }}>
-                    {t('models.add')}
-                  </Button>
-                </>
-              )}
-            </Paper>
-          </Grid>
-        )}
-      </Grid>
-
-      <Dialog open={dialogOpen} onClose={() => !saving && setDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>{editing ? `${t('models.dialog.edit')}: ${editing.name}` : t('models.dialog.new')}</DialogTitle>
-        <DialogContent dividers sx={{ direction: uiDirection }}>
-          {formError && (
-            <Alert severity="error" sx={{ mb: 2 }}>
-              {formError}
-            </Alert>
-          )}
-          <Grid container spacing={2}>
-            <Grid size={{ xs: 12, md: 6 }}>
-              <FormControl fullWidth size="small">
-                <InputLabel>{t('models.field.provider')}</InputLabel>
-                <Select
-                  label={t('models.field.provider')}
-                  value={form.provider}
-                  onChange={(e) => setForm({ ...form, provider: e.target.value as ModelProvider })}
-                >
-                  {MODEL_PROVIDERS.map((p) => (
-                    <MenuItem key={p.id} value={p.id}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                        <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: p.color }} />
-                        {p.label}
-                      </Box>
-                    </MenuItem>
-                  ))}
-                </Select>
-              </FormControl>
-            </Grid>
-            <Grid size={{ xs: 12, md: 6 }}>
-              <TextField
-                fullWidth
-                size="small"
-                label={t('models.field.name')}
-                value={form.name}
-                placeholder={shortName(form.model_id)}
-                helperText={t('models.name_hint')}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-              />
-            </Grid>
-            <Grid size={{ xs: 12, md: 8 }}>
-              <Autocomplete
-                freeSolo
-                options={suggestions.map((s) => s.id)}
-                inputValue={form.model_id}
-                onInputChange={(_, next) => setForm((prev) => ({ ...prev, model_id: next }))}
-                onChange={(_, next) => {
-                  const match = suggestions.find((s) => s.id === next);
-                  if (match) setForm((prev) => ({ ...prev, model_id: match.id, dimensions: String(match.dimensions) }));
-                }}
-                renderOption={(props, option) => {
-                  const { key, ...rest } = props as typeof props & { key: string };
-                  const dims = suggestions.find((s) => s.id === option)?.dimensions;
-                  return (
-                    <li key={key} {...rest}>
-                      <Box sx={{ display: 'flex', justifyContent: 'space-between', width: '100%', gap: 1 }}>
-                        <span dir="ltr">{option}</span>
-                        <Typography component="span" sx={{ fontSize: 12, color: ACCENT, fontWeight: 700 }}>{dims}D</Typography>
-                      </Box>
-                    </li>
-                  );
-                }}
-                renderInput={(params) => (
-                  <TextField
-                    {...params}
-                    size="small"
-                    label={`${t('models.field.model_id')} *`}
-                    placeholder="sentence-transformers/all-MiniLM-L6-v2"
-                    helperText={t('models.model_id_hint')}
-                    sx={{ '& input': { direction: 'ltr' } }}
-                  />
-                )}
-              />
-            </Grid>
-            <Grid size={{ xs: 12, md: 4 }}>
-              <TextField
-                fullWidth
-                size="small"
-                type="number"
-                label={`${t('models.field.dimensions')} *`}
-                value={form.dimensions}
-                placeholder="384"
-                onChange={(e) => setForm({ ...form, dimensions: e.target.value })}
-                slotProps={{ htmlInput: { min: 1 } }}
-              />
-            </Grid>
-            <Grid size={{ xs: 12 }}>
-              <TextField
-                fullWidth
-                size="small"
-                multiline
-                minRows={2}
-                label={`${t('models.field.notes')} (${t('common.optional')})`}
-                value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })}
-              />
-            </Grid>
-          </Grid>
-        </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2 }}>
-          <Button onClick={() => setDialogOpen(false)} disabled={saving}>
-            {t('common.cancel')}
-          </Button>
-          <Button
-            variant="contained"
-            onClick={handleSave}
-            disabled={saving}
-            startIcon={saving ? <CircularProgress size={14} color="inherit" /> : undefined}
-            sx={{ bgcolor: ACCENT, '&:hover': { bgcolor: '#7c3aed' } }}
+      </div>
+      {loading ? (
+        <div className="text-sm text-gray-500 py-12 text-center">Loading embedding models...</div>
+      ) : filtered.length === 0 ? (
+        <div className="bg-white border border-dashed border-gray-300 rounded-xl p-10 text-center space-y-3">
+          <p id="empty-models" className="text-gray-700 font-medium">No models in this category yet.</p>
+          <button
+            type="button"
+            onClick={() => openAddWizard(activeTab === 'all' ? 'local' : activeTab)}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700"
           >
-            {t('common.save')}
-          </Button>
-        </DialogActions>
-      </Dialog>
-
-      <Snackbar
-        open={Boolean(feedback)}
-        autoHideDuration={5000}
-        onClose={() => setFeedback(null)}
-        anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
-      >
-        <Alert severity={feedback?.severity || 'info'} onClose={() => setFeedback(null)} variant="filled" sx={{ maxWidth: 600 }}>
-          {feedback?.message}
-        </Alert>
-      </Snackbar>
-    </Box>
+            <Plus className="w-4 h-4" /> Configure Model
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {filtered.map((m) => {
+            const cat = categoryOfModel(m);
+            const verified = m.is_verified !== false;
+            return (
+              <div key={m.id} className="bg-white border border-gray-200 rounded-xl p-5 shadow-2xs flex flex-col justify-between space-y-4">
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h3 className="text-base font-semibold text-gray-900">{m.name}</h3>
+                      <p className="text-xs font-mono text-gray-500 break-all">{m.model_id}</p>
+                    </div>
+                    {verified ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                        <CheckCircle2 className="w-3.5 h-3.5" /> Verified
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                        <XCircle className="w-3.5 h-3.5" /> Unverified
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <span className="px-2 py-0.5 rounded text-xs font-medium bg-indigo-50 text-indigo-700">{m.dimensions}D</span>
+                    <span className="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700">
+                      {cat === 'local' ? 'Built-in Local' : cat === 'cloud' ? 'Cloud BYOK' : 'Custom Endpoint'}
+                    </span>
+                    {m.has_api_key && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs bg-slate-100 text-slate-700 font-mono">
+                        <Key className="w-3 h-3" /> {m.api_key_masked}
+                      </span>
+                    )}
+                  </div>
+                  {m.base_url && <p className="text-xs text-gray-500 font-mono truncate">Endpoint: {m.base_url}</p>}
+                  {!verified && m.validation_error && (
+                    <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                      {m.validation_error} (Hidden from workflows until verified)
+                    </p>
+                  )}
+                </div>
+                <div className="flex items-center justify-between pt-3 border-t border-gray-100 gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={verifyingId === m.id}
+                      onClick={() => verifyCard(m)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-300 text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    >
+                      {verifyingId === m.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5 text-indigo-600" />}
+                      Test Connection
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openEditWizard(m)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" /> Configure
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => deleteModel(m)}
+                    className="p-1.5 rounded-lg text-gray-400 hover:text-red-600 hover:bg-red-50"
+                    title="Delete model"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      <EmbeddingModelModal
+        open={wizardOpen}
+        initialProvider={wizardCat === 'cloud' ? 'openai' : wizardCat === 'custom' ? 'custom' : 'huggingface'}
+        editingModel={editingModel}
+        onClose={() => setWizardOpen(false)}
+        onSaved={async (msg) => {
+          setWizardOpen(false);
+          setToast({ type: 'ok', text: msg });
+          await load();
+        }}
+      />
+    </div>
   );
 }

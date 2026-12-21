@@ -19,16 +19,15 @@ from typing import Any, List, Optional
 import httpx
 import numpy as np
 
-OPENAI_EMBED_URL = "https://openai.com"
+OPENAI_EMBED_URL = "https://api.openai.com/v1/embeddings"
 HF_INFERENCE_URL = "https://huggingface.co{model_id}/pipeline/feature-extraction"
+COHERE_EMBED_URL = "https://api.cohere.com/v1/embed"
 _MAX_CACHED_MODELS = int(os.getenv("EMBEDDING_CACHE_MAX_MODELS", "2"))
 _model_cache: "OrderedDict[str, Any]" = OrderedDict()
 
 _FASTEMBED_ALIASES = {
-    "sentence-transformers/all-minilm-l6-v2": "BAAI/bge-small-en-v1.5",
-    "all-minilm-l6-v2": "BAAI/bge-small-en-v1.5",
-    "sentence-transformers/all-mpnet-base-v2": "BAAI/bge-base-en-v1.5",
-    "all-mpnet-base-v2": "BAAI/bge-base-en-v1.5",
+    "all-minilm-l6-v2": "sentence-transformers/all-MiniLM-L6-v2",
+    "sentence-transformers/all-minilm-l6-v2": "sentence-transformers/all-MiniLM-L6-v2",
 }
 
 
@@ -70,14 +69,16 @@ def _cache_put(key: str, model: Any) -> Any:
     return model
 
 
-def _embed_openai_sync(model_id: str, texts: List[str], api_key: str) -> np.ndarray:
+def _embed_openai_sync(model_id: str, texts: List[str], api_key: str, base_url: Optional[str] = None) -> np.ndarray:
     clean_model = model_id.split("/", 1)[-1] if model_id.startswith("openai/") else model_id
+    endpoint = f"{base_url.rstrip('/')}/embeddings" if base_url and base_url.strip() else OPENAI_EMBED_URL
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     vectors: List[List[float]] = []
     with httpx.Client(timeout=60.0) as client:
         for start in range(0, len(texts), 128):
             batch = texts[start : start + 128]
             resp = client.post(
-                OPENAI_EMBED_URL,
+                endpoint,
                 headers={"Authorization": f"Bearer {api_key}"},
                 json={"model": clean_model, "input": batch},
             )
@@ -108,10 +109,37 @@ def _embed_hf_api_sync(model_id: str, texts: List[str], token: str) -> np.ndarra
     return l2_norm(np.asarray(vectors, dtype=np.float32))
 
 
+def _embed_cohere_sync(model_id: str, texts: List[str], api_key: str) -> np.ndarray:
+    clean_model = model_id.split("/", 1)[-1] if model_id.lower().startswith("cohere/") else model_id
+    vectors: List[List[float]] = []
+    with httpx.Client(timeout=60.0) as client:
+        for start in range(0, len(texts), 96):
+            batch = texts[start : start + 96]
+            resp = client.post(
+                COHERE_EMBED_URL,
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={
+                    "model": clean_model,
+                    "texts": batch,
+                    "input_type": "search_document",
+                    "embedding_types": ["float"],
+                },
+            )
+            resp.raise_for_status()
+            vectors.extend(resp.json()["embeddings"]["float"])
+    return l2_norm(np.asarray(vectors, dtype=np.float32))
+
+
+_LAST_FASTEMBED_ERROR: Optional[str] = None
+
+
 def _embed_fastembed_sync(model_id: str, texts: List[str]) -> Optional[np.ndarray]:
+    global _LAST_FASTEMBED_ERROR
+    _LAST_FASTEMBED_ERROR = None
     try:
         from fastembed import TextEmbedding  # type: ignore
-    except ImportError:
+    except ImportError as exc:
+        _LAST_FASTEMBED_ERROR = f"ImportError: {exc}"
         return None
     target_model = _FASTEMBED_ALIASES.get(model_id.lower(), model_id)
     cache_key = f"fe:{target_model}"
@@ -119,11 +147,9 @@ def _embed_fastembed_sync(model_id: str, texts: List[str]) -> Optional[np.ndarra
     if embedder is None:
         try:
             embedder = _cache_put(cache_key, TextEmbedding(model_name=target_model))
-        except Exception:
-            fallback_fe = "BAAI/bge-small-en-v1.5"
-            embedder = _cache_get(f"fe:{fallback_fe}") or _cache_put(
-                f"fe:{fallback_fe}", TextEmbedding(model_name=fallback_fe)
-            )
+        except Exception as exc:
+            _LAST_FASTEMBED_ERROR = f"{type(exc).__name__}: {exc}"
+            return None
     vecs = list(embedder.embed(texts, batch_size=32))
     return l2_norm(np.asarray(vecs, dtype=np.float32))
 
@@ -150,17 +176,39 @@ def embed_texts_sync(
     texts: List[str],
     dimensions: Optional[int] = None,
     batch_size: int = 64,
+    api_key: Optional[str] = None,
+    base_url: Optional[str] = None,
+    provider: Optional[str] = None,
 ) -> np.ndarray:
     if not texts:
         return np.zeros((0, int(dimensions or 384)), dtype=np.float32)
 
     mid = (model_id or "").strip()
-    openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+    low_mid = mid.lower()
+    prov = (provider or "").strip().lower()
+    eff_key = (api_key or "").strip()
+    eff_url = (base_url or "").strip() or None
+    openai_key = eff_key if prov == "openai" else (eff_key or os.getenv("OPENAI_API_KEY", "").strip())
+    cohere_key = eff_key if prov == "cohere" else (eff_key or os.getenv("COHERE_API_KEY", "").strip())
     hf_token = (os.getenv("HF_API_TOKEN") or os.getenv("HUGGINGFACEHUB_API_TOKEN") or "").strip()
 
-    # 1. Explicit OpenAI model or OpenAI default
-    if openai_key and (mid.startswith("text-embedding-") or mid.startswith("openai/")):
-        return _embed_openai_sync(mid, texts, openai_key)
+    # 0. Explicit Custom OpenAI-compatible endpoint
+    if prov == "custom" or eff_url:
+        if not eff_url:
+            raise ValueError("Base URL is required for Custom OpenAI-compatible endpoints.")
+        return _embed_openai_sync(mid, texts, eff_key, base_url=eff_url)
+
+    # 1. Explicit OpenAI provider or model
+    if prov == "openai" or low_mid.startswith("text-embedding-") or low_mid.startswith("openai/"):
+        if not openai_key:
+            raise ValueError("OpenAI API key is required.")
+        return _embed_openai_sync(mid, texts, openai_key, base_url=eff_url)
+
+    # 1b. Explicit Cohere provider or model
+    if prov == "cohere" or low_mid.startswith("embed-") or low_mid.startswith("cohere/"):
+        if not cohere_key:
+            raise ValueError("Cohere API key is required.")
+        return _embed_cohere_sync(mid, texts, cohere_key)
 
     # 2. Remote Hugging Face Inference API (zero local model RAM)
     if hf_token and mid and not mid.startswith("text-embedding-"):
@@ -174,10 +222,6 @@ def embed_texts_sync(
     if fe_vecs is not None:
         return fe_vecs
 
-    # 4. OpenAI fallback if key is configured
-    if openai_key:
-        return _embed_openai_sync("text-embedding-3-small", texts, openai_key)
-
     # 5. Optional SentenceTransformers only if installed locally on a dev machine
     try:
         from sentence_transformers import SentenceTransformer  # type: ignore
@@ -190,10 +234,19 @@ def embed_texts_sync(
         pass
 
     # 6. Zero-dependency deterministic NumPy projection fallback for 1-2GB cloud instances
-    if os.getenv("EMBEDDING_ALLOW_HASH_FALLBACK", "true").lower() == "true":
+    _allow_hash = os.getenv("EMBEDDING_ALLOW_HASH_FALLBACK")
+    if _allow_hash is None:
+        _env_file = os.path.join(os.path.dirname(__file__), "..", ".env")
+        if os.path.exists(_env_file):
+            with open(_env_file, encoding="utf-8") as _ef:
+                for _line in _ef:
+                    if _line.strip().startswith("EMBEDDING_ALLOW_HASH_FALLBACK="):
+                        _allow_hash = _line.split("=", 1)[1].strip()
+                        break
+    if (_allow_hash or "true").lower() == "true":
         return _embed_hash_fallback(texts, dimensions=int(dimensions or 384))
 
     raise RuntimeError(
-        f"No lightweight embedding runtime available for '{mid}'. "
-        "Install `fastembed` or set `OPENAI_API_KEY` / `HF_API_TOKEN`."
+        f"No lightweight embedding runtime available for '{mid}' (fastembed={_LAST_FASTEMBED_ERROR}). "
+        "Install `fastembed` / `sentence-transformers` or set the provider key (`OPENAI_API_KEY`, `COHERE_API_KEY`, `HF_API_TOKEN`)."
     )

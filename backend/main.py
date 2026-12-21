@@ -4,6 +4,7 @@ LoadAI - Flow builder API (state flows + workflow components)
 Run:  uvicorn main:app --reload --port 8000
 Docs: http://localhost:8000/docs
 """
+import asyncio
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from config import APP_CONFIG
 from database import init_pool, close_pool, get_connection
+from scheduler import scheduler_loop
 
 from routes.flows import router as flows_router
 from routes.templates import router as templates_router
@@ -33,7 +35,7 @@ STARTUP_SQL_FILES = (
     "004_connectors_schema.sql",
     "005_connectors_more_categories.sql",
     "006_embedding_models_schema.sql",
-    "007_multitenant_schema.sql", "008_custom_roles_schema.sql",
+    "007_multitenant_schema.sql", "008_custom_roles_schema.sql", "009_scheduled_tasks_schema.sql",
 )
 
 
@@ -51,8 +53,17 @@ async def apply_startup_schema() -> None:
 async def lifespan(app: FastAPI):
     await init_pool()
     await apply_startup_schema()
-    yield
-    await close_pool()
+    stop_event = asyncio.Event()
+    sched_task = asyncio.create_task(scheduler_loop(stop_event, poll_seconds=5))
+    try:
+        yield
+    finally:
+        stop_event.set()
+        try:
+            await sched_task
+        except Exception:
+            pass
+        await close_pool()
 
 
 app = FastAPI(

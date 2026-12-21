@@ -155,7 +155,13 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
                     model_label = req.model_id
 
         from vector_pipeline.embeddings import embed_texts_sync, cosine_sim_scores
-        q_emb = await asyncio.to_thread(embed_texts_sync, model_path, [query])
+        from vector_pipeline.embedding_models import load_model
+        _mrec = await load_model(req.model_id)
+        _mkey = (_mrec or {}).get("api_key")
+        _murl = (_mrec or {}).get("base_url")
+        _mprov = (_mrec or {}).get("provider")
+        _mdims = (_mrec or {}).get("dimensions")
+        q_emb = await asyncio.to_thread(embed_texts_sync, model_path, [query], _mdims, 64, _mkey, _murl, _mprov)
         q_emb = q_emb[0]
 
         if req.mode == "vectordb" and req.connector_id:
@@ -315,7 +321,7 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
         if not corpus_texts:
             return {"model": model_label, "source": frow["name"], "matches": []}
 
-        c_emb = await asyncio.to_thread(embed_texts_sync, model_path, corpus_texts)
+        c_emb = await asyncio.to_thread(embed_texts_sync, model_path, corpus_texts, _mdims, 64, _mkey, _murl, _mprov)
         score_list = cosine_sim_scores(q_emb, c_emb)
         ranked_all = sorted(enumerate(score_list), key=lambda x: x[1], reverse=True)
         matches = []

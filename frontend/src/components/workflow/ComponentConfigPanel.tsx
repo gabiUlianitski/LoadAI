@@ -24,7 +24,7 @@ import {
   CircularProgress,
   Divider,
 } from '@mui/material';
-import { Close as CloseIcon, Save as SaveIcon, Refresh, Delete } from '@mui/icons-material';
+import { Close as CloseIcon, Check as CheckIcon, Refresh, Delete, Language as LanguageIcon, Search } from '@mui/icons-material';
 import { ComponentConfig, ConfigField } from './types';
 import { getComponent } from './index';
 import { StartScheduleTab } from './StartScheduleTab';
@@ -81,6 +81,37 @@ const selectMenuProps = {
   },
 };
 
+const FirecrawlLogo = ({ size = 22 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ display: 'block', flexShrink: 0 }}>
+    <path d="M12.5 2.2C12.5 2.2 17.8 6.4 17.8 12.1C17.8 15.6 15.3 18.4 12 18.4C8.7 18.4 6.2 15.6 6.2 12.1C6.2 10.2 7.1 8.3 8.1 7.1C8.1 7.1 8.2 9.2 9.6 9.6C9.1 7.1 10.6 4.1 12.5 2.2Z" fill="#FB923C" stroke="#FFF7ED" strokeWidth="1.3" strokeLinejoin="round"/>
+    <path d="M12.1 10.4C12.1 10.4 14.3 12.2 14.3 14.4C14.3 15.8 13.2 16.9 11.9 16.9C10.6 16.9 9.6 15.8 9.6 14.4C9.6 13.4 10.3 12.2 12.1 10.4Z" fill="#FEF08A"/>
+    <path d="M4.2 13.5H6.3M17.7 13.5H19.8M5.2 17.5L7.1 16.3M18.8 17.5L16.9 16.3M7.5 20.6L9.1 18.4M16.5 20.6L14.9 18.4" stroke="#FDBA74" strokeWidth="1.5" strokeLinecap="round"/>
+  </svg>
+);
+
+const ChromeExtLogo = ({ size = 22 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ display: 'block', flexShrink: 0 }}>
+    <path d="M13 3a2 2 0 0 1 2 2v1h3a2 2 0 0 1 2 2v3h-1a2 2 0 0 0 0 4h1v3a2 2 0 0 1-2 2h-3v-1a2 2 0 0 0-4 0v1H8a2 2 0 0 1-2-2v-3h1a2 2 0 0 0 0-4H6V8a2 2 0 0 1 2-2h3V5a2 2 0 0 1 2-2Z" fill="#38BDF8" fillOpacity="0.25" stroke="#BAE6FD" strokeWidth="1.5" strokeLinejoin="round"/>
+    <circle cx="13" cy="12" r="2.2" fill="#E0F2FE"/>
+  </svg>
+);
+
+const WebAgentLogo = ({ size = 22 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ display: 'block', flexShrink: 0 }}>
+    <rect x="4" y="6" width="16" height="12" rx="3.5" fill="#34D399" fillOpacity="0.25" stroke="#A7F3D0" strokeWidth="1.5"/>
+    <path d="M12 3v3M9 12h.01M15 12h.01" stroke="#ECFDF5" strokeWidth="1.8" strokeLinecap="round"/>
+    <path d="M9.5 15c.8.7 4.2.7 5 0" stroke="#6EE7B7" strokeWidth="1.4" strokeLinecap="round"/>
+  </svg>
+);
+
+const SearchApiLogo = ({ size = 22 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" style={{ display: 'block', flexShrink: 0 }}>
+    <circle cx="10.5" cy="10.5" r="5.8" fill="#818CF8" fillOpacity="0.28" stroke="#E0E7FF" strokeWidth="1.6"/>
+    <path d="M15 15l4.8 4.8" stroke="#C7D2FE" strokeWidth="1.8" strokeLinecap="round"/>
+    <path d="M10.5 7.8v5.4M7.8 10.5h5.4" stroke="#FDE047" strokeWidth="1.3" strokeLinecap="round"/>
+  </svg>
+);
+
 export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
   componentType,
   initialConfig = {},
@@ -93,6 +124,64 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
   const [loadingApis, setLoadingApis] = useState(false);
   const [apiFields, setApiFields] = useState<string[]>([]);
   const [loadingFields, setLoadingFields] = useState(false);
+  const [sampling, setSampling] = useState(false);
+  const [sampleResult, setSampleResult] = useState<{ ok: boolean; message: string; fields: string[]; preview?: Record<string, any> } | null>(null);
+
+  const isSampleSupported = componentType === 'firecrawl' || componentType === 'searchapi';
+
+  const handleFetchSample = async () => {
+    setSampling(true);
+    setSampleResult(null);
+    try {
+      const sampleCfg = { ...config };
+      if (componentType === 'firecrawl' && !String(sampleCfg.url || '').trim()) {
+        sampleCfg.url = 'https://example.com';
+      }
+      if (componentType === 'searchapi' && !String(sampleCfg.query || '').trim()) {
+        sampleCfg.query = 'PostgreSQL vector database';
+      }
+      const res = await fetch(`${API_BASE_URL}/workflow-components/${componentType}/execute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ component_type: componentType, inputs: {}, config: sampleCfg }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setSampleResult({ ok: false, message: json.error || json.detail || 'Sample fetch failed.', fields: [] });
+        return;
+      }
+      const data = json.data || {};
+      const recordObj = (Array.isArray(data.records) && data.records.length > 0 && typeof data.records[0] === 'object')
+        ? { ...data, ...data.records[0] }
+        : data;
+      const detectedKeys = Object.keys(recordObj).filter((k) => k !== 'records');
+      const parsedFields = detectedKeys.map((k) => {
+        const val = recordObj[k];
+        const t = Array.isArray(val) ? 'array' : val !== null && typeof val === 'object' ? 'object' : typeof val;
+        return {
+          name: k,
+          type: t,
+          sample: val !== null && val !== undefined ? String(typeof val === 'object' ? JSON.stringify(val) : val).slice(0, 80) : '',
+        };
+      });
+      setConfig((prev) => ({
+        ...prev,
+        output_fields: detectedKeys,
+        parsed_fields: parsedFields,
+        selected_fields: detectedKeys,
+      }));
+      setSampleResult({
+        ok: true,
+        message: `Detected ${detectedKeys.length} output fields (${data.provider || componentType})`,
+        fields: detectedKeys,
+        preview: recordObj,
+      });
+    } catch (err: any) {
+      setSampleResult({ ok: false, message: err?.message || 'Network error while fetching sample.', fields: [] });
+    } finally {
+      setSampling(false);
+    }
+  };
   
   const componentSchema = getComponent(componentType);
   
@@ -582,7 +671,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
               boxShadow: '0 4px 12px rgba(99, 102, 241, 0.3)',
             }}
           >
-            {componentSchema.icon}
+            {componentType === 'firecrawl' ? <FirecrawlLogo size={22} /> : componentType === 'chrome-ext' ? <ChromeExtLogo size={22} /> : componentType === 'web-agent' ? <WebAgentLogo size={22} /> : componentType === 'searchapi' ? <SearchApiLogo size={22} /> : componentSchema.icon}
           </Box>
           <Box>
             <Typography sx={{ fontSize: 18, fontWeight: 600, color: '#ffffff' }}>
@@ -652,6 +741,29 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
         ))}
       </Box>
       
+      {isSampleSupported && (sampleResult || (Array.isArray(config.output_fields) && config.output_fields.length > 0)) && (
+        <Box sx={{ px: 3, py: 1.5, bgcolor: '#19192b', borderTop: '1px solid #2e2e4a' }}>
+          {sampleResult && (
+            <Alert severity={sampleResult.ok ? 'success' : 'error'} sx={{ mb: sampleResult.fields.length ? 1 : 0, py: 0.25 }}>
+              {sampleResult.message}
+            </Alert>
+          )}
+          <Typography sx={{ fontSize: 11, color: '#94a3b8', mb: 0.75, fontWeight: 600 }}>
+            Detected Output Fields ({(sampleResult?.fields || config.output_fields || []).length})
+          </Typography>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+            {(sampleResult?.fields || config.output_fields || []).map((f: string) => (
+              <Chip
+                key={f}
+                label={f}
+                size="small"
+                sx={{ bgcolor: '#2a2a4a', color: '#c4b5fd', border: '1px solid #4c1d95', fontSize: 11, height: 22 }}
+              />
+            ))}
+          </Box>
+        </Box>
+      )}
+
       {/* Footer */}
       <Box sx={{ px: 3, py: 1.5, bgcolor: '#1e1e32', borderTop: '1px solid #2e2e4a' }}>
         <Typography sx={{ fontSize: 11, color: '#94a3b8', mb: 0.75, fontWeight: 600 }}>
@@ -682,7 +794,7 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
       >
         <Button 
           variant="contained"
-          startIcon={<SaveIcon />}
+          startIcon={<CheckIcon />}
           onClick={handleSave}
           sx={{
             px: 3,
@@ -694,8 +806,27 @@ export const ComponentConfigPanel: React.FC<ComponentConfigPanelProps> = ({
             '&:hover': { background: 'linear-gradient(135deg, #5558e8, #7c4fe0)' },
           }}
         >
-          Save
+          OK
         </Button>
+        {isSampleSupported && (
+          <Button
+            variant="outlined"
+            startIcon={sampling ? <CircularProgress size={16} color="inherit" /> : <Refresh />}
+            onClick={handleFetchSample}
+            disabled={sampling}
+            sx={{
+              px: 2.5,
+              py: 1,
+              color: '#38bdf8',
+              borderColor: '#0284c7',
+              fontWeight: 600,
+              textTransform: 'none',
+              '&:hover': { borderColor: '#38bdf8', bgcolor: 'rgba(56, 189, 248, 0.1)' },
+            }}
+          >
+            {sampling ? 'Sampling...' : 'Sample'}
+          </Button>
+        )}
         <Button 
           variant="outlined" 
           onClick={onClose}

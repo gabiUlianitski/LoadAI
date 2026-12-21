@@ -86,6 +86,7 @@ class VectorTargetComponent(BaseComponent):
             if mapping.get("metadata"):
                 cfg_merged["metadata_column"] = mapping["metadata"]
             connector = {**connector, "config": cfg_merged}
+            connector.setdefault('config', {})['write_mode'] = str(config.get('write_mode') or 'append').strip().lower()
             writer = make_writer(connector, as_bool(config.get("create_if_missing"), True))
             try:
                 await writer.open(stream.dimensions)

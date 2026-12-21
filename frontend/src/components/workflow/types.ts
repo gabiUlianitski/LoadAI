@@ -28,6 +28,7 @@ export type LinkedNodeSide = 'input' | 'output';
 export type ComponentCategory = 'trigger' | 'standard' | 'ai' | 'ai_transformation' | 'scraping' | 'integrations' | 'custom' | 'vector';
 
 export interface ConfigField {
+  readOnly?: boolean;
   name: string;
   label: string;
   type: FieldType;
@@ -37,6 +38,7 @@ export interface ConfigField {
   options?: string[];
   /** For `connector` fields: which saved connectors (GET /api/connectors?category=...) to offer */
   connectorCategories?: ConnectorCategory[];
+  connectorProviders?: string[];
   /** For `linked-connector` fields: which wired node's connector to show */
   linkedNode?: LinkedNodeSide;
   /** For `model` fields: only offer models of the vector size of this node's own connector (`self`) or a wired node's */
@@ -67,6 +69,7 @@ export interface ComponentConfig {
   icon: string;
   tabs?: ConfigTab[];
   fields: ConfigField[];
+  outputFields?: { name: string; type: string; description?: string }[];
 }
 
 

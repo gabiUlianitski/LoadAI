@@ -43,6 +43,7 @@ import {
 } from '@mui/icons-material';
 import { API_BASE_URL } from '../config';
 import { useLabels } from '../contexts/LabelsContext';
+import JsonStructureBuilderDialog from '../components/workflow/JsonStructureBuilderDialog';
 
 interface ApiItem {
   api_key: string;
@@ -93,15 +94,25 @@ export default function ApiBuilderPage() {
   const [loadingTest, setLoadingTest] = useState(false);
   const [testResponse, setTestResponse] = useState<string>('');
 
-  // Form state
+  const [jsonBuilderTarget, setJsonBuilderTarget] = useState<'settings_schema' | 'test_body' | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{
+    api: ApiItem;
+    loading: boolean;
+    workflows: Array<{ flow_id: number; flow_name: string; roles: string[] }>;
+    snoozeMinutes: number;
+    submitting: boolean;
+  } | null>(null);
+
+  const [existingParamsObj, setExistingParamsObj] = useState<Record<string, any>>({});
   const [formData, setFormData] = useState({
-    api_key: '',
-    display_name: '',
-    method: 'GET',
-    endpoint: '',
-    api_group: '',
-    description: '',
+    api_key: '', display_name: '', method: 'GET', endpoint: '', api_slug: '',
+    api_group: 'general', description: '', payload_schema: '',
+    auth_type: 'None', auth_header: 'X-API-Key', auth_secret: '', allowed_methods: 'POST only',
   });
+  const isWebhookForm =
+    formData.api_group === 'webhooks' ||
+    String(formData.api_key || '').startsWith('webhook_flow_') ||
+    String(formData.endpoint || '').startsWith('/custom-apis/hooks/');
 
   useEffect(() => {
     fetchApis();
@@ -129,10 +140,29 @@ export default function ApiBuilderPage() {
         ? `${API_BASE_URL}/custom-apis/${editingApi.api_key}`
         : `${API_BASE_URL}/custom-apis`;
       
+      const cleanSlug = String(formData.api_slug || '').trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+      const resolvedEp = isWebhookForm && cleanSlug ? `/custom-apis/hooks/${cleanSlug}` : formData.endpoint;
+      const mergedParams: Record<string, any> = isWebhookForm
+        ? {
+            ...existingParamsObj,
+            ...(cleanSlug ? { slug: cleanSlug } : {}),
+            auth_type: formData.auth_type || 'None',
+            auth_header: formData.auth_header || 'X-API-Key',
+            auth_secret: formData.auth_secret || '',
+            allowed_methods: formData.method === 'GET' ? 'POST and GET' : (formData.allowed_methods || 'POST only'),
+            payload_schema: formData.payload_schema.trim() || '{}',
+          }
+        : (formData.payload_schema.trim() ? { payload_schema: formData.payload_schema } : existingParamsObj);
+
       const response = await fetch(url, {
         method: editingApi ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          api_key: formData.api_key, display_name: formData.display_name,
+          method: formData.method, endpoint: resolvedEp,
+          api_group: formData.api_group, description: formData.description,
+          ...(Object.keys(mergedParams).length > 0 ? { request_params: mergedParams } : {}),
+        }),
       });
 
       if (response.ok) {
@@ -191,17 +221,55 @@ export default function ApiBuilderPage() {
   };
 
   const handleDelete = async (apiKey: string) => {
-    if (!await confirmDialog(`Delete the API "${apiKey}"?`)) return;
-    
+    const apiObj = apis.find((a) => a.api_key === apiKey) || {
+      api_key: apiKey, display_name: apiKey, method: 'POST', endpoint: '', api_group: 'general',
+    };
+    setDeleteTarget({ api: apiObj, loading: true, workflows: [], snoozeMinutes: 60, submitting: false });
     try {
-      const response = await fetch(`${API_BASE_URL}/custom-apis/${apiKey}`, {
-        method: 'DELETE',
-      });
-      if (response.ok) {
-        await fetchApis();
+      const uRes = await fetch(`${API_BASE_URL}/custom-apis/${encodeURIComponent(apiKey)}/usage`);
+      if (uRes.ok) {
+        const uData = await uRes.json();
+        setDeleteTarget((prev) => prev ? { ...prev, loading: false, workflows: uData.affected_workflows || [] } : null);
+        return;
       }
-    } catch (error) {
-      console.error('Error deleting API:', error);
+    } catch {}
+    setDeleteTarget((prev) => prev ? { ...prev, loading: false } : null);
+  };
+
+  const confirmPermanentDelete = async () => {
+    if (!deleteTarget) return;
+    const targetApi = deleteTarget.api;
+    setDeleteTarget((prev) => prev ? { ...prev, submitting: true } : null);
+    try {
+      const response = await fetch(`${API_BASE_URL}/custom-apis/${encodeURIComponent(targetApi.api_key)}`, { method: 'DELETE' });
+      if (response.ok) {
+        setDeleteTarget(null);
+        await fetchApis();
+        showToast(`Deleted "${targetApi.display_name || targetApi.api_key}"`, 'success');
+      }
+    } catch {
+      setDeleteTarget((prev) => prev ? { ...prev, submitting: false } : null);
+    }
+  };
+
+  const confirmSnoozeApi = async () => {
+    if (!deleteTarget) return;
+    const { api: targetApi, snoozeMinutes } = deleteTarget;
+    setDeleteTarget((prev) => prev ? { ...prev, submitting: true } : null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/custom-apis/${encodeURIComponent(targetApi.api_key)}/snooze`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ minutes: snoozeMinutes }),
+      });
+      if (res.ok) {
+        setDeleteTarget(null);
+        await fetchApis();
+        const label = snoozeMinutes === 60 ? '1 hour' : snoozeMinutes === 1440 ? '24 hours' : 'until resumed';
+        showToast(`Snoozed "${targetApi.display_name || targetApi.api_key}" (${label})`, 'info');
+      }
+    } catch {
+      setDeleteTarget((prev) => prev ? { ...prev, submitting: false } : null);
     }
   };
 
@@ -281,13 +349,11 @@ export default function ApiBuilderPage() {
   };
 
   const resetForm = () => {
+    setExistingParamsObj({});
     setFormData({
-      api_key: '',
-      display_name: '',
-      method: 'GET',
-      endpoint: '',
-      api_group: '',
-      description: '',
+      api_key: '', display_name: '', method: 'GET', endpoint: '', api_slug: '',
+      api_group: 'general', description: '', payload_schema: '',
+      auth_type: 'None', auth_header: 'X-API-Key', auth_secret: '', allowed_methods: 'POST only',
     });
     setEditingApi(null);
     setDialogTab(0);
@@ -298,16 +364,43 @@ export default function ApiBuilderPage() {
     setTestResponse('');
   };
 
-  const openEditDialog = (api: ApiItem) => {
+  const openEditDialog = async (api: ApiItem) => {
     setEditingApi(api);
+    setExistingParamsObj({});
+    const ep0 = api.endpoint || '';
+    const slug0 = ep0.startsWith('/custom-apis/hooks/') ? ep0.replace('/custom-apis/hooks/', '') : '';
     setFormData({
-      api_key: api.api_key,
-      display_name: api.display_name,
-      method: api.method,
-      endpoint: api.endpoint || '',
-      api_group: api.api_group || '',
-      description: api.description || '',
+      api_key: api.api_key, display_name: api.display_name, method: api.method,
+      endpoint: ep0, api_slug: slug0, api_group: api.api_group || 'general',
+      description: api.description || '', payload_schema: '',
+      auth_type: 'None', auth_header: 'X-API-Key', auth_secret: '',
+      allowed_methods: api.method === 'GET' ? 'POST and GET' : 'POST only',
     });
+    try {
+      const r = await fetch(`${API_BASE_URL}/custom-apis/${encodeURIComponent(api.api_key)}`);
+      if (r.ok) {
+        const detail = await r.json();
+        let pObj: any = detail.request_params || {};
+        while (typeof pObj === 'string') { try { pObj = JSON.parse(pObj); } catch { break; } }
+        if (pObj && typeof pObj === 'object') setExistingParamsObj(pObj);
+        const detEp = detail.endpoint || ep0;
+        const detSlug = pObj.slug || (detEp.startsWith('/custom-apis/hooks/') ? detEp.replace('/custom-apis/hooks/', '') : slug0);
+        let schemaVal = '';
+        if (typeof pObj.payload_schema === 'string') {
+          schemaVal = pObj.payload_schema;
+        } else if (pObj && typeof pObj === 'object') {
+          const clean = { ...pObj };
+          for (const k of ['flow_id', 'slug', 'auth_type', 'auth_header', 'auth_secret', 'allowed_methods']) delete clean[k];
+          if (Object.keys(clean).length > 0) schemaVal = JSON.stringify(clean, null, 2);
+        }
+        setFormData((prev) => ({
+          ...prev, endpoint: detEp, api_slug: detSlug, payload_schema: schemaVal,
+          auth_type: pObj.auth_type || 'None', auth_header: pObj.auth_header || 'X-API-Key',
+          auth_secret: pObj.auth_secret || '',
+          allowed_methods: pObj.allowed_methods || (detail.method === 'GET' ? 'POST and GET' : 'POST only'),
+        }));
+      }
+    } catch {}
     setDialogTab(0);
     setSourceCode('');
     setGeneratedRequest(null);
@@ -493,31 +586,125 @@ export default function ApiBuilderPage() {
                   </Select>
                 </FormControl>
               </Grid>
-              <Grid size={{ xs: 12, md: 8 }}>
-                <TextField
-                  fullWidth
-                  label="Endpoint"
-                  value={formData.endpoint}
-                  onChange={(e) => setFormData({ ...formData, endpoint: e.target.value })}
-                  placeholder="/api/example"
-                />
-              </Grid>
+              {isWebhookForm ? (
+                <>
+                  <Grid size={{ xs: 12, md: 4 }}>
+                    <TextField
+                      fullWidth label="API Endpoint Slug" value={formData.api_slug}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const clean = raw.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+                        setFormData({ ...formData, api_slug: raw, endpoint: clean ? `/custom-apis/hooks/${clean}` : '/custom-apis/hooks/' });
+                      }}
+                      placeholder="FirstTest" helperText="Suffix under /custom-apis/hooks/<slug>"
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, md: 4 }}>
+                    <TextField fullWidth label="Endpoint Path" value={formData.endpoint} InputProps={{ readOnly: true }} sx={{ '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: 13 } }} />
+                  </Grid>
+                  <Grid size={{ xs: 12 }}>
+                    <TextField
+                      fullWidth label="Webhook Endpoint URL" value={`${API_BASE_URL}${formData.endpoint || ''}`}
+                      InputProps={{
+                        readOnly: true,
+                        endAdornment: (
+                          <IconButton size="small" title="Copy Webhook URL" onClick={() => { navigator.clipboard.writeText(`${API_BASE_URL}${formData.endpoint || ''}`); showToast('Webhook URL copied to clipboard'); }}>
+                            <ContentCopy fontSize="small" />
+                          </IconButton>
+                        ),
+                      }}
+                      sx={{ '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: 13, fontWeight: 600 } }}
+                    />
+                  </Grid>
+                  <Grid size={{ xs: 12, md: 4 }}>
+                    <FormControl fullWidth>
+                      <InputLabel>Authentication</InputLabel>
+                      <Select value={formData.auth_type || 'None'} label="Authentication" onChange={(e) => setFormData({ ...formData, auth_type: String(e.target.value) })}>
+                        <MenuItem value="None">None</MenuItem>
+                        <MenuItem value="API Key (Header)">API Key (Header)</MenuItem>
+                        <MenuItem value="Bearer Token">Bearer Token</MenuItem>
+                      </Select>
+                    </FormControl>
+                  </Grid>
+                  {formData.auth_type === 'API Key (Header)' && (
+                    <Grid size={{ xs: 12, md: 4 }}>
+                      <TextField fullWidth label="Auth Header" value={formData.auth_header} onChange={(e) => setFormData({ ...formData, auth_header: e.target.value })} placeholder="X-API-Key" />
+                    </Grid>
+                  )}
+                  {formData.auth_type !== 'None' && (
+                    <Grid size={{ xs: 12, md: 4 }}>
+                      <TextField fullWidth label="Auth Secret / Token" value={formData.auth_secret} onChange={(e) => setFormData({ ...formData, auth_secret: e.target.value })} />
+                    </Grid>
+                  )}
+                </>
+              ) : (
+                <Grid size={{ xs: 12, md: 8 }}>
+                  <TextField fullWidth label="Endpoint" value={formData.endpoint} onChange={(e) => setFormData({ ...formData, endpoint: e.target.value })} placeholder="/api/example" />
+                </Grid>
+              )}
               <Grid size={{ xs: 12, md: 6 }}>
-                <TextField
-                  fullWidth
-                  label="Group"
-                  value={formData.api_group}
-                  onChange={(e) => setFormData({ ...formData, api_group: e.target.value })}
-                />
+                <FormControl fullWidth>
+                  <InputLabel>Group</InputLabel>
+                  <Select
+                    value={formData.api_group || 'general'}
+                    label="Group"
+                    onChange={async (e) => {
+                      const val = String(e.target.value);
+                      if (val === '__new_group__') {
+                        const created = await promptDialog('Enter new API group name:', '');
+                        if (created && created.trim()) {
+                          const clean = created.trim();
+                          if (!groups.includes(clean)) setGroups([...groups, clean]);
+                          setFormData({ ...formData, api_group: clean });
+                        }
+                        return;
+                      }
+                      setFormData({ ...formData, api_group: val });
+                    }}
+                  >
+                    {Array.from(new Set(['general', 'webhooks', 'flows', 'templates', 'custom', ...groups, ...(formData.api_group ? [formData.api_group] : [])])).map((g) => (
+                      <MenuItem key={g} value={g}>{g}</MenuItem>
+                    ))}
+                    <Divider />
+                    <MenuItem value="__new_group__"><em>+ Add new group...</em></MenuItem>
+                  </Select>
+                </FormControl>
               </Grid>
               <Grid size={{ xs: 12 }}>
                 <TextField
                   fullWidth
                   multiline
-                  rows={3}
+                  rows={2}
                   label="Description"
                   value={formData.description}
                   onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                />
+              </Grid>
+              <Grid size={{ xs: 12 }}>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.75 }}>
+                  <Typography variant="subtitle2" color="text.secondary">
+                    Payload / Request Schema (JSON)
+                  </Typography>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    onClick={() => setJsonBuilderTarget('settings_schema')}
+                    sx={{ textTransform: 'none', fontFamily: 'monospace', fontWeight: 600, fontSize: 12 }}
+                  >
+                    fx JSON Structure Builder
+                  </Button>
+                </Box>
+                <TextField
+                  fullWidth
+                  multiline
+                  rows={4}
+                  placeholder='{
+  "order_id": "string",
+  "amount": "number"
+}'
+                  value={formData.payload_schema}
+                  onChange={(e) => setFormData({ ...formData, payload_schema: e.target.value })}
+                  sx={{ '& .MuiInputBase-input': { fontFamily: 'Consolas, Monaco, monospace', fontSize: 13 } }}
                 />
               </Grid>
               </Grid>
@@ -615,9 +802,19 @@ export default function ApiBuilderPage() {
               {/* Request Body (for POST/PUT/PATCH) */}
               {editingApi && ['POST', 'PUT', 'PATCH'].includes(editingApi.method) && (
                 <Box>
-                  <Typography variant="subtitle2" gutterBottom>
-                    Request Body (JSON):
-                  </Typography>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 0.75 }}>
+                    <Typography variant="subtitle2">
+                      Request Body (JSON):
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => setJsonBuilderTarget('test_body')}
+                      sx={{ textTransform: 'none', fontFamily: 'monospace', fontWeight: 600, fontSize: 12 }}
+                    >
+                      fx JSON Structure Builder
+                    </Button>
+                  </Box>
                             <TextField
                               fullWidth
                     multiline
@@ -719,6 +916,180 @@ export default function ApiBuilderPage() {
           )}
         </DialogActions>
       </Dialog>
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => !deleteTarget?.submitting && setDeleteTarget(null)}
+        maxWidth="sm"
+        fullWidth
+        PaperProps={{
+          sx: {
+            bgcolor: '#ffffff',
+            color: '#0f172a',
+            borderRadius: 3,
+            border: '1px solid #e2e8f0',
+            boxShadow: '0 20px 50px rgba(15, 23, 42, 0.18)',
+          },
+        }}
+      >
+        {deleteTarget && (
+          <>
+            <DialogTitle sx={{ pb: 1.75, borderBottom: '1px solid #e2e8f0' }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                <Box>
+                  <Typography sx={{ fontSize: 17, fontWeight: 700, color: '#0f172a' }}>
+                    Remove or Snooze Endpoint
+                  </Typography>
+                  <Typography sx={{ fontSize: 12.5, color: '#64748b', mt: 0.25 }}>
+                    Review dependent workflows before taking action
+                  </Typography>
+                </Box>
+                <Chip
+                  label={deleteTarget.api.method}
+                  size="small"
+                  color={deleteTarget.api.method === 'GET' ? 'success' : deleteTarget.api.method === 'POST' ? 'primary' : 'warning'}
+                  sx={{ fontWeight: 700, fontSize: 11 }}
+                />
+              </Box>
+              <Box sx={{ mt: 1.5, p: 1.4, borderRadius: 2, bgcolor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <Typography sx={{ fontSize: 14, fontWeight: 700, color: '#0f172a' }}>
+                  {deleteTarget.api.display_name || deleteTarget.api.api_key}
+                </Typography>
+                <Typography sx={{ fontSize: 12, fontFamily: 'monospace', color: '#2563eb', mt: 0.25 }}>
+                  {deleteTarget.api.endpoint || deleteTarget.api.api_key}
+                </Typography>
+              </Box>
+            </DialogTitle>
+
+            <DialogContent sx={{ pt: 2.25 }}>
+              {deleteTarget.loading ? (
+                <Box sx={{ py: 3, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1.5 }}>
+                  <CircularProgress size={20} />
+                  <Typography sx={{ fontSize: 13, color: '#64748b' }}>Scanning workflows for dependencies...</Typography>
+                </Box>
+              ) : deleteTarget.workflows.length > 0 ? (
+                <Box sx={{ mb: 2.25 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                    <Typography sx={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5, color: '#b45309' }}>
+                      Affected Workflows ({deleteTarget.workflows.length})
+                    </Typography>
+                    <Typography sx={{ fontSize: 11.5, color: '#64748b' }}>
+                      Will stop triggering if deleted
+                    </Typography>
+                  </Box>
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, maxHeight: 200, overflowY: 'auto' }}>
+                    {deleteTarget.workflows.map((wf) => (
+                      <Box
+                        key={wf.flow_id}
+                        sx={{
+                          p: 1.25, borderRadius: 2, bgcolor: '#fffbeb',
+                          border: '1px solid #fde68a',
+                          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5,
+                        }}
+                      >
+                        <Box sx={{ minWidth: 0 }}>
+                          <Typography sx={{ fontSize: 13.5, fontWeight: 700, color: '#0f172a' }} noWrap>
+                            {wf.flow_name}
+                          </Typography>
+                          <Typography sx={{ fontSize: 11.5, color: '#64748b' }}>
+                            Workflow ID #{wf.flow_id}
+                          </Typography>
+                        </Box>
+                        <Box sx={{ display: 'flex', gap: 0.5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          {wf.roles.map((role) => (
+                            <Chip
+                              key={role}
+                              label={role}
+                              size="small"
+                              sx={{ height: 22, fontSize: 11, fontWeight: 600, bgcolor: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d' }}
+                            />
+                          ))}
+                        </Box>
+                      </Box>
+                    ))}
+                  </Box>
+                </Box>
+              ) : (
+                <Box sx={{ p: 1.5, mb: 2, borderRadius: 2, bgcolor: '#ecfdf5', border: '1px solid #a7f3d0' }}>
+                  <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#065f46' }}>
+                    No active workflows depend on this endpoint. Safe to delete.
+                  </Typography>
+                </Box>
+              )}
+
+              <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1.5, flexWrap: 'wrap' }}>
+                  <Box>
+                    <Typography sx={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
+                      Prefer a safe pause? Snooze instead
+                    </Typography>
+                    <Typography sx={{ fontSize: 11.5, color: '#64748b' }}>
+                      Keeps workflow links intact while temporarily disabling incoming calls
+                    </Typography>
+                  </Box>
+                  <FormControl size="small" sx={{ minWidth: 150 }}>
+                    <Select
+                      value={deleteTarget.snoozeMinutes}
+                      onChange={(e) => setDeleteTarget((prev) => prev ? { ...prev, snoozeMinutes: Number(e.target.value) } : null)}
+                      sx={{ bgcolor: '#ffffff', color: '#0f172a', fontSize: 12.5, borderRadius: 1.5 }}
+                    >
+                      <MenuItem value={60}>Snooze 1 Hour</MenuItem>
+                      <MenuItem value={1440}>Snooze 24 Hours</MenuItem>
+                      <MenuItem value={0}>Pause Indefinitely</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Box>
+              </Box>
+            </DialogContent>
+
+            <DialogActions sx={{ px: 3, py: 2, bgcolor: '#f8fafc', borderTop: '1px solid #e2e8f0', justifyContent: 'space-between' }}>
+              <Button
+                onClick={() => setDeleteTarget(null)}
+                disabled={deleteTarget.submitting}
+                sx={{ color: '#475569', textTransform: 'none', fontWeight: 600 }}
+              >
+                Cancel
+              </Button>
+              <Box sx={{ display: 'flex', gap: 1 }}>
+                <Button
+                  variant="outlined"
+                  onClick={confirmSnoozeApi}
+                  disabled={deleteTarget.submitting || deleteTarget.loading}
+                  sx={{
+                    textTransform: 'none', fontWeight: 700, borderRadius: 1.5,
+                    color: '#2563eb', borderColor: '#93c5fd', bgcolor: '#eff6ff',
+                    '&:hover': { bgcolor: '#dbeafe', borderColor: '#3b82f6' },
+                  }}
+                >
+                  Snooze Endpoint
+                </Button>
+                <Button
+                  variant="contained"
+                  color="error"
+                  onClick={confirmPermanentDelete}
+                  disabled={deleteTarget.submitting || deleteTarget.loading}
+                  sx={{ textTransform: 'none', fontWeight: 700, borderRadius: 1.5 }}
+                >
+                  {deleteTarget.submitting ? 'Working...' : 'Delete Permanently'}
+                </Button>
+              </Box>
+            </DialogActions>
+          </>
+        )}
+      </Dialog>
+
+      <JsonStructureBuilderDialog
+        open={Boolean(jsonBuilderTarget)}
+        initialJson={jsonBuilderTarget === 'test_body' ? (testBody || formData.payload_schema || '{}') : (formData.payload_schema || '{}')}
+        title={jsonBuilderTarget === 'test_body' ? 'Request Body ? JSON Structure Builder' : 'Payload Schema ? JSON Structure Builder'}
+        onClose={() => setJsonBuilderTarget(null)}
+        onApply={(formatted) => {
+          if (jsonBuilderTarget === 'test_body') {
+            setTestBody(formatted);
+          } else if (jsonBuilderTarget === 'settings_schema') {
+            setFormData((prev) => ({ ...prev, payload_schema: formatted }));
+          }
+        }}
+      />
     </Box>
   );
 }

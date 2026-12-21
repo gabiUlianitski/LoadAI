@@ -11,6 +11,7 @@ import { componentRegistry } from './index';
 
 const VECTOR_TYPES = ['vector-source', 'vector-target', 'vectorvault-model-target'];
 const DATA_TYPES = ['rdb-source', 'rdb-target', 'file-source', 'file-target'];
+const INTEGRATION_TYPES = ['slack-source', 'slack-target', 'airtable-source', 'airtable-target', 'gmail-source'];
 const STATUS_COLOR: Record<string, string> = { connected: '#22c55e', untested: '#8080a0', error: '#ef4444' };
 
 interface Props {
@@ -22,13 +23,13 @@ export default function ConnectorsSidebarTab({ onDragStart }: Props) {
   const [connectors, setConnectors] = useState<Connector[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<{ nodes: boolean; data: boolean; saved: boolean }>(() => {
+  const [collapsed, setCollapsed] = useState<{ nodes: boolean; data: boolean; integrations: boolean; saved: boolean }>(() => {
     try {
       const s = localStorage.getItem('loadai_connectors_collapsed');
-      return s ? { nodes: true, data: true, saved: true, ...JSON.parse(s) } : { nodes: true, data: true, saved: true };
-    } catch { return { nodes: true, data: true, saved: true }; }
+      return s ? { nodes: true, data: true, integrations: false, saved: true, ...JSON.parse(s) } : { nodes: true, data: true, integrations: false, saved: true };
+    } catch { return { nodes: true, data: true, integrations: false, saved: true }; }
   });
-  const toggleSection = (key: 'nodes' | 'data' | 'saved') => {
+  const toggleSection = (key: 'nodes' | 'data' | 'integrations' | 'saved') => {
     setCollapsed(prev => {
       const next = { ...prev, [key]: !prev[key] };
       try { localStorage.setItem('loadai_connectors_collapsed', JSON.stringify(next)); } catch {}
@@ -54,7 +55,7 @@ export default function ConnectorsSidebarTab({ onDragStart }: Props) {
 
   const nodes = VECTOR_TYPES.map((type) => componentRegistry[type]).filter(Boolean);
   const dataNodes = DATA_TYPES.map((type) => componentRegistry[type]).filter(Boolean);
-
+  const integrationNodes = INTEGRATION_TYPES.map((type) => componentRegistry[type]).filter(Boolean);
   return (
     <>
       <Box onClick={() => toggleSection('nodes')} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', mb: 1, py: 0.5 }}>
@@ -118,6 +119,22 @@ export default function ConnectorsSidebarTab({ onDragStart }: Props) {
           <Box sx={{ width: 32, height: 32, background: 'linear-gradient(135deg, #0ea5e9, #6366f1)', borderRadius: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>
             {component.icon}
           </Box>
+          <Box sx={{ flex: 1, minWidth: 0 }}>
+            <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#e0e0e0' }} noWrap>{component.name}</Typography>
+            <Typography sx={{ fontSize: 10, color: '#707090' }} noWrap>{component.description}</Typography>
+          </Box>
+        </Box>
+      ))}
+
+      <Box onClick={() => toggleSection('integrations')} sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', cursor: 'pointer', mt: 2, mb: 1, py: 0.5 }}>
+        <Typography sx={{ fontSize: 10, textTransform: 'uppercase', color: '#707090', fontWeight: 600 }}>
+          ?? INTEGRATION NODES ({integrationNodes.length})
+        </Typography>
+        {collapsed.integrations ? <ExpandMore sx={{ fontSize: 16, color: '#707090' }} /> : <ExpandLess sx={{ fontSize: 16, color: '#707090' }} />}
+      </Box>
+      {!collapsed.integrations && integrationNodes.map((component) => (
+        <Box key={component.type} draggable onDragStart={(e) => onDragStart(e, component.type)} sx={{ background: 'linear-gradient(135deg, #252538 0%, #2a2a3e 100%)', border: '1px solid #3d3d54', borderRadius: 1, p: 1.5, mb: 1, display: 'flex', alignItems: 'center', gap: 1.5, cursor: 'grab', transition: 'all 0.2s', '&:hover': { background: 'linear-gradient(135deg, #2d2d44 0%, #323246 100%)', borderColor: '#6366f1', transform: 'translateX(4px)' } }}>
+          <Box sx={{ width: 32, height: 32, background: 'linear-gradient(135deg, #8b5cf6, #ec4899)', borderRadius: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, flexShrink: 0 }}>{component.icon}</Box>
           <Box sx={{ flex: 1, minWidth: 0 }}>
             <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#e0e0e0' }} noWrap>{component.name}</Typography>
             <Typography sx={{ fontSize: 10, color: '#707090' }} noWrap>{component.description}</Typography>

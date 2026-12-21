@@ -9,7 +9,7 @@ import type { PgDiscoverResult } from './pgConnection';
  * db = vector DB, file = vector file storage, rdb = relational DB, storage = local file storage.
  * model = legacy AI model connectors (embedding models now live in the registry, see lib/models.ts).
  */
-export type ConnectorCategory = 'db' | 'model' | 'file' | 'rdb' | 'storage' | 'mcp' | 'llm';
+export type ConnectorCategory = 'db' | 'model' | 'file' | 'rdb' | 'storage' | 'integrations' | 'llm' | 'scrape';
 export type ConnectorStatus = 'connected' | 'untested' | 'error';
 
 export interface Connector {
@@ -45,7 +45,7 @@ export interface ProviderInfo {
   color: string;
 }
 
-export const CONNECTOR_CATEGORIES: ConnectorCategory[] = ['db', 'model', 'file', 'rdb', 'storage', 'mcp', 'llm'];
+export const CONNECTOR_CATEGORIES: ConnectorCategory[] = ['db', 'model', 'file', 'rdb', 'storage', 'integrations', 'llm', 'scrape'];
 
 export const PROVIDERS: Record<ConnectorCategory, ProviderInfo[]> = {
   db: [
@@ -82,11 +82,21 @@ export const PROVIDERS: Record<ConnectorCategory, ProviderInfo[]> = {
     { id: 'sqlite', label: 'SQLite', color: '#0f80cc' },
   ],
   storage: [{ id: 'local_files', label: 'Local files', color: '#0d9488' }],
-  mcp: [{ id: 'mcp_server', label: 'MCP Server (HTTP / SSE / Stdio)', color: '#6366f1' }],
+  integrations: [
+    { id: 'slack', label: 'Slack', color: '#4A154B' },
+    { id: 'airtable', label: 'Airtable', color: '#18BFFF' },
+    { id: 'google_sheets', label: 'Google Sheets', color: '#0F9D58' },
+    { id: 'gmail', label: 'Gmail', color: '#EA4335' },
+    { id: 'mcp_server', label: 'MCP Server (HTTP / SSE / Stdio)', color: '#6366f1' },
+  ],
   llm: [
     { id: 'openai_llm', label: 'OpenAI (GPT)', color: '#10a37f' },
     { id: 'anthropic_llm', label: 'Anthropic (Claude)', color: '#d97706' },
     { id: 'gemini_llm', label: 'Google (Gemini)', color: '#2563eb' },
+  ],
+  scrape: [
+    { id: 'firecrawl', label: 'Firecrawl', color: '#ea580c' },
+    { id: 'searchapi', label: 'SearchAPI', color: '#0284c7' },
   ],
 };
 
@@ -106,6 +116,13 @@ export function connectorTarget(connector: Connector): string {
   if (connector.category === 'storage') {
     const sep = /[\\/]$/.test(c.directory || '') ? '' : String(c.directory || '').includes('/') ? '/' : '\\';
     return `${c.directory || ''}${sep}${c.file_pattern || '*'}`;
+  }
+  if (connector.category === 'integrations') {
+    if (connector.provider === 'slack') return c.default_channel || (c.auth_type === 'webhook' ? 'Incoming Webhook' : 'Slack Bot Token');
+    if (connector.provider === 'airtable') return [c.base_id, c.table_name].filter(Boolean).join(' / ') || 'Airtable PAT';
+    if (connector.provider === 'google_sheets') return [c.spreadsheet_id, c.sheet_name].filter(Boolean).join(' / ') || 'Google Sheets';
+    if (connector.provider === 'gmail') return c.email || c.default_query || 'Gmail';
+    return c.server_url || c.command || '';
   }
   if (connector.category === 'rdb') {
     if (c.file_path) return c.file_path;
@@ -154,6 +171,21 @@ export const connectorsApi = {
   /** List tables / vector columns of a PostgreSQL database from the (unsaved) form values */
   discover: (payload: DiscoverPayload) =>
     request<PgDiscoverResult>('/discover', { method: 'POST', body: JSON.stringify(payload) }),
+  listAirtableTables: (id: string) =>
+    request<{ base_id: string; default_table: string; tables: { id: string; name: string; fields: string[] }[] }>(
+      `/${encodeURIComponent(id)}/airtable/tables`
+    ),
+  startGoogleOAuth: (provider: string, connectorId?: string, name?: string, clientId?: string, clientSecret?: string) =>
+    request<{ auth_url: string }>('/google/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify({ provider, connector_id: connectorId || '', name: name || '', client_id: clientId || '', client_secret: clientSecret || '' }),
+    }),
+  listGoogleSheetsTabs: (id: string, spreadsheetId?: string) =>
+    request<{ spreadsheet_id: string; title: string; default_sheet: string; sheets: { id: string; name: string; fields: string[] }[] }>(
+      `/${encodeURIComponent(id)}/google-sheets/sheets${spreadsheetId ? `?spreadsheet_id=${encodeURIComponent(spreadsheetId)}` : ''}`
+    ),
+  checkPorts: (provider: string) =>
+    request<{ provider: string; results: Array<{ key: string; protocol: string; host: string; port: number; open: boolean; latency_ms: number | null; message: string }> }>('/port-check', { method: 'POST', body: JSON.stringify({ provider }) }),
 };
 
 export interface DiscoverPayload {

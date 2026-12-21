@@ -11,7 +11,7 @@ export const MCPSourceConfig: ComponentConfig = {
     { id: 'query', label: 'Tool / Resource' },
   ],
   fields: [
-    { name: 'connector_id', label: 'Saved MCP Connector (optional)', type: 'connector', connectorCategories: ['mcp'], required: false, tab: 'basic' },
+    { name: 'connector_id', label: 'Saved MCP Connector (optional)', type: 'connector', connectorCategories: ['integrations'], required: false, tab: 'basic' },
     {
       name: 'transport',
       label: 'Transport (if not using saved connector)',

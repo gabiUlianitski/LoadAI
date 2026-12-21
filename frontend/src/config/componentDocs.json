@@ -1,0 +1,2454 @@
+{
+  "llm-claude": {
+    "type": "llm-claude",
+    "name": "Claude",
+    "category": "ai",
+    "description": "Anthropic reasoning AI",
+    "summary": "Claude Component\nAnthropic Claude integration",
+    "fields": [
+      {
+        "name": "model",
+        "label": "Model",
+        "required": false,
+        "default": "claude-sonnet-4.5",
+        "options": [
+          "claude-opus-4.5",
+          "claude-sonnet-4.5",
+          "claude-haiku-4.5",
+          "claude-3-opus",
+          "claude-3-sonnet",
+          "claude-3-haiku"
+        ]
+      },
+      {
+        "name": "max_tokens",
+        "label": "Max Tokens",
+        "required": false,
+        "default": 4096,
+        "options": []
+      },
+      {
+        "name": "system_prompt",
+        "label": "System Prompt",
+        "required": false,
+        "default": "You are an expert analyst...",
+        "options": []
+      },
+      {
+        "name": "user_prompt",
+        "label": "User Prompt",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "enable_thinking",
+        "label": "Enable Extended Thinking",
+        "required": false,
+        "default": false,
+        "options": []
+      },
+      {
+        "name": "thinking_budget",
+        "label": "Thinking Budget (tokens)",
+        "required": false,
+        "default": 10000,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: User Prompt.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "llm-gemini": {
+    "type": "llm-gemini",
+    "name": "Gemini",
+    "category": "ai",
+    "description": "Google multimodal AI",
+    "summary": "Gemini Component\nGoogle Gemini AI integration",
+    "fields": [
+      {
+        "name": "model",
+        "label": "Model",
+        "required": false,
+        "default": "gemini-2.5-flash",
+        "options": [
+          "gemini-2.5-pro",
+          "gemini-2.5-flash",
+          "gemini-2.0-flash-thinking",
+          "gemini-1.5-pro",
+          "gemini-1.5-flash"
+        ]
+      },
+      {
+        "name": "prompt",
+        "label": "Prompt",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "temperature",
+        "label": "Temperature",
+        "required": false,
+        "default": 0.7,
+        "options": []
+      },
+      {
+        "name": "max_tokens",
+        "label": "Max Output Tokens",
+        "required": false,
+        "default": 2048,
+        "options": []
+      },
+      {
+        "name": "enable_grounding",
+        "label": "Enable Google Search Grounding",
+        "required": false,
+        "default": false,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Prompt.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "llm-gpt": {
+    "type": "llm-gpt",
+    "name": "GPT-4/5",
+    "category": "ai",
+    "description": "OpenAI text generation",
+    "summary": "GPT Component\nOpenAI GPT-4/5 integration",
+    "fields": [
+      {
+        "name": "model",
+        "label": "Model",
+        "required": false,
+        "default": "gpt-4o",
+        "options": [
+          "gpt-5",
+          "gpt-5-mini",
+          "gpt-5-nano",
+          "gpt-4.1",
+          "gpt-4.1-mini",
+          "gpt-4o",
+          "gpt-4o-mini",
+          "gpt-4-turbo"
+        ]
+      },
+      {
+        "name": "reasoning_effort",
+        "label": "Reasoning Effort",
+        "required": false,
+        "default": "minimal",
+        "options": [
+          "minimal",
+          "low",
+          "medium",
+          "high"
+        ]
+      },
+      {
+        "name": "max_tokens",
+        "label": "Max Tokens",
+        "required": false,
+        "default": 2048,
+        "options": []
+      },
+      {
+        "name": "system_prompt",
+        "label": "System Prompt",
+        "required": false,
+        "default": "You are a helpful AI assistant...",
+        "options": []
+      },
+      {
+        "name": "user_prompt",
+        "label": "User Prompt",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "temperature",
+        "label": "Temperature",
+        "required": false,
+        "default": 0.7,
+        "options": []
+      },
+      {
+        "name": "output_format",
+        "label": "Output Format",
+        "required": false,
+        "default": "Text",
+        "options": [
+          "Text",
+          "JSON (Structured)",
+          "Markdown"
+        ]
+      },
+      {
+        "name": "fallback_model",
+        "label": "Fallback Model",
+        "required": false,
+        "default": "None",
+        "options": [
+          "None",
+          "gpt-4o-mini",
+          "gpt-3.5-turbo"
+        ]
+      }
+    ],
+    "steps": [
+      "Configure required settings: User Prompt.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "image-gen": {
+    "type": "image-gen",
+    "name": "Image Generation",
+    "category": "ai",
+    "description": "DALL-E, Imagen, Midjourney",
+    "summary": "Image Generation Component\nDALL-E, Imagen, etc.",
+    "fields": [
+      {
+        "name": "provider",
+        "label": "Provider",
+        "required": false,
+        "default": "DALL-E 3 (OpenAI)",
+        "options": [
+          "DALL-E 3 (OpenAI)",
+          "Imagen 4 (Google)",
+          "Gemini Image",
+          "Stable Diffusion"
+        ]
+      },
+      {
+        "name": "prompt",
+        "label": "Image Prompt",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "negative_prompt",
+        "label": "Negative Prompt",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "style",
+        "label": "Style",
+        "required": false,
+        "default": "Photorealistic",
+        "options": [
+          "Photorealistic",
+          "Artistic",
+          "Cartoon",
+          "3D Render",
+          "Watercolor",
+          "Oil Painting"
+        ]
+      },
+      {
+        "name": "size",
+        "label": "Size",
+        "required": false,
+        "default": "Square (1024x1024)",
+        "options": [
+          "Square (1024x1024)",
+          "Wide (1792x1024)",
+          "Tall (1024x1792)"
+        ]
+      },
+      {
+        "name": "quality",
+        "label": "Quality",
+        "required": false,
+        "default": "standard",
+        "options": [
+          "standard",
+          "hd"
+        ]
+      },
+      {
+        "name": "num_images",
+        "label": "Number of Images",
+        "required": false,
+        "default": 1,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Image Prompt.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "llm-record-enricher": {
+    "type": "llm-record-enricher",
+    "name": "LLM Record Enricher",
+    "category": "ai",
+    "description": "Enrich ETL records with structured JSON fields using a configured LLM Connector",
+    "summary": "Enrich ETL records with structured JSON fields using a configured LLM Connector",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "LLM Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "model_override",
+        "label": "Model Override (optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "temperature",
+        "label": "Temperature",
+        "required": false,
+        "default": 0.1,
+        "options": []
+      },
+      {
+        "name": "system_prompt",
+        "label": "System Instructions",
+        "required": false,
+        "default": "You are a strict ETL extraction engine. Return ONLY a valid JSON object matching the requested schema.",
+        "options": []
+      },
+      {
+        "name": "user_prompt",
+        "label": "Extraction Prompt (supports {{record.text}}, {{record.section}})",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "json_schema",
+        "label": "Expected JSON Output Schema",
+        "required": false,
+        "default": "{\"summary\": \"1-sentence summary\", \"keywords\": [\"tag1\", \"tag2\"], \"category\": \"topic\"}",
+        "options": []
+      },
+      {
+        "name": "max_records",
+        "label": "Max Records to Enrich (0 = all)",
+        "required": false,
+        "default": 25,
+        "options": []
+      },
+      {
+        "name": "merge_into_record",
+        "label": "Merge Extracted JSON Fields into Input Record",
+        "required": false,
+        "default": true,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: LLM Connector, Extraction Prompt (supports {{record.text}}, {{record.section}}).",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "llm-perplexity": {
+    "type": "llm-perplexity",
+    "name": "Perplexity",
+    "category": "ai",
+    "description": "Real-time AI search",
+    "summary": "Perplexity Component\nPerplexity real-time AI search",
+    "fields": [
+      {
+        "name": "model",
+        "label": "Model",
+        "required": false,
+        "default": "sonar-pro",
+        "options": [
+          "sonar-pro",
+          "sonar-reasoning",
+          "sonar"
+        ]
+      },
+      {
+        "name": "query",
+        "label": "Search Query",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "search_domain_filter",
+        "label": "Domain Filter",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "return_citations",
+        "label": "Include Citations",
+        "required": false,
+        "default": true,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Search Query.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "video-gen": {
+    "type": "video-gen",
+    "name": "Video Generation",
+    "category": "ai",
+    "description": "Veo video generator",
+    "summary": "Video Generation Component\nVeo and other video generation models",
+    "fields": [
+      {
+        "name": "model",
+        "label": "Model",
+        "required": false,
+        "default": "Veo 3.1 Premium",
+        "options": [
+          "Veo 3.1 Fast",
+          "Veo 3.1 Premium",
+          "Runway Gen-3"
+        ]
+      },
+      {
+        "name": "prompt",
+        "label": "Video Prompt",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "duration",
+        "label": "Duration",
+        "required": false,
+        "default": "8 seconds",
+        "options": [
+          "8 seconds",
+          "22 seconds",
+          "36 seconds",
+          "64 seconds"
+        ]
+      },
+      {
+        "name": "aspect_ratio",
+        "label": "Aspect Ratio",
+        "required": false,
+        "default": "16:9 (Horizontal)",
+        "options": [
+          "16:9 (Horizontal)",
+          "9:16 (Vertical)",
+          "1:1 (Square)"
+        ]
+      },
+      {
+        "name": "reference_image",
+        "label": "Reference Image URL",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "run_in_background",
+        "label": "Run in Background",
+        "required": false,
+        "default": true,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Video Prompt.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "custom-code": {
+    "type": "custom-code",
+    "name": "Custom Code",
+    "category": "custom",
+    "description": "Python/JavaScript",
+    "summary": "Custom Code Component\nExecute Python/JavaScript code",
+    "fields": [
+      {
+        "name": "language",
+        "label": "Language",
+        "required": false,
+        "default": "Python",
+        "options": [
+          "Python",
+          "JavaScript"
+        ]
+      },
+      {
+        "name": "code",
+        "label": "Code",
+        "required": false,
+        "default": "# Your Python code here\nresult = input_data * 2\nreturn {\"output\": result}",
+        "options": []
+      },
+      {
+        "name": "dependencies",
+        "label": "Dependencies",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "timeout",
+        "label": "Timeout (seconds)",
+        "required": false,
+        "default": 30,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure component parameters (Language, Code, Dependencies, Timeout (seconds)).",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "reusable": {
+    "type": "reusable",
+    "name": "Reusable Workflow",
+    "category": "custom",
+    "description": "Call other workflows",
+    "summary": "Reusable Workflow Component\nCall other workflows as sub-routines",
+    "fields": [
+      {
+        "name": "workflow_id",
+        "label": "Workflow to Call",
+        "required": false,
+        "default": "",
+        "options": [
+          "person_finder",
+          "website_monitor",
+          "lead_enrichment"
+        ]
+      },
+      {
+        "name": "workflow_name",
+        "label": "Or Enter Workflow Name",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "input_mapping",
+        "label": "Input Mapping (JSON)",
+        "required": false,
+        "default": "{\n  \"full_name\": \"{{step1.output.name}}\",\n  \"company\": \"{{step1.output.company}}\"\n}",
+        "options": []
+      },
+      {
+        "name": "execution_mode",
+        "label": "Execution Mode",
+        "required": false,
+        "default": "Synchronous (wait for result)",
+        "options": [
+          "Synchronous (wait for result)",
+          "Asynchronous (background)"
+        ]
+      },
+      {
+        "name": "timeout",
+        "label": "Timeout (seconds)",
+        "required": false,
+        "default": 60,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure component parameters (Workflow to Call, Or Enter Workflow Name, Input Mapping (JSON), Execution Mode, Timeout (seconds)).",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "state-store": {
+    "type": "state-store",
+    "name": "State Storage",
+    "category": "custom",
+    "description": "Redis/cache storage",
+    "summary": "State Store Component\nRedis/cache storage for workflow state",
+    "fields": [
+      {
+        "name": "operation",
+        "label": "Operation",
+        "required": false,
+        "default": "GET",
+        "options": [
+          "GET",
+          "SET",
+          "DELETE",
+          "EXISTS",
+          "INCREMENT",
+          "EXPIRE"
+        ]
+      },
+      {
+        "name": "key",
+        "label": "Key",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "value",
+        "label": "Value (for SET)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "ttl",
+        "label": "TTL (seconds)",
+        "required": false,
+        "default": 3600,
+        "options": []
+      },
+      {
+        "name": "increment_by",
+        "label": "Increment By",
+        "required": false,
+        "default": 1,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Key.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "airtable-source": {
+    "type": "airtable-source",
+    "name": "Airtable Source",
+    "category": "vector",
+    "description": "Read records from an Airtable table",
+    "summary": "Read records from an Airtable table",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Airtable Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "table_name",
+        "label": "Table",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "view",
+        "label": "View Name (optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "filter_formula",
+        "label": "Filter Formula (optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "max_records",
+        "label": "Max Records",
+        "required": false,
+        "default": 100,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Airtable Connector.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "airtable-target": {
+    "type": "airtable-target",
+    "name": "Airtable Target",
+    "category": "",
+    "description": "",
+    "summary": "",
+    "fields": [],
+    "steps": []
+  },
+  "airtable": {
+    "type": "airtable",
+    "name": "Airtable Target",
+    "category": "",
+    "description": "",
+    "summary": "",
+    "fields": [],
+    "steps": []
+  },
+  "gmail-source": {
+    "type": "gmail-source",
+    "name": "Gmail Source",
+    "category": "vector",
+    "description": "Read and search emails from a connected Gmail account",
+    "summary": "Read and search emails from a connected Gmail account",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Gmail Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "search_query",
+        "label": "Gmail Search Query (optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "label",
+        "label": "Folder / Label",
+        "required": false,
+        "default": "INBOX",
+        "options": [
+          "INBOX",
+          "SENT",
+          "STARRED",
+          "IMPORTANT",
+          "ALL"
+        ]
+      },
+      {
+        "name": "max_results",
+        "label": "Max Emails",
+        "required": false,
+        "default": 20,
+        "options": []
+      },
+      {
+        "name": "mark_as_read",
+        "label": "Mark Fetched Emails as Read",
+        "required": false,
+        "default": false,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Gmail Connector.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "google-sheets-source": {
+    "type": "google-sheets-source",
+    "name": "Google Sheets Source",
+    "category": "vector",
+    "description": "Read rows from a Google Sheets worksheet",
+    "summary": "Read rows from a Google Sheets worksheet",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Google Sheets Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "spreadsheet_id",
+        "label": "Spreadsheet ID or URL (optional if set on connector)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "sheet_name",
+        "label": "Worksheet Tab",
+        "required": false,
+        "default": "Sheet1",
+        "options": []
+      },
+      {
+        "name": "range",
+        "label": "Cell Range",
+        "required": false,
+        "default": "A:Z",
+        "options": []
+      },
+      {
+        "name": "has_header",
+        "label": "First Row is Header",
+        "required": false,
+        "default": true,
+        "options": []
+      },
+      {
+        "name": "max_records",
+        "label": "Max Rows",
+        "required": false,
+        "default": 500,
+        "options": []
+      }
+    ],
+    "steps": []
+  },
+  "google-sheets-target": {
+    "type": "google-sheets-target",
+    "name": "Google Sheets Target",
+    "category": "vector",
+    "description": "Append, overwrite, or update rows in a Google Sheets worksheet",
+    "summary": "Append, overwrite, or update rows in a Google Sheets worksheet",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Google Sheets Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "spreadsheet_id",
+        "label": "Spreadsheet ID or URL (optional if set on connector)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "sheet_name",
+        "label": "Worksheet Tab",
+        "required": false,
+        "default": "Sheet1",
+        "options": []
+      },
+      {
+        "name": "operation",
+        "label": "Write Mode",
+        "required": false,
+        "default": "Append Rows",
+        "options": [
+          "Append Rows",
+          "Overwrite Sheet",
+          "Update Range"
+        ]
+      },
+      {
+        "name": "range",
+        "label": "Target Range",
+        "required": false,
+        "default": "A1",
+        "options": []
+      },
+      {
+        "name": "include_header",
+        "label": "Write Header Row (when sheet is empty or overwritten)",
+        "required": false,
+        "default": true,
+        "options": []
+      },
+      {
+        "name": "fields_json",
+        "label": "Static Row / Fields JSON (optional when upstream records are connected)",
+        "required": false,
+        "default": "",
+        "options": []
+      }
+    ],
+    "steps": []
+  },
+  "mcp-source": {
+    "type": "mcp-source",
+    "name": "MCP Source",
+    "category": "integrations",
+    "description": "Pull structured records or documents from an external Model Context Protocol (MCP) server",
+    "summary": "Pull structured records or documents from an external Model Context Protocol (MCP) server",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Saved MCP Connector (optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "transport",
+        "label": "Transport (if not using saved connector)",
+        "required": false,
+        "default": "streamable_http",
+        "options": [
+          "streamable_http",
+          "sse",
+          "stdio"
+        ]
+      },
+      {
+        "name": "server_url",
+        "label": "MCP Server URL",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "headers_json",
+        "label": "HTTP Headers (JSON)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "command",
+        "label": "Stdio Command",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "args",
+        "label": "Command Arguments",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "env_json",
+        "label": "Environment Variables (JSON)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "operation",
+        "label": "Operation",
+        "required": false,
+        "default": "tool",
+        "options": [
+          "tool",
+          "resource"
+        ]
+      },
+      {
+        "name": "tool_name",
+        "label": "MCP Tool Name",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "tool_args_json",
+        "label": "Tool Arguments (JSON)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "resource_uri",
+        "label": "MCP Resource URI",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "records_path",
+        "label": "JSON Records Path (optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "max_records",
+        "label": "Max Records (0 = all)",
+        "required": false,
+        "default": 0,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure component parameters (Saved MCP Connector (optional), Transport (if not using saved connector), MCP Server URL, HTTP Headers (JSON), Stdio Command).",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "pipedream": {
+    "type": "pipedream",
+    "name": "Pipedream",
+    "category": "integrations",
+    "description": "2000+ app integrations",
+    "summary": "Pipedream Component\nAccess 2000+ app integrations",
+    "fields": [
+      {
+        "name": "app",
+        "label": "App",
+        "required": true,
+        "default": "gmail",
+        "options": []
+      },
+      {
+        "name": "action",
+        "label": "Action",
+        "required": true,
+        "default": "send-email",
+        "options": []
+      },
+      {
+        "name": "properties",
+        "label": "Properties (JSON)",
+        "required": false,
+        "default": "{\n  \"to\": \"{{input.email}}\",\n  \"subject\": \"Hello\",\n  \"body\": \"{{step1.output}}\"\n}",
+        "options": []
+      },
+      {
+        "name": "auth_account",
+        "label": "Connected Account",
+        "required": false,
+        "default": "Default",
+        "options": [
+          "Default",
+          "Account 1",
+          "Account 2"
+        ]
+      }
+    ],
+    "steps": [
+      "Configure required settings: App, Action.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "slack-source": {
+    "type": "slack-source",
+    "name": "Slack Source",
+    "category": "vector",
+    "description": "Read messages & threads from a Slack channel",
+    "summary": "Read messages & threads from a Slack channel",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Slack Connector",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "channel",
+        "label": "Channel",
+        "required": true,
+        "default": "#general",
+        "options": []
+      },
+      {
+        "name": "limit",
+        "label": "Max Messages",
+        "required": false,
+        "default": 50,
+        "options": []
+      },
+      {
+        "name": "include_threads",
+        "label": "Include Thread Replies",
+        "required": false,
+        "default": false,
+        "options": []
+      },
+      {
+        "name": "include_bots",
+        "label": "Include Bot Messages",
+        "required": false,
+        "default": false,
+        "options": []
+      },
+      {
+        "name": "oldest",
+        "label": "Oldest Timestamp (optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Channel.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "slack-target": {
+    "type": "slack-target",
+    "name": "Slack Target",
+    "category": "",
+    "description": "",
+    "summary": "",
+    "fields": [],
+    "steps": []
+  },
+  "slack": {
+    "type": "slack",
+    "name": "Slack Target",
+    "category": "",
+    "description": "",
+    "summary": "",
+    "fields": [],
+    "steps": []
+  },
+  "chrome-ext": {
+    "type": "chrome-ext",
+    "name": "Chrome Extension (Coming Soon)",
+    "category": "scraping",
+    "description": "Phase 2: Browser extension capture (use Firecrawl Custom Headers for auth now)",
+    "summary": "Phase 2: Browser extension capture (use Firecrawl Custom Headers for auth now)",
+    "fields": [
+      {
+        "name": "url",
+        "label": "URL to Visit",
+        "required": true,
+        "default": "",
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: URL to Visit.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "firecrawl": {
+    "type": "firecrawl",
+    "name": "Firecrawl",
+    "category": "scraping",
+    "description": "Web scraping via Firecrawl API with built-in local fallback",
+    "summary": "Web scraping via Firecrawl API with built-in local fallback",
+    "fields": [
+      {
+        "name": "url",
+        "label": "URL to Scrape",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "output_format",
+        "label": "Output Format",
+        "required": false,
+        "default": "Markdown",
+        "options": [
+          "Markdown",
+          "HTML",
+          "All (Markdown + HTML)"
+        ]
+      },
+      {
+        "name": "wait_time",
+        "label": "Wait Time (ms)",
+        "required": false,
+        "default": 1000,
+        "options": []
+      },
+      {
+        "name": "include_links",
+        "label": "Include Links",
+        "required": false,
+        "default": true,
+        "options": []
+      },
+      {
+        "name": "exclude_selectors",
+        "label": "Exclude Tags / Selectors",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "start_after",
+        "label": "Start Output From Marker",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "end_before",
+        "label": "Stop Output Before Marker",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "headers",
+        "label": "Custom Headers / Cookie (Optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: URL to Scrape.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "searchapi": {
+    "type": "searchapi",
+    "name": "SearchAPI",
+    "category": "scraping",
+    "description": "Web search via SearchAPI, Serper, Tavily, or DuckDuckGo fallback",
+    "summary": "Web search via SearchAPI, Serper, Tavily, or DuckDuckGo fallback",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Scrape Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "engine",
+        "label": "Search Engine",
+        "required": false,
+        "default": "Google Search",
+        "options": [
+          "Google Search",
+          "Google News",
+          "Bing"
+        ]
+      },
+      {
+        "name": "query",
+        "label": "Search Query",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "num_results",
+        "label": "Number of Results",
+        "required": false,
+        "default": 10,
+        "options": []
+      },
+      {
+        "name": "location",
+        "label": "Location",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "language",
+        "label": "Language",
+        "required": false,
+        "default": "en",
+        "options": [
+          "en",
+          "he",
+          "ar",
+          "ru",
+          "es",
+          "fr",
+          "de"
+        ]
+      }
+    ],
+    "steps": [
+      "Configure required settings: Scrape Connector, Search Query.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "web-agent": {
+    "type": "web-agent",
+    "name": "Web Agent (Coming Soon)",
+    "category": "scraping",
+    "description": "Phase 2: Autonomous browser agent (use SearchAPI + Firecrawl in Phase 1)",
+    "summary": "Phase 2: Autonomous browser agent (use SearchAPI + Firecrawl in Phase 1)",
+    "fields": [
+      {
+        "name": "task",
+        "label": "Task Description",
+        "required": true,
+        "default": "",
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Task Description.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "api-request": {
+    "type": "api-request",
+    "name": "API Request",
+    "category": "standard",
+    "description": "Internal System APIs or External HTTP requests",
+    "summary": "API Request Component\nMake HTTP requests to internal system APIs or external endpoints",
+    "fields": [
+      {
+        "name": "api_mode",
+        "label": "API Mode",
+        "required": false,
+        "default": "Internal API",
+        "options": [
+          "Internal API",
+          "External API"
+        ]
+      },
+      {
+        "name": "internal_api_key",
+        "label": "Select API",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "output_variable",
+        "label": "Output Variable",
+        "required": false,
+        "default": "result",
+        "options": []
+      },
+      {
+        "name": "url",
+        "label": "URL",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "method",
+        "label": "Method",
+        "required": false,
+        "default": "GET",
+        "options": [
+          "GET",
+          "POST",
+          "PUT",
+          "PATCH",
+          "DELETE"
+        ]
+      },
+      {
+        "name": "headers",
+        "label": "Headers (JSON)",
+        "required": false,
+        "default": "{\n  \"Content-Type\": \"application/json\"\n}",
+        "options": []
+      },
+      {
+        "name": "body",
+        "label": "Body (JSON)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "auth_type",
+        "label": "Auth Type",
+        "required": false,
+        "default": "None",
+        "options": [
+          "None",
+          "Bearer Token",
+          "API Key",
+          "Basic Auth"
+        ]
+      },
+      {
+        "name": "auth_token",
+        "label": "Token/Key",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "auth_header",
+        "label": "Auth Header Name",
+        "required": false,
+        "default": "Authorization",
+        "options": []
+      },
+      {
+        "name": "timeout",
+        "label": "Timeout (seconds)",
+        "required": false,
+        "default": 30,
+        "options": []
+      },
+      {
+        "name": "retries",
+        "label": "Retries",
+        "required": false,
+        "default": 3,
+        "options": []
+      },
+      {
+        "name": "follow_redirects",
+        "label": "Follow Redirects",
+        "required": false,
+        "default": true,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: URL.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "condition": {
+    "type": "condition",
+    "name": "Conditional Branch",
+    "category": "standard",
+    "description": "If/else logic flow",
+    "summary": "Condition Component\nConditional branching (if/else logic)",
+    "fields": [
+      {
+        "name": "condition",
+        "label": "Condition",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "operator",
+        "label": "Operator",
+        "required": false,
+        "default": "== (equals)",
+        "options": [
+          "== (equals)",
+          "!= (not equals)",
+          "> (greater than)",
+          "< (less than)",
+          ">= (greater or equal)",
+          "<= (less or equal)",
+          "in (contains)",
+          "not in (doesn't contain)",
+          "is empty",
+          "is not empty"
+        ]
+      },
+      {
+        "name": "compare_value",
+        "label": "Compare Value",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "case_sensitive",
+        "label": "Case Sensitive",
+        "required": false,
+        "default": true,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Condition.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "data-transform": {
+    "type": "data-transform",
+    "name": "Transform Data",
+    "category": "standard",
+    "description": "Process, map & filter data",
+    "summary": "Data Transform Component\nProcess and transform data with mappings, transformation_code expressions, and verbose debug logging.",
+    "fields": [
+      {
+        "name": "log_level",
+        "label": "Log Level",
+        "required": false,
+        "default": "normal",
+        "options": [
+          "normal",
+          "verbose"
+        ]
+      }
+    ],
+    "steps": [
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "delay": {
+    "type": "delay",
+    "name": "Delay/Wait",
+    "category": "standard",
+    "description": "Pause execution",
+    "summary": "Delay Component\nPause workflow execution",
+    "fields": [
+      {
+        "name": "duration",
+        "label": "Duration",
+        "required": false,
+        "default": "5 seconds",
+        "options": [
+          "5 seconds",
+          "30 seconds",
+          "1 minute",
+          "5 minutes",
+          "15 minutes",
+          "1 hour",
+          "Custom"
+        ]
+      },
+      {
+        "name": "custom_seconds",
+        "label": "Custom Duration (seconds)",
+        "required": false,
+        "default": 60,
+        "options": []
+      },
+      {
+        "name": "max_wait",
+        "label": "Maximum Wait (seconds)",
+        "required": false,
+        "default": 300,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure component parameters (Duration, Custom Duration (seconds), Maximum Wait (seconds)).",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "loop": {
+    "type": "loop",
+    "name": "Loop Start",
+    "category": "standard",
+    "description": "Start a loop over a container, fixed numeric range, condition, or cursor",
+    "summary": "Loop Start & Loop End Components\nSupports For Each (Container/Array), Fixed Range (Counter), While Condition, and Pagination loops.",
+    "fields": [
+      {
+        "name": "loop_name",
+        "label": "Loop Name",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "loop_mode",
+        "label": "Loop Type",
+        "required": true,
+        "default": "For Each (Container)",
+        "options": [
+          "For Each (Container)",
+          "Fixed Range",
+          "While Condition",
+          "Pagination (Cursor)"
+        ]
+      },
+      {
+        "name": "array_source",
+        "label": "Container / Array Source",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "loop_variable",
+        "label": "Item Variable Name",
+        "required": false,
+        "default": "item",
+        "options": []
+      },
+      {
+        "name": "range_start",
+        "label": "Start Value",
+        "required": false,
+        "default": 0,
+        "options": []
+      },
+      {
+        "name": "range_end",
+        "label": "End Value (Target)",
+        "required": false,
+        "default": 10,
+        "options": []
+      },
+      {
+        "name": "range_step",
+        "label": "Step / Increment",
+        "required": false,
+        "default": 1,
+        "options": []
+      },
+      {
+        "name": "range_inclusive",
+        "label": "Include End Value (<=)",
+        "required": false,
+        "default": false,
+        "options": []
+      },
+      {
+        "name": "while_condition",
+        "label": "Continue While Condition",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "initial_cursor",
+        "label": "Initial Page / Cursor",
+        "required": false,
+        "default": "1",
+        "options": []
+      },
+      {
+        "name": "cursor_variable",
+        "label": "Cursor Variable Name",
+        "required": false,
+        "default": "cursor",
+        "options": []
+      },
+      {
+        "name": "index_variable",
+        "label": "Index / Counter Variable Name",
+        "required": false,
+        "default": "index",
+        "options": []
+      },
+      {
+        "name": "execution_mode",
+        "label": "Execution Mode",
+        "required": false,
+        "default": "Sequential",
+        "options": [
+          "Sequential",
+          "Parallel",
+          "Concurrent (batch)"
+        ]
+      },
+      {
+        "name": "batch_size",
+        "label": "Batch Size",
+        "required": false,
+        "default": 5,
+        "options": []
+      },
+      {
+        "name": "max_iterations",
+        "label": "Max Iterations (Safety Limit)",
+        "required": false,
+        "default": 1000,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Loop Type.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "loop_end": {
+    "type": "loop_end",
+    "name": "Loop End",
+    "category": "standard",
+    "description": "Advance loop counter/item, check exit criteria, and aggregate iteration outputs",
+    "summary": "Loop Start & Loop End Components\nSupports For Each (Container/Array), Fixed Range (Counter), While Condition, and Pagination loops.",
+    "fields": [
+      {
+        "name": "paired_loop_id",
+        "label": "Paired Loop Start Node",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "next_cursor_source",
+        "label": "Next Cursor Expression (Pagination)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "aggregation_mode",
+        "label": "Output Aggregation Mode",
+        "required": false,
+        "default": "Collect All as Array",
+        "options": [
+          "Collect All as Array",
+          "Flatten Arrays",
+          "Keep Last Only",
+          "Discard / None"
+        ]
+      },
+      {
+        "name": "break_condition",
+        "label": "Early Break Condition",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "on_error",
+        "label": "Error Handling",
+        "required": false,
+        "default": "Stop Loop on Error",
+        "options": [
+          "Stop Loop on Error",
+          "Skip Failed Iteration & Continue"
+        ]
+      }
+    ],
+    "steps": [
+      "Configure required settings: Paired Loop Start Node.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "merge": {
+    "type": "merge",
+    "name": "Merge Data",
+    "category": "standard",
+    "description": "Combine multiple inputs",
+    "summary": "Merge Component\nCombine data from multiple sources",
+    "fields": [
+      {
+        "name": "source1",
+        "label": "Source 1",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "source2",
+        "label": "Source 2",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "source3",
+        "label": "Source 3 (Optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "strategy",
+        "label": "Merge Strategy",
+        "required": false,
+        "default": "Shallow Merge",
+        "options": [
+          "Shallow Merge",
+          "Deep Merge",
+          "Array Concat",
+          "Object Assign",
+          "Custom Key"
+        ]
+      },
+      {
+        "name": "merge_key",
+        "label": "Merge Key",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "conflict_resolution",
+        "label": "On Conflict",
+        "required": false,
+        "default": "Keep Last",
+        "options": [
+          "Keep First",
+          "Keep Last",
+          "Keep Both",
+          "Merge Arrays"
+        ]
+      }
+    ],
+    "steps": [
+      "Configure required settings: Source 1, Source 2.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "trigger-event": {
+    "type": "trigger-event",
+    "name": "Event Trigger",
+    "category": "trigger",
+    "description": "Watch folders, database tables, or registered connectors for new events",
+    "summary": "Event Trigger Component\nTriggers workflow based on local folder, database table, or connector events",
+    "fields": [
+      {
+        "name": "platform",
+        "label": "Event Source",
+        "required": true,
+        "default": "Local Folder (New File)",
+        "options": [
+          "Local Folder (New File)",
+          "Database Table (New / Updated Row)",
+          "Registered Connector Event",
+          "Gmail / IMAP (New Email)",
+          "Slack / Webhook Stream"
+        ]
+      },
+      {
+        "name": "connector_id",
+        "label": "Linked Connector (Optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "watch_target",
+        "label": "Watch Path / Table / Channel",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "cursor_field",
+        "label": "Watermark / Cursor Field",
+        "required": false,
+        "default": "id",
+        "options": []
+      },
+      {
+        "name": "event_filter",
+        "label": "Event Filter",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "polling_interval",
+        "label": "Polling Interval",
+        "required": false,
+        "default": "5 minutes",
+        "options": [
+          "30 seconds",
+          "1 minute",
+          "5 minutes",
+          "15 minutes",
+          "1 hour"
+        ]
+      },
+      {
+        "name": "is_enabled",
+        "label": "Enable Background Event Watcher",
+        "required": false,
+        "default": true,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Event Source, Watch Path / Table / Channel.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "trigger-manual": {
+    "type": "trigger-manual",
+    "name": "Manual Trigger",
+    "category": "trigger",
+    "description": "Run workflow on demand",
+    "summary": "Manual Trigger Component\nAllows manual execution of workflows",
+    "fields": [
+      {
+        "name": "workflow_name",
+        "label": "Workflow Name",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "description",
+        "label": "Description",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "initial_variables",
+        "label": "Initial Variables",
+        "required": false,
+        "default": "",
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Workflow Name.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "trigger-webhook": {
+    "type": "trigger-webhook",
+    "name": "Webhook Trigger",
+    "category": "trigger",
+    "description": "HTTP webhook endpoint",
+    "summary": "Turns your workflow into a live HTTP endpoint so external services (such as Stripe, GitHub, Airtable, Zapier, or another app) can trigger the workflow automatically by sending an HTTP POST or GET request with a JSON payload.",
+    "fields": [
+      {
+        "name": "api_slug",
+        "label": "API Endpoint Slug",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "webhook_url",
+        "label": "Webhook Endpoint URL",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "payload_schema",
+        "label": "Payload Schema (JSON)",
+        "required": false,
+        "default": "{\n  \"order_id\": \"string\",\n  \"amount\": \"number\"\n}",
+        "options": []
+      },
+      {
+        "name": "auth_type",
+        "label": "Authentication",
+        "required": false,
+        "default": "None",
+        "options": [
+          "None",
+          "API Key (Header)",
+          "HMAC Signature",
+          "Bearer Token"
+        ]
+      },
+      {
+        "name": "auth_header",
+        "label": "Auth Header Name",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "auth_secret",
+        "label": "Auth Secret/Key",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "allowed_methods",
+        "label": "Allowed HTTP Methods",
+        "required": false,
+        "default": "POST only",
+        "options": [
+          "POST only",
+          "POST and GET",
+          "All methods"
+        ]
+      }
+    ],
+    "steps": [
+      "Webhook Source: Choose 'Create New Webhook' to define a new endpoint slug, or 'Use Existing Webhook' to select an already registered webhook from API Registry (webhooks group) and auto-fill its URL, schema, and auth settings.",
+      "API Endpoint Slug (when creating new): Enter a URL-friendly path suffix (e.g., ingest-orders), or leave blank to auto-generate one. The read-only Webhook Endpoint URL updates automatically.",
+      "Click 'Create / Update API in Registry' (green button) to register a new webhook or save updates back to the selected existing webhook in API Registry.",
+      "Payload Schema (JSON): Click 'fx JSON Structure Builder' above the editor to visually define keys, data types, and nested fields?or paste raw JSON directly.",
+      "Authentication & Allowed HTTP Methods: Choose None, Bearer Token, or API Key (Header) / HMAC Signature (which reveals Auth Header Name and Auth Secret/Key), then click Save."
+    ]
+  },
+  "rdb-source": {
+    "type": "rdb-source",
+    "name": "Relational DB Source",
+    "category": "vector",
+    "description": "Query rows from a PostgreSQL or relational DB connector",
+    "summary": "Query rows from a PostgreSQL or relational DB connector",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Relational DB Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "table_or_query",
+        "label": "Table Name or SELECT Query",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "max_records",
+        "label": "Max Rows (0 = all)",
+        "required": false,
+        "default": 0,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Relational DB Connector.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "rdb-target": {
+    "type": "rdb-target",
+    "name": "Relational DB Target",
+    "category": "vector",
+    "description": "Insert upstream rows into a PostgreSQL / relational DB table",
+    "summary": "Insert upstream rows into a PostgreSQL / relational DB table",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Relational DB Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "table_name",
+        "label": "Target Table Name",
+        "required": true,
+        "default": "",
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Relational DB Connector, Target Table Name.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "file-source": {
+    "type": "file-source",
+    "name": "File / Storage Source",
+    "category": "vector",
+    "description": "Read records from a PDF, CSV, JSON, or TXT file/storage connector",
+    "summary": "Read records from a PDF, CSV, JSON, or TXT file/storage connector",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "File / Storage Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "max_records",
+        "label": "Max Records (0 = all)",
+        "required": false,
+        "default": 0,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: File / Storage Connector.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "file-target": {
+    "type": "file-target",
+    "name": "File / Storage Target",
+    "category": "vector",
+    "description": "Write upstream records to JSON, JSONL, or CSV files (supports dynamic {{variable}} filenames)",
+    "summary": "Write upstream records to JSON, JSONL, or CSV files (supports dynamic {{variable}} filenames)",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "File / Storage Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "filename",
+        "label": "Output Filename (supports {{var}} / {{item.id}})",
+        "required": false,
+        "default": "output.jsonl",
+        "options": []
+      },
+      {
+        "name": "split_by",
+        "label": "Split Into Separate Files By Field / Variable (optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "write_mode",
+        "label": "Write Mode",
+        "required": false,
+        "default": "overwrite",
+        "options": [
+          "overwrite",
+          "append"
+        ]
+      }
+    ],
+    "steps": [
+      "Configure required settings: File / Storage Connector.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "document-embedder": {
+    "type": "document-embedder",
+    "name": "Generate Vectors",
+    "category": "ai_transformation",
+    "description": "Chunk & embed raw PDF, JSON, CSV, or DB records into a Vector Stream",
+    "summary": "Chunk & embed raw PDF, JSON, CSV, or DB records into a Vector Stream",
+    "fields": [
+      {
+        "name": "embedding_model_id",
+        "label": "Embedding Model",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "chunk_size",
+        "label": "Chunk Size (chars)",
+        "required": false,
+        "default": 500,
+        "options": []
+      },
+      {
+        "name": "chunk_overlap",
+        "label": "Chunk Overlap (chars)",
+        "required": false,
+        "default": 80,
+        "options": []
+      },
+      {
+        "name": "batch_size",
+        "label": "Batch Size",
+        "required": false,
+        "default": 64,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Embedding Model.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "vector-field-mapper": {
+    "type": "vector-field-mapper",
+    "name": "Field Mapper",
+    "category": "ai_transformation",
+    "description": "Map input fields (id, text, file, page, metadata) to exact target database column names",
+    "summary": "Map input fields (id, text, file, page, metadata) to exact target database column names",
+    "fields": [
+      {
+        "name": "id_source_field",
+        "label": "Source ID Field",
+        "required": false,
+        "default": "id",
+        "options": []
+      },
+      {
+        "name": "text_target_field",
+        "label": "Target Text / Content Column",
+        "required": false,
+        "default": "content",
+        "options": []
+      },
+      {
+        "name": "metadata_target_field",
+        "label": "Target Metadata Column (optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "field_mappings",
+        "label": "Custom Field Mappings (input -> target)",
+        "required": false,
+        "default": "",
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure component parameters (Source ID Field, Target Text / Content Column, Target Metadata Column (optional), Custom Field Mappings (input -> target)).",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "vectorvault-model-target": {
+    "type": "vectorvault-model-target",
+    "name": "Embedding Model Target",
+    "category": "vector",
+    "description": "Choose where to save and register your newly trained embedding model",
+    "summary": "Embedding Model Target Component\nSaves and registers the newly trained custom embedding model into the Embedding Models catalog.",
+    "fields": [
+      {
+        "name": "destination_type",
+        "label": "Target Destination",
+        "required": false,
+        "default": "catalog",
+        "options": []
+      },
+      {
+        "name": "output_model_name",
+        "label": "New Model Name",
+        "required": false,
+        "default": "custom-domain-embedder-v1",
+        "options": []
+      },
+      {
+        "name": "custom_output_dir",
+        "label": "Custom Folder Path",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "create_connector",
+        "label": "Register as Model Connector",
+        "required": false,
+        "default": true,
+        "options": []
+      },
+      {
+        "name": "connector_name",
+        "label": "Connector Name (Optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "notes",
+        "label": "Description / Notes",
+        "required": false,
+        "default": "",
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure component parameters (Target Destination, New Model Name, Custom Folder Path, Register as Model Connector, Connector Name (Optional)).",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "raw-data-source": {
+    "type": "raw-data-source",
+    "name": "Raw Data Source",
+    "category": "vector",
+    "description": "Read raw rows or documents from a file, storage, or relational DB connector",
+    "summary": "Read raw rows or documents from a file, storage, or relational DB connector",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Raw Data Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "max_records",
+        "label": "Max Source Records (0 = all)",
+        "required": false,
+        "default": 0,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Raw Data Connector.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "vectorvault-projector": {
+    "type": "vectorvault-projector",
+    "name": "VectorVault Projector",
+    "category": "ai_transformation",
+    "description": "Cross-model projection (X @ W) with quality metrics",
+    "summary": "VectorVault Projector Component\nProjects a vector stream from an old embedding model into a new model's space (X @ W, in RAM)\n\nModels come from the embedding model registry (/api/models). Each side is resolved in order:\n  1. the model picked in the node              (source_model_id / target_model_id)\n  2. the model of the connected canvas node    (inherited_source_model_id from the Vector Source,\n                                                 inherited_target_model_id from the Vector Target;\n                                                 injected by the workflow runner)\n  3. a model connector saved by older flows    (source_model_connector_id / target_model_connector_id)\n  4. source only: auto-detect the one registered model with a matrix to the target for the stream's size",
+    "fields": [
+      {
+        "name": "source_model_id",
+        "label": "Source Embedding Model",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "target_model_id",
+        "label": "Target Embedding Model",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "normalize_output",
+        "label": "L2-normalize output",
+        "required": false,
+        "default": true,
+        "options": []
+      },
+      {
+        "name": "metrics_sample",
+        "label": "Metrics Sample Size",
+        "required": false,
+        "default": 1000,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure component parameters (Source Embedding Model, Target Embedding Model, L2-normalize output, Metrics Sample Size).",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "vector-source": {
+    "type": "vector-source",
+    "name": "Vector Source",
+    "category": "vector",
+    "description": "Stream vectors from a DB / file connector",
+    "summary": "Vector Source Component\nStreams vectors from a saved DB / file connector",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Source Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "embedding_model_id",
+        "label": "Embedding Model",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "batch_size",
+        "label": "Batch Size",
+        "required": false,
+        "default": 5000,
+        "options": []
+      },
+      {
+        "name": "max_vectors",
+        "label": "Max Vectors",
+        "required": false,
+        "default": 0,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Source Connector.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "vector-target": {
+    "type": "vector-target",
+    "name": "Vector Target",
+    "category": "vector",
+    "description": "Bulk-upsert vectors into a DB / file connector",
+    "summary": "Vector Target Component\nBulk-upserts a vector stream into a saved DB / file connector",
+    "fields": [
+      {
+        "name": "connector_id",
+        "label": "Target Connector",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "embedding_model_id",
+        "label": "Embedding Model",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "create_if_missing",
+        "label": "Create table / collection if missing",
+        "required": false,
+        "default": true,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Target Connector.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "vectorvault-trainer": {
+    "type": "vectorvault-trainer",
+    "name": "Train Embedding Model",
+    "category": "ai_transformation",
+    "description": "Train a custom domain embedding model from raw text data",
+    "summary": "Train Embedding Model Component\nTrains / domain-adapts an embedding model from a raw text file (.csv, .json, .jsonl)\nand registers the resulting custom model in the Embedding Models catalog.",
+    "fields": [
+      {
+        "name": "file_connector_id",
+        "label": "Training Data File",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "base_model_id",
+        "label": "Base Model Architecture",
+        "required": true,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "text_column",
+        "label": "Text Column",
+        "required": false,
+        "default": "text",
+        "options": []
+      },
+      {
+        "name": "positive_column",
+        "label": "Positive Pair Column (Optional)",
+        "required": false,
+        "default": "",
+        "options": []
+      },
+      {
+        "name": "epochs",
+        "label": "Training Epochs",
+        "required": false,
+        "default": 1,
+        "options": []
+      },
+      {
+        "name": "batch_size",
+        "label": "Batch Size",
+        "required": false,
+        "default": 16,
+        "options": []
+      }
+    ],
+    "steps": [
+      "Configure required settings: Training Data File, Base Model Architecture.",
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  },
+  "google-sheets": {
+    "type": "google-sheets",
+    "name": "google-sheets",
+    "category": "",
+    "description": "Spreadsheet operations",
+    "summary": "Spreadsheet operations",
+    "fields": [],
+    "steps": [
+      "Connect upstream inputs (if applicable) and wire the output port to the next workflow node.",
+      "Click Save, then run the workflow to inspect execution results in Simulation Chat."
+    ]
+  }
+}

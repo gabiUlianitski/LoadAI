@@ -22,7 +22,7 @@ import {
 } from '@mui/material';
 import {
   Close as CloseIcon,
-  Save as SaveIcon,
+  Check as CheckIcon,
   Refresh as RefreshIcon,
   Delete as DeleteIcon,
   Add as AddIcon,
@@ -710,7 +710,7 @@ export const ApiRequestConfigPanel: React.FC<ApiRequestConfigPanelProps> = ({
       >
         <Button
           variant="contained"
-          startIcon={<SaveIcon />}
+          startIcon={<CheckIcon />}
           onClick={handleSave}
           sx={{
             px: 3,
@@ -722,7 +722,7 @@ export const ApiRequestConfigPanel: React.FC<ApiRequestConfigPanelProps> = ({
             '&:hover': { background: 'linear-gradient(135deg, #5558e8, #7c4fe0)' },
           }}
         >
-          Save Configuration
+          OK
         </Button>
         <Button
           variant="outlined"

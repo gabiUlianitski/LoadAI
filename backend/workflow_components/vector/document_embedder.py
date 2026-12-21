@@ -1,3 +1,4 @@
+import uuid
 import re
 import asyncio, csv, json
 from pathlib import Path
@@ -193,6 +194,8 @@ class DocumentEmbedderComponent(BaseComponent):
         ConfigField(name="batch_size", label="Batch Size", type=FieldType.NUMBER, default=64, tab="chunking"),
     ]
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
+        _inc_run = uuid.uuid4().hex[:8]
+        _inc_seq = 0
         import hashlib
         from vector_pipeline.embeddings import embed_texts_sync
         from vector_pipeline.connectors import load_connector
@@ -276,7 +279,11 @@ class DocumentEmbedderComponent(BaseComponent):
                 continue
             raw_key = rec.get(id_field) if id_field else None
             if raw_key is not None and str(raw_key).strip():
-                rec_key = str(raw_key).strip()
+                if bool(config.get('incremental_id')):
+                    _inc_seq += 1
+                    rec_key = f'{_inc_run}:{_inc_seq:06d}'
+                else:
+                    rec_key = str(raw_key).strip()
             elif id_field is None and not cfg_embed and rec.get("id") is not None and str(rec.get("id")).strip():
                 rec_key = str(rec["id"]).strip()
             else:
@@ -293,7 +300,10 @@ class DocumentEmbedderComponent(BaseComponent):
             return ExecutionResult(success=False, error=f"No text chunks extracted from '{connector['name']}'")
 
         target_dims = (model_info or {}).get("dimensions")
-        sample_vec = await asyncio.to_thread(embed_texts_sync, model_path, [chunk_items[0]["text"]], target_dims, batch_size)
+        m_key = (model_info or {}).get("api_key")
+        m_url = (model_info or {}).get("base_url")
+        m_prov = (model_info or {}).get("provider")
+        sample_vec = await asyncio.to_thread(embed_texts_sync, model_path, [chunk_items[0]["text"]], target_dims, batch_size, m_key, m_url, m_prov)
         dimensions = int(sample_vec.shape[1])
 
         class EmbeddedDocumentStream(VectorStream):
@@ -301,7 +311,7 @@ class DocumentEmbedderComponent(BaseComponent):
                 items = chunk_items[: self.limit] if self.limit else chunk_items
                 for start in range(0, len(items), self.batch_size):
                     sl = items[start : start + self.batch_size]
-                    vecs = await asyncio.to_thread(embed_texts_sync, model_path, [x["text"] for x in sl], dimensions, self.batch_size)
+                    vecs = await asyncio.to_thread(embed_texts_sync, model_path, [x["text"] for x in sl], dimensions, self.batch_size, m_key, m_url, m_prov)
                     mat = np.asarray(vecs, dtype=np.float32)
                     for engine, normalize in self.projections:
                         mat = engine.project(mat, normalize=normalize)
@@ -313,6 +323,19 @@ class DocumentEmbedderComponent(BaseComponent):
             "vector": str(config.get("vector_target_field") or "").strip(),
             "metadata": str(config.get("metadata_target_field") or "").strip(),
         }
+        # incremental_id final override
+        if bool(config.get('incremental_id')):
+            _run_tok = uuid.uuid4().hex[:8]
+            _orig_fn = getattr(stream, 'batches')
+            async def _inc_fn(*args, _seq=[0], _orig=_orig_fn, _tok=_run_tok, **kwargs):
+                async for _b in _orig(*args, **kwargs):
+                    _new_ids = []
+                    for _ in _b.ids:
+                        _seq[0] += 1
+                        _new_ids.append(f'{_tok}:{_seq[0]:06d}')
+                    _b.ids = _new_ids
+                    yield _b
+            setattr(stream, 'batches', _inc_fn)
         register_stream(stream)
         prev = await stream.peek(min(5, len(chunk_items)))
         return ExecutionResult(

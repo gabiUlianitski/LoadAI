@@ -1,4 +1,4 @@
-"""
+﻿"""
 Supabase over HTTPS (PostgREST, port 443) for pgvector connectors.
 
 Plain PostgreSQL TCP (5432 / 6543) is blocked by many Wi-Fi / cellular / corporate firewalls; HTTPS on
@@ -391,9 +391,21 @@ class SupabaseRestWriter(VectorWriter):
                 props = (_definitions(spec).get(self.table) or {}).get("properties") or {}
                 id_fmt = str((props.get(self.id_column) or {}).get("format") or (props.get(self.id_column) or {}).get("type") or "").lower()
                 self._int_id = any(k in id_fmt for k in ("int", "serial", "numeric", "bigint", "smallint"))
-                self._has_text = "text" in props
-                self._has_content = "content" in props
-                self._has_metadata = "metadata" in props
+                self._props = set(props.keys())
+                self._text_col = str(cfg(self.c, "text_column", "") or "").strip()
+                self._metadata_col = str(cfg(self.c, "metadata_column", "") or "").strip()
+                self._has_text = (self._text_col in self._props) if self._text_col else ("text" in self._props)
+                self._has_content = (not self._text_col) and ("content" in self._props)
+                self._has_metadata = (self._metadata_col in self._props) if self._metadata_col else ("metadata" in self._props)
+                if str(cfg(self.c, "write_mode", "append") or "append").strip().lower() == "overwrite":
+                    del_resp = await _request(
+                        self.client,
+                        "DELETE",
+                        self.url,
+                        params={self.id_column: "not.is.null"},
+                        headers=rest_headers(self.c, self.schema, write=True),
+                    )
+                    raise_for_rest(del_resp, "Supabase REST overwrite clear", self.table)
             except Exception:
                 pass
         except BaseException:
@@ -425,21 +437,26 @@ class SupabaseRestWriter(VectorWriter):
             ):
                 p_dict = pl if isinstance(pl, dict) else {}
                 row: Dict[str, Any] = {self.id_column: self._coerce_id(i), self.column: vector_literal(v)}
+                allowed = getattr(self, "_props", None) or set()
                 if p_dict.get("_mapped_explicit"):
                     for mk, mv in p_dict.items():
                         if not mk.startswith("_") and mk not in (self.id_column, self.column):
-                            row[mk] = mv
+                            if not allowed or mk in allowed:
+                                row[mk] = mv
                     rows.append(row)
                     continue
                 text_body = str(p_dict.get("text") or p_dict.get("content") or "")
+                target_text = getattr(self, "_text_col", "") or "text"
+                target_meta = getattr(self, "_metadata_col", "") or "metadata"
                 if self._has_text:
-                    row["text"] = text_body
+                    row[target_text] = text_body
                 if self._has_content:
                     row["content"] = text_body
                 if self._has_metadata:
-                    row["metadata"] = {**p_dict, "chunk_id": str(i)}
+                    row[target_meta] = {**p_dict, "chunk_id": str(i)}
                 rows.append(row)
-            response = await _request(self.client, "POST", self.url, params={"on_conflict": self.id_column}, json=rows, headers=headers)
+            deduped = list({r[self.id_column]: r for r in rows}.values())
+            response = await _request(self.client, "POST", self.url, params={"on_conflict": self.id_column}, json=deduped, headers=headers)
             raise_for_rest(response, "Supabase REST write", self.table)
 
     async def close(self) -> None:

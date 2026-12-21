@@ -18,6 +18,7 @@ import {
   FormControl,
   IconButton,
   InputLabel,
+  Link,
   MenuItem,
   Paper,
   Select,
@@ -38,6 +39,8 @@ import {
   FolderOpen,
   InsertDriveFile,
   NetworkCheck,
+  OpenInNew,
+  HelpOutline,
   Psychology,
   Refresh,
   Storage,
@@ -73,8 +76,9 @@ const CATEGORY_ICON: Record<ConnectorCategory, ReactElement> = {
   file: <InsertDriveFile fontSize="small" />,
   rdb: <Dns fontSize="small" />,
   storage: <FolderOpen fontSize="small" />,
-  mcp: <Storage fontSize="small" />,
+  integrations: <Dns fontSize="small" />,
   llm: <Psychology fontSize="small" />,
+  scrape: <Dns fontSize="small" />,
 };
 
 const STATUS_STYLE: Record<ConnectorStatus, { bg: string; fg: string; dot: string }> = {
@@ -90,6 +94,7 @@ interface FieldDef {
   number?: boolean;
   half?: boolean;
   required?: boolean;
+  advancedOnly?: boolean;
   helpKey?: string;
   options?: Array<{ value: string; label: string }>;
   defaultValue?: string;
@@ -311,6 +316,94 @@ const PROVIDER_FORMS: Record<string, ProviderForm> = {
     ],
     credentials: [],
   },
+  firecrawl: {
+    config: [
+      {
+        key: 'scrape_type',
+        labelKey: 'Engine Type',
+        options: [
+          { value: 'api', label: 'API (Firecrawl Cloud API)' },
+          { value: 'local', label: 'Local (Built-in Local Scraper)' },
+          { value: 'free', label: 'Free (Zero-Cost Local / Fallback)' },
+        ],
+        defaultValue: 'api',
+        required: true,
+        half: true,
+      },
+      {
+        key: 'base_url',
+        labelKey: 'Main / Base URL',
+        placeholder: 'https://yad2.co.il',
+        half: true,
+      },
+    ],
+    credentials: [
+      { ...API_KEY, required: true, visibleWhen: (c) => String(c.scrape_type || 'api').toLowerCase() === 'api' },
+    ],
+  },
+  searchapi: {
+    config: [
+      {
+        key: 'provider',
+        labelKey: 'Search Provider',
+        options: [
+          { value: 'SearchAPI.io', label: 'SearchAPI.io (Google)' },
+          { value: 'Serper.dev', label: 'Serper.dev (Google)' },
+          { value: 'Tavily', label: 'Tavily (AI Search)' },
+          { value: 'DuckDuckGo (Free Fallback)', label: 'DuckDuckGo (Free)' },
+        ],
+        defaultValue: 'SearchAPI.io',
+        required: true,
+      },
+    ],
+    credentials: [
+      {
+        ...API_KEY,
+        required: true,
+        visibleWhen: (c) => !String(c.provider || 'SearchAPI.io').toLowerCase().includes('duckduckgo'),
+      },
+    ],
+  },
+  slack: {
+    config: [
+      { key: 'auth_type', labelKey: 'Connection Method', options: [{ value: 'bot_token', label: 'Bot Token (xoxb-...)' }, { value: 'webhook', label: 'Incoming Webhook URL' }], defaultValue: 'bot_token', required: true, half: true },
+      { key: 'default_channel', labelKey: 'Default Channel (optional)', placeholder: '#general', half: true },
+    ],
+    credentials: [
+      { key: 'bot_token', labelKey: 'Slack Bot Token (xoxb-...)', required: true, visibleWhen: (c) => String(c.auth_type || 'bot_token') === 'bot_token' },
+      { key: 'webhook_url', labelKey: 'Slack Incoming Webhook URL', required: true, visibleWhen: (c) => String(c.auth_type || 'bot_token') === 'webhook' },
+    ],
+  },
+  gmail: {
+    config: [
+      { key: 'email', labelKey: 'Gmail Address', placeholder: 'you@gmail.com', required: true },
+      { key: 'smtp_port', labelKey: 'SMTP Port', defaultValue: '465', advancedOnly: true },
+      { key: 'imap_port', labelKey: 'IMAP Port', defaultValue: '993', advancedOnly: true },
+    ],
+    credentials: [
+      { key: 'app_password', labelKey: 'Google App Password (16 characters)', placeholder: 'abcd efgh ijkl mnop', required: true },
+    ],
+  },
+  google_sheets: {
+    config: [
+      { key: 'spreadsheet_id', labelKey: 'Default Spreadsheet ID (optional)', placeholder: '1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms', half: true },
+      { key: 'sheet_name', labelKey: 'Default Worksheet Tab (optional)', placeholder: 'Sheet1', half: true },
+    ],
+    credentials: [
+      { key: 'service_account_json', labelKey: 'Service Account JSON (recommended for read & write)', placeholder: '{"type":"service_account","project_id":"...","private_key":"-----BEGIN PRIVATE KEY-----...","client_email":"...@...iam.gserviceaccount.com"}' },
+      { key: 'access_token', labelKey: 'OAuth2 Access Token (optional alternative, ya29...)', half: true },
+      { key: 'api_key', labelKey: 'Google API Key (read-only public sheets, AIza...)', half: true },
+    ],
+  },
+  airtable: {
+    config: [
+      { key: 'base_id', labelKey: 'Default Base ID (optional)', placeholder: 'appXXXXXXXXXXXXXX', half: true },
+      { key: 'table_name', labelKey: 'Default Table Name (optional)', placeholder: 'Contacts', half: true },
+    ],
+    credentials: [
+      { key: 'api_key', labelKey: 'Personal Access Token (pat...)', required: true },
+    ],
+  },
   mcp_server: {
     config: [
       { key: 'transport', labelKey: 'Transport (streamable_http / sse / stdio)', placeholder: 'streamable_http', required: true },
@@ -384,9 +477,14 @@ export default function ConnectorsPage() {
   const [tab, setTab] = useState<ConnectorCategory>('db');
   const [testingIds, setTestingIds] = useState<Set<string>>(new Set());
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [dialogTab, setDialogTab] = useState<'connection' | 'advanced'>('connection');
   const [editing, setEditing] = useState<Connector | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm('db'));
   const [saving, setSaving] = useState(false);
+  const [showCredHelp, setShowCredHelp] = useState(false);
+  const [portChecking, setPortChecking] = useState(false);
+  const [showCustomGoogleApp, setShowCustomGoogleApp] = useState(false);
+  const [portResults, setPortResults] = useState<any[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
 
@@ -407,7 +505,7 @@ export default function ConnectorsPage() {
   }, [fetchConnectors]);
 
   const counts = useMemo(() => {
-    const result: Record<ConnectorCategory, number> = { db: 0, model: 0, file: 0, rdb: 0, storage: 0, mcp: 0, llm: 0 };
+    const result: Record<ConnectorCategory, number> = { db: 0, model: 0, file: 0, rdb: 0, storage: 0, integrations: 0, llm: 0, scrape: 0 };
     connectors.forEach((c) => {
       result[c.category] = (result[c.category] || 0) + 1;
     });
@@ -447,7 +545,7 @@ export default function ConnectorsPage() {
     setEditing(null);
     setForm(emptyForm(tab));
     setFormError(null);
-    setDialogOpen(true);
+    setPortResults([]); setShowCustomGoogleApp(false); setDialogTab('connection'); setDialogOpen(true);
   };
 
   const openEdit = (connector: Connector) => {
@@ -466,7 +564,7 @@ export default function ConnectorsPage() {
       credentials: stringify(connector.credentials),
     });
     setFormError(null);
-    setDialogOpen(true);
+    setPortResults([]); setShowCustomGoogleApp(false); setDialogTab('connection'); setDialogOpen(true);
   };
 
   const handleDuplicate = async (connector: Connector) => {
@@ -491,8 +589,7 @@ export default function ConnectorsPage() {
   };
 
   const buildPayload = (): ConnectorPayload => {
-    const fieldKeys = providerForm.config.map((f) => f.key);
-    const fromForm = Object.fromEntries(fieldKeys.map((k) => [k, form.config[k] ?? '']));
+    const fromForm = Object.fromEntries(providerForm.config.map((f) => [f.key, form.config[f.key] ?? f.defaultValue ?? '']));
     const keepExtras = editing && editing.provider === form.provider;
     const config = keepExtras ? { ...stringify(editing.config), ...fromForm } : fromForm;
     const httpsMode = (form.provider === 'pgvector' || form.provider === 'postgresql') && supabaseMode(form.config) === 'https';
@@ -514,7 +611,7 @@ export default function ConnectorsPage() {
     // Supabase over the HTTPS API needs a project URL (and key) instead of a PostgreSQL host
     const httpsMode = (form.provider === 'pgvector' || form.provider === 'postgresql') && supabaseMode(form.config) === 'https';
     const isRequired = (f: FieldDef) => (httpsMode ? f.key === 'project_url' : f.required);
-    const missing = providerForm.config.find((f) => isRequired(f) && !String(form.config[f.key] ?? '').trim());
+    const missing = providerForm.config.find((f) => isRequired(f) && !String(form.config[f.key] ?? f.defaultValue ?? '').trim());
     if (missing) {
       setFormError(`${t(missing.labelKey)} *`);
       return;
@@ -699,7 +796,7 @@ export default function ConnectorsPage() {
               iconPosition="start"
               label={
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  {category === 'db' ? 'DB' : category === 'llm' ? 'AI / LLM' : t(`connectors.tab.${category}`)}
+                  {category === 'db' ? 'DB' : category === 'integrations' ? 'Integrations' : category === 'llm' ? 'AI / LLM' : category === 'scrape' ? 'Scrape' : t(`connectors.tab.${category}`)}
                   <Chip
                     label={(category === 'db' ? (counts.db || 0) + (counts.rdb || 0) : counts[category])}
                     size="small"
@@ -821,7 +918,7 @@ export default function ConnectorsPage() {
                     {t('connectors.empty')}
                   </Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                    {t(tab === 'rdb' || tab === 'storage' ? 'connectors.empty_hint_generic' : 'connectors.empty_hint')}
+                    {tab === 'integrations' ? 'Create an integration connector to use in Slack, Google Sheets, Gmail, Airtable, Pipedream, or MCP Source nodes.' : t(tab === 'rdb' || tab === 'storage' ? 'connectors.empty_hint_generic' : 'connectors.empty_hint')}
                   </Typography>
                   <Button variant="outlined" startIcon={<Add />} onClick={openCreate} sx={{ borderColor: ACCENT, color: ACCENT }}>
                     {t('connectors.new')}
@@ -837,12 +934,19 @@ export default function ConnectorsPage() {
         <DialogTitle>
           {editing ? `${t('connectors.dialog.edit')}: ${editing.name}` : t('connectors.dialog.new')}
         </DialogTitle>
+        <Box sx={{ borderBottom: 1, borderColor: 'divider', px: 3 }}>
+          <Tabs value={dialogTab} onChange={(_, v) => setDialogTab(v)}>
+            <Tab value="connection" label={t('connectors.connection') || 'Connection'} />
+            <Tab value="advanced" label="Advanced" />
+          </Tabs>
+        </Box>
         <DialogContent dividers sx={{ direction: uiDirection }}>
           {formError && (
             <Alert severity="error" sx={{ mb: 2 }}>
               {formError}
             </Alert>
           )}
+          {dialogTab === 'connection' ? (
           <Grid container spacing={2}>
             <Grid size={{ xs: 12, md: isPgvector ? 3 : 4 }}>
               <TextField
@@ -869,7 +973,7 @@ export default function ConnectorsPage() {
                     <MenuItem key={category} value={category}>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                         {CATEGORY_ICON[category]}
-                        {category === 'llm' ? 'AI / LLM' : t(`connectors.tab.${category}`)}
+                        {category === 'integrations' ? 'Integrations' : category === 'llm' ? 'AI / LLM' : category === 'scrape' ? 'Scrape' : t(`connectors.tab.${category}`)}
                       </Box>
                     </MenuItem>
                   ))}
@@ -954,8 +1058,66 @@ export default function ConnectorsPage() {
                     </Box>
                   </Grid>
                 )}
+                {form.provider === 'gmail' && (
+                  <Grid size={{ xs: 12 }}>
+                    <Box sx={{ p: 1.5, borderRadius: 1.5, bgcolor: 'rgba(234, 67, 53, 0.06)', border: '1px solid rgba(234, 67, 53, 0.25)', display: 'flex', flexDirection: 'column', gap: 0.75 }}>
+                      <Typography variant="subtitle2" sx={{ fontWeight: 700, color: '#EA4335' }}>
+                        How to connect Gmail with a 16-character App Password:
+                      </Typography>
+                      <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.6 }}>
+                        1. Enable <strong>2-Step Verification</strong> on your Google Account.<br />
+                        2. Open <strong>https://myaccount.google.com/apppasswords</strong> (or click <em>Open Google App Passwords</em> below).<br />
+                        3. Enter an app name (e.g., <strong>LoadAI</strong>) and click <strong>Create</strong>.<br />
+                        4. Copy the <strong>16-character password</strong> and paste it into the field below.
+                      </Typography>
+                    </Box>
+                  </Grid>
+                )}
+                {form.provider === 'google_sheets' && (
+                  <Grid size={{ xs: 12 }}>
+                    <Box sx={{ p: 1.5, borderRadius: 1.5, bgcolor: 'rgba(15, 157, 88, 0.08)', border: '1px dashed rgba(15, 157, 88, 0.45)', display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      <Typography variant="body2" color="text.secondary">
+                        <strong>Quick Setup:</strong> Paste your Google Sheet URL below to auto-fill <strong>Spreadsheet ID</strong>, and share the spreadsheet with your Service Account email (<code>...@...gserviceaccount.com</code>).
+                      </Typography>
+                      <TextField
+                        size="small"
+                        fullWidth
+                        placeholder="Paste Google Sheets URL, e.g. https://google.com"
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          const m = val.match(/\/spreadsheets\/d\/([a-zA-Z0-9-_]+)/);
+                          if (m) patchConfig({ spreadsheet_id: m[1] });
+                        }}
+                      />
+                    </Box>
+                  </Grid>
+                )}
+                {form.provider === 'airtable' && (
+                  <Grid size={{ xs: 12 }}>
+                    <Box sx={{ p: 1.5, borderRadius: 1.5, bgcolor: 'rgba(24, 191, 255, 0.08)', border: '1px dashed rgba(24, 191, 255, 0.45)', display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      <Typography variant="body2" color="text.secondary">
+                        <strong>Quick Setup:</strong> Open your Airtable table in a browser and paste its full URL below to auto-fill <strong>Base ID</strong> (<code>app...</code>) and <strong>Table ID</strong> (<code>tbl...</code>).
+                      </Typography>
+                      <TextField
+                        size="small"
+                        fullWidth
+                        placeholder="Paste Airtable URL, e.g. https://airtable.com..."
+                        onChange={(e) => {
+                          const val = e.target.value.trim();
+                          const m = val.match(/(app[a-zA-Z0-9]+)(?:\/(tbl[a-zA-Z0-9]+))?/);
+                          if (m) {
+                            patchConfig({
+                              base_id: m[1],
+                              ...(m[2] ? { table_name: m[2] } : {}),
+                            });
+                          }
+                        }}
+                      />
+                    </Box>
+                  </Grid>
+                )}
                 {providerForm.config
-                  .filter((field) => !field.visibleWhen || field.visibleWhen(form.config))
+                  .filter((field) => !field.advancedOnly && (!field.visibleWhen || field.visibleWhen(form.config)))
                   .map((field) => (
                     <Grid key={field.key} size={{ xs: 12, md: field.half ? 6 : 12 }}>
                       {renderConfigField(field)}
@@ -964,27 +1126,116 @@ export default function ConnectorsPage() {
               </>
             )}
 
-            {!isPgvector && providerForm.credentials.length > 0 && (
+            {!isPgvector && providerForm.credentials.filter((f) => !f.visibleWhen || f.visibleWhen(form.config)).length > 0 && (() => {
+              const apiKeyHelp = (() => {
+                if (form.provider === 'searchapi') {
+                  const sp = String(form.config.provider || 'SearchAPI.io');
+                  if (sp === 'Serper.dev') return { label: 'Get Serper.dev API key', url: 'https://serper.dev' };
+                  if (sp === 'Tavily') return { label: 'Get Tavily API key', url: 'https://tavily.com' };
+                  return { label: 'Get SearchAPI.io API key', url: 'https://searchapi.io' };
+                }
+                if (form.provider === 'firecrawl') return { label: 'Get Firecrawl API key', url: 'https://firecrawl.dev' };
+                if (form.provider === 'openai_llm') return { label: 'Get OpenAI API key', url: 'https://openai.com' };
+                if (form.provider === 'anthropic_llm') return { label: 'Get Anthropic API key', url: 'https://anthropic.com' };
+                if (form.provider === 'gemini_llm') return { label: 'Get Gemini API key', url: 'https://google.com' };
+                if (form.provider === 'gmail') return {
+                  label: 'Open Google App Passwords',
+                  url: 'https://myaccount.google.com/apppasswords',
+                };
+                if (form.provider === 'airtable') return {
+                  label: 'Create Airtable Personal Access Token',
+                  url: 'https://airtable.com',
+                  stepsTitle: 'How to generate your Airtable Personal Access Token:',
+                  steps: [
+                    '1. Click "Create Airtable Personal Access Token" above (or open Airtable ? Account ? Developer hub ? Personal access tokens).',
+                    '2. Click "+ Create new token" and enter a name (e.g., "LoadAI").',
+                    '3. Under Scopes, click "+ Add a scope" and add all three scopes: data.records:read, data.records:write, and schema.bases:read.',
+                    '4. Under Access, click "+ Add a base" and select your base (or choose "All current and future bases in all current and future workspaces").',
+                    '5. Click "Create token", copy the generated token (starts with pat...), and paste it below.',
+                  ],
+                };
+                return null;
+              })();
+              return (
               <>
                 <Grid size={{ xs: 12 }}>
-                  <Divider textAlign="left">
-                    <Typography variant="overline" color="text.secondary">
-                      {t('connectors.credentials')} ({t('common.optional')})
-                    </Typography>
-                  </Divider>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+                    <Divider textAlign="left" sx={{ flex: 1 }}>
+                      <Typography variant="overline" color="text.secondary">
+                        {providerForm.credentials.some((f) => f.required && (!f.visibleWhen || f.visibleWhen(form.config)))
+                          ? t('connectors.credentials')
+                          : `${t('connectors.credentials')} (${t('common.optional')})`}
+                      </Typography>
+                    </Divider>
+                    {apiKeyHelp && (
+                      <Box sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75 }}>
+                        <Link
+                          href={apiKeyHelp.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          underline="hover"
+                          sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.5, fontSize: 12.5, fontWeight: 500, color: ACCENT, whiteSpace: 'nowrap' }}
+                        >
+                          {apiKeyHelp.label}
+                          <OpenInNew sx={{ fontSize: 13 }} />
+                        </Link>
+                        {'steps' in apiKeyHelp && Array.isArray(apiKeyHelp.steps) && apiKeyHelp.steps.length > 0 && (
+                          <Tooltip title={showCredHelp ? 'Hide instructions' : 'How to get credentials'}>
+                            <IconButton
+                              size="small"
+                              aria-label={showCredHelp ? 'Hide instructions' : 'How to get credentials'}
+                              onClick={() => setShowCredHelp((v) => !v)}
+                              sx={{
+                                p: 0.35,
+                                flexShrink: 0,
+                                color: showCredHelp ? ACCENT : 'text.secondary',
+                                border: '1px solid',
+                                borderColor: showCredHelp ? ACCENT : 'divider',
+                                borderRadius: '50%',
+                              }}
+                            >
+                              <HelpOutline sx={{ fontSize: 15 }} />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                      </Box>
+                    )}
+                  </Box>
+                  {apiKeyHelp && 'steps' in apiKeyHelp && Array.isArray(apiKeyHelp.steps) && apiKeyHelp.steps.length > 0 && showCredHelp && (
+                    <Box
+                      sx={{
+                        mt: 1,
+                        p: 1.5,
+                        borderRadius: 1.5,
+                        bgcolor: 'action.hover',
+                        border: '1px solid',
+                        borderColor: 'divider',
+                      }}
+                    >
+                      <Typography variant="caption" sx={{ fontWeight: 600, display: 'block', mb: 0.5, color: 'text.primary' }}>
+                        {('stepsTitle' in apiKeyHelp && apiKeyHelp.stepsTitle) || 'Setup Instructions:'}
+                      </Typography>
+                      {apiKeyHelp.steps.map((step: string, idx: number) => (
+                        <Typography key={idx} variant="caption" sx={{ display: 'block', color: 'text.secondary', lineHeight: 1.6 }}>
+                          {step}
+                        </Typography>
+                      ))}
+                    </Box>
+                  )}
                   {editing?.has_credentials && (
                     <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
                       {t('connectors.credentials_hint')}
                     </Typography>
                   )}
                 </Grid>
-                {providerForm.credentials.map((field) => (
+                {providerForm.credentials.filter((f) => !f.visibleWhen || f.visibleWhen(form.config)).map((field) => (
                   <Grid key={field.key} size={{ xs: 12, md: providerForm.credentials.length > 1 ? 6 : 12 }}>
                     <TextField
                       fullWidth
                       size="small"
                       type="password"
                       autoComplete="new-password"
+                      required={Boolean(field.required)}
                       label={t(field.labelKey)}
                       value={form.credentials[field.key] ?? ''}
                       onChange={(e) => setCredentialValue(field.key, e.target.value)}
@@ -993,8 +1244,89 @@ export default function ConnectorsPage() {
                   </Grid>
                 ))}
               </>
-            )}
+              );
+            })()}
           </Grid>
+          ) : (
+          <Grid container spacing={2}>
+            {form.provider === 'gmail' && (
+              <Grid size={{ xs: 12 }}>
+                <Box sx={{ p: 1.5, borderRadius: 1.5, border: '1px solid', borderColor: 'divider', bgcolor: 'action.hover', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                    <Box>
+                      <Typography variant='subtitle2' fontWeight={600}>Gmail Network & Port Configuration</Typography>
+                      <Typography variant='caption' color='text.secondary'>Test which Gmail ports are open on your network and select the active ports.</Typography>
+                    </Box>
+                    <Button size='small' variant='outlined' disabled={portChecking} startIcon={portChecking ? <CircularProgress size={14} /> : <NetworkCheck />} onClick={async () => { setPortChecking(true); try { const r = await connectorsApi.checkPorts('gmail'); setPortResults(r.results || []); } catch (e) { setFeedback({ message: String(e), severity: 'error' }); } finally { setPortChecking(false); } }}>{portChecking ? 'Checking...' : 'Check Ports (465 / 587 / 993)'}</Button>
+                  </Box>
+                  {portResults.length > 0 && (
+                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
+                      {portResults.map((pr) => (
+                        <Tooltip key={pr.key} title={pr.message || ''} arrow>
+                          <Chip size='small' color={pr.open ? 'success' : 'error'} variant={pr.open ? 'filled' : 'outlined'} label={`${pr.protocol} (${pr.port}): ${pr.open ? 'OPEN (' + pr.latency_ms + ' ms)' : 'BLOCKED'}`} onClick={pr.open ? () => { if (pr.key.startsWith('smtp')) patchConfig({ smtp_port: String(pr.port) }); else patchConfig({ imap_port: String(pr.port) }); } : undefined} />
+                        </Tooltip>
+                      ))}
+                    </Box>
+                  )}
+                  <Grid container spacing={2}>
+                    <Grid size={{ xs: 12, md: 6 }}>
+                      <FormControl fullWidth size='small'><InputLabel>SMTP Port</InputLabel><Select label='SMTP Port' value={String(form.config.smtp_port || '465')} onChange={(e) => patchConfig({ smtp_port: String(e.target.value) })}><MenuItem value='465'>465 ? SMTP SSL (Recommended)</MenuItem><MenuItem value='587'>587 ? SMTP STARTTLS</MenuItem></Select></FormControl>
+                    </Grid>
+                    <Grid size={{ xs: 12, md: 6 }}>
+                      <FormControl fullWidth size='small'><InputLabel>IMAP Port</InputLabel><Select label='IMAP Port' value={String(form.config.imap_port || '993')} onChange={(e) => patchConfig({ imap_port: String(e.target.value) })}><MenuItem value='993'>993 ? IMAPS SSL</MenuItem><MenuItem value='143'>143 ? IMAP STARTTLS</MenuItem></Select></FormControl>
+                    </Grid>
+                  </Grid>
+                </Box>
+              </Grid>
+            )}
+            <Grid size={{ xs: 12 }}>
+              <Typography variant="body2" color="text.secondary">
+                Configure batching, parallel concurrency, retry behavior, and timeouts for this connector.
+              </Typography>
+            </Grid>
+            <Grid size={{ xs: 12, md: 4 }}>
+              <TextField fullWidth size="small" type="number" label="Batch Size (records / request)"
+                value={form.config.batch_size ?? 10}
+                onChange={(e) => patchConfig({ batch_size: String(Math.max(1, Math.min(100, Number(e.target.value) || 10))) })}
+                helperText="Airtable API max is 10 per request" slotProps={{ htmlInput: { min: 1, max: 100 } }} />
+            </Grid>
+            <Grid size={{ xs: 12, md: 4 }}>
+              <TextField fullWidth size="small" type="number" label="Parallel Concurrency (workers)"
+                value={form.config.concurrency ?? 5}
+                onChange={(e) => patchConfig({ concurrency: String(Math.max(1, Math.min(20, Number(e.target.value) || 5))) })}
+                helperText="Airtable limit is ~5 req/sec per base" slotProps={{ htmlInput: { min: 1, max: 20 } }} />
+            </Grid>
+            <Grid size={{ xs: 12, md: 4 }}>
+              <TextField fullWidth size="small" type="number" label="Max Retries (on 429 rate limit)"
+                value={form.config.max_retries ?? 5}
+                onChange={(e) => patchConfig({ max_retries: String(Math.max(0, Math.min(15, Number(e.target.value) || 5))) })}
+                slotProps={{ htmlInput: { min: 0, max: 15 } }} />
+            </Grid>
+            <Grid size={{ xs: 12, md: 4 }}>
+              <TextField fullWidth size="small" type="number" label="Request Timeout (seconds)"
+                value={form.config.timeout_sec ?? 60}
+                onChange={(e) => patchConfig({ timeout_sec: String(Math.max(5, Math.min(600, Number(e.target.value) || 60))) })}
+                slotProps={{ htmlInput: { min: 5, max: 600 } }} />
+            </Grid>
+            <Grid size={{ xs: 12, md: 4 }}>
+              <TextField fullWidth size="small" type="number" label="Max Records Limit"
+                value={form.config.max_records_cap ?? 50000}
+                onChange={(e) => patchConfig({ max_records_cap: String(Math.max(100, Number(e.target.value) || 50000)) })}
+                slotProps={{ htmlInput: { min: 100, max: 500000 } }} />
+            </Grid>
+            <Grid size={{ xs: 12, md: 4 }}>
+              <FormControl fullWidth size="small">
+                <InputLabel>Auto Typecast Values</InputLabel>
+                <Select label="Auto Typecast Values"
+                  value={String(form.config.typecast) === 'false' ? 'false' : 'true'}
+                  onChange={(e) => patchConfig({ typecast: e.target.value })}>
+                  <MenuItem value="true">Enabled (Recommended)</MenuItem>
+                  <MenuItem value="false">Strict Types</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+          </Grid>
+          )}
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2 }}>
           <Button onClick={() => setDialogOpen(false)} disabled={saving}>

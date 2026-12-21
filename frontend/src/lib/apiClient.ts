@@ -54,3 +54,20 @@ export function installApiInterceptor(onUnauthorized?: () => void) {
     return resp;
   };
 }
+
+export async function apiFetch<T = any>(path: string, init?: RequestInit): Promise<T> {
+  const url = path.startsWith('http') ? path : `${API_BASE_URL}/api${path.startsWith('/') ? path : `/${path}`}`;
+  const resp = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!resp.ok) {
+    let detail = `${resp.status} ${resp.statusText}`;
+    try {
+      const body = await resp.json();
+      if (body?.detail) detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);
+    } catch {}
+    throw new Error(detail);
+  }
+  return resp.json();
+}

@@ -4,7 +4,7 @@ import { Alert, Box, Button, Chip, Collapse, IconButton, List, ListItemButton, L
 import { API_BASE_URL } from '../config';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  Schema, AccountTree, ViewModule, Api, Hub, Psychology, Translate, AdminPanelSettings,
+  Schema, History, AccountTree, ViewModule, Api, Hub, Psychology, Translate, AdminPanelSettings,
   AutoAwesome, ChevronLeft, ChevronRight, Logout, ExpandMore, Folder, FolderOpen, NightsStay,
 } from '@mui/icons-material';
 import type { ReactNode } from 'react';
@@ -33,6 +33,7 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { labelKey: 'nav.workflow_builder', path: '/advanced-workflow', icon: <Schema fontSize="small" /> },
+    { labelKey: 'Executions', path: '/executions', icon: <History fontSize="small" /> },
   { labelKey: 'nav.state_flows', path: '/state-machine', icon: <AccountTree fontSize="small" /> },
   { labelKey: 'nav.templates', path: '/templates', icon: <ViewModule fontSize="small" /> },
   { labelKey: 'nav.api_registry', path: '/api-builder', icon: <Api fontSize="small" /> },
@@ -90,12 +91,24 @@ const currentOpenProjectId = openProjectId === '' ? null : (openProjectId ?? act
     });
   };
 
-  const handleSelectProjectItem = (projectId: string, path: string) => {
-    setOpenProjectId(projectId);
-    if (projectId !== activeProjectId) {
-      setActiveProject(projectId);
+  const guardedNavigate = (action: () => void) => {
+    const guard = (window as any).__loadaiGuardLeave as ((cb: () => void) => void) | undefined;
+    if (guard) {
+      guard(action);
+    } else {
+      action();
     }
-    navigate(path);
+  };
+
+  const handleSelectProjectItem = (projectId: string, path: string) => {
+    if (projectId === activeProjectId && location.pathname.startsWith(path)) return;
+    guardedNavigate(() => {
+      setOpenProjectId(projectId);
+      if (projectId !== activeProjectId) {
+        setActiveProject(projectId);
+      }
+      navigate(path);
+    });
   };
 
   return (
@@ -143,7 +156,7 @@ const currentOpenProjectId = openProjectId === '' ? null : (openProjectId ?? act
                 return (
                   <ListItemButton
                     key={`default-${item.path}`}
-                    onClick={() => navigate(item.path)}
+                    onClick={() => { if (!location.pathname.startsWith(item.path)) guardedNavigate(() => navigate(item.path)); }}
                     sx={{
                       borderRadius: 1.5,
                       mb: 0.5,
@@ -199,8 +212,10 @@ const currentOpenProjectId = openProjectId === '' ? null : (openProjectId ?? act
                 <ListItemButton
                   onClick={() => {
                     if (!isProjActive) {
-                      setActiveProject(proj.id);
-                      setOpenProjectId(proj.id);
+                      guardedNavigate(() => {
+                        setActiveProject(proj.id);
+                        setOpenProjectId(proj.id);
+                      });
                     } else {
                       toggleProjectSnooze(proj.id);
                     }
@@ -356,7 +371,7 @@ const currentOpenProjectId = openProjectId === '' ? null : (openProjectId ?? act
                 size="small"
                 variant="outlined"
                 startIcon={<AdminPanelSettings />}
-                onClick={() => navigate('/admin')}
+                onClick={() => guardedNavigate(() => navigate('/admin'))}
                 sx={{ color: '#e9d5ff', borderColor: 'rgba(139,92,246,0.6)', '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139,92,246,0.18)' } }}
               >
                 Admin Portal

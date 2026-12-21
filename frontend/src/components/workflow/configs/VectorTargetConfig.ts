@@ -19,7 +19,14 @@ export const VectorTargetConfig: ComponentConfig = {
       tab: 'basic',
     },
     {
-      name: 'collection',
+      name: 'write_mode',
+    label: 'Write Mode',
+    type: 'select',
+    default: 'append',
+    options: ['append', 'overwrite'],
+  },
+  {
+    name: 'collection',
       label: 'Target Table / Collection',
       type: 'text',
       placeholder: 'Select or enter target table name...',

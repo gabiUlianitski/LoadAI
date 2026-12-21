@@ -1,4 +1,5 @@
 import { runComponentValidation } from './componentValidation';
+import ComponentHelpButton from './ComponentHelpButton';
 import React, { useEffect, useState } from 'react';
 import { connectorsApi } from '../../lib/connectors';
 import ConnectorSelect from './ConnectorSelect';
@@ -20,7 +21,7 @@ import {
   InputLabel,
 } from '@mui/material';
 import { 
-  Delete, Save, Close, Refresh, Add, DataObject, FolderOpen, 
+  Delete, Check, Close, Refresh, Add, DataObject, FolderOpen, 
   Code, ViewModule, Storage, Message, InsertDriveFile, ChevronRight, 
   Functions, Input, Output, LocationOn, Download, Upload 
 } from '@mui/icons-material';
@@ -58,6 +59,7 @@ interface TransformDataDialogProps {
   node: WorkflowNode;
   mode?: 'transform' | 'source';
   upstreamNode?: WorkflowNode;
+  downstreamNode?: WorkflowNode;
   component: any;
   flowVariables?: FlowVariable[];
   globalVariables?: FlowVariable[];
@@ -70,7 +72,8 @@ interface TransformDataDialogProps {
 export default function TransformDataDialog({ 
   node,
   mode = 'transform',
-  upstreamNode, 
+  upstreamNode,
+  downstreamNode, 
   component, 
   flowVariables = [],
   globalVariables = [],
@@ -79,6 +82,21 @@ export default function TransformDataDialog({
   isMaximized,
   onToggleMaximize
 }: TransformDataDialogProps) {
+  const extractNodeFieldNames = (cfg?: Record<string, any>, preferIn = false): string[] => {
+    if (!cfg) return [];
+    const pick = (arr: any): string[] =>
+      Array.isArray(arr)
+        ? arr.map((f: any) => (typeof f === 'string' ? f : String(f?.name || f?.field || ''))).filter(Boolean)
+        : [];
+    const primary = preferIn ? pick(cfg.in_fields) : pick(cfg.output_fields);
+    if (primary.length > 0) return primary;
+    const secondary = preferIn ? pick(cfg.output_fields) : pick(cfg.in_fields);
+    if (secondary.length > 0) return secondary;
+    const sel = pick(cfg.selected_fields);
+    if (sel.length > 0) return sel;
+    return pick(cfg.parsed_fields);
+  };
+
   const [activeTab, setActiveTab] = useState(0);
   const [locationSubTab, setLocationSubTab] = useState(0); // 0 = Input Location, 1 = Output Location
   const [config, setConfig] = useState<Record<string, any>>(() => {
@@ -124,6 +142,7 @@ export default function TransformDataDialog({
       transformation_mode: base.transformation_mode || 'blocks',
       transformation_blocks: base.transformation_blocks || [],
       transformation_code: base.transformation_code || '',
+      code_language: base.code_language || 'javascript',
       output_format: base.output_format || 'json',
       output_delimiter: base.output_delimiter || ',',
       output_destination: base.output_destination || 'variable',
@@ -365,79 +384,49 @@ export default function TransformDataDialog({
   }, []);
 
   useEffect(() => {
-    if (upstreamNode?.type === 'api-request') {
-      const apiCfg = upstreamNode.config || {};
-      const sampleData = apiCfg.external_api_sample;
-      const apiFieldsList: string[] = Array.isArray(apiCfg.external_api_fields) ? apiCfg.external_api_fields : [];
-
-      const flattenApi = (obj: any, prefix = ''): ParsedField[] => {
-        const out: ParsedField[] = [];
-        if (Array.isArray(obj)) {
-          if (obj.length > 0) out.push(...flattenApi(obj[0], prefix));
-        } else if (obj && typeof obj === 'object') {
-          for (const key of Object.keys(obj)) {
-            const path = prefix ? `${prefix}.${key}` : key;
-            const val = obj[key];
-            const ftype = Array.isArray(val) ? 'array' : (typeof val as ParsedField['type']);
-            out.push({ name: path, type: ftype, sample: String(val ?? '').substring(0, 50) });
-            if (val && typeof val === 'object') out.push(...flattenApi(val, path));
-          }
-        }
-        return out;
-      };
-
-      const seen = new Set<string>();
-      const parsedFromSample: ParsedField[] = [];
-      if (sampleData !== undefined && sampleData !== null) {
-        for (const f of flattenApi(sampleData)) {
-          if (!seen.has(f.name)) {
-            seen.add(f.name);
-            parsedFromSample.push(f);
-          }
-        }
-      }
-
-      const fallbackFields: ParsedField[] = apiFieldsList
-        .map((raw) => raw.replace(/^\[\]\.?/, '').replace(/\[\]/g, ''))
-        .filter((name, i, arr) => name && arr.indexOf(name) === i)
-        .map((name) => ({ name, type: 'string' as ParsedField['type'], sample: '' }));
-
-      const nextParsed = parsedFromSample.length > 0 ? parsedFromSample : fallbackFields;
-      const sampleText = sampleData !== undefined && sampleData !== null
-        ? JSON.stringify(Array.isArray(sampleData) ? sampleData.slice(0, 5) : sampleData, null, 2)
-        : (fallbackFields.length > 0
-            ? JSON.stringify([Object.fromEntries(fallbackFields.filter((f) => !f.name.includes('.')).map((f) => [f.name, '']))], null, 2)
-            : '');
-
-      if (nextParsed.length > 0 || sampleText) {
-        setConfig((prev) => {
-          const validSet = new Set(nextParsed.map((f) => f.name));
-          const pruned = (prev.selected_fields || []).filter((n: string) => validSet.has(n));
-          return {
-            ...prev,
-            input_source: 'message',
-            input_format: 'json',
-            input_sample: sampleText || prev.input_sample,
-            parsed_fields: nextParsed.length > 0 ? nextParsed : prev.parsed_fields,
-            selected_fields: pruned.length > 0 ? pruned : nextParsed.map((f) => f.name),
-          };
-        });
-      }
-      return;
+    if (mode !== 'transform' || !upstreamNode) return;
+    const uCfg = upstreamNode.config || {};
+    const uParsedList: ParsedField[] = Array.isArray(uCfg.parsed_fields) ? uCfg.parsed_fields : [];
+    const uMetaByName = new Map<string, ParsedField>(
+      uParsedList.map((f: any) => {
+        const name = typeof f === 'string' ? f : String(f?.name || '');
+        return [name, typeof f === 'object' && f ? f : { name, type: 'string', sample: '' }];
+      }),
+    );
+    const uNames = extractNodeFieldNames(uCfg, false);
+    if (uNames.length > 0) {
+      const nextParsed = uNames.map((name) => uMetaByName.get(name) || { name, type: 'string' as const, sample: '' });
+      const validSet = new Set(uNames);
+      setConfig((prev) => {
+        const kept = (prev.selected_fields || []).filter((n: string) => validSet.has(n));
+        return {
+          ...prev,
+          parsed_fields: nextParsed,
+          selected_fields: kept.length > 0 ? kept : uNames,
+        };
+      });
     }
+  }, [mode, upstreamNode]);
 
-    const uCfg = upstreamNode?.config || {};
-    const hasUpstreamSchema =
-      (Array.isArray(uCfg.parsed_fields) && uCfg.parsed_fields.length > 0) ||
-      (Array.isArray(uCfg.output_fields) && uCfg.output_fields.length > 0) ||
-      (Array.isArray(uCfg.selected_fields) && uCfg.selected_fields.length > 0);
-    if (hasUpstreamSchema) return;
-    const connId = uCfg.connector_id;
-    if (!connId) return;
-    loadSampleFromConnector(connId, uCfg.source_file || undefined);
-  }, [upstreamNode?.id, upstreamNode?.type, upstreamNode?.config?.connector_id, upstreamNode?.config?.external_api_sample, upstreamNode?.config?.external_api_fields]);
+  useEffect(() => {
+    if (mode !== 'transform' || !downstreamNode) return;
+    const targetCols = extractNodeFieldNames(downstreamNode.config, true);
+    if (targetCols.length === 0) return;
+    setConfig((prev: any) => {
+      if ((prev.output_mappings || []).length > 0 || (prev.output_fields || []).length > 0) return prev;
+      const inSet = new Set(
+        (prev.selected_fields?.length ? prev.selected_fields : (prev.parsed_fields || []).map((f: any) => f.name)).filter(Boolean)
+      );
+      const newMappings = targetCols.map((col) => ({
+        source: inSet.has(col) ? col : '',
+        target: col,
+      }));
+      const newOutFields = targetCols.map((name) => ({ name, type: 'string' }));
+      return { ...prev, output_mappings: newMappings, output_fields: newOutFields };
+    });
+  }, [mode, downstreamNode]);
 
-  const toggleNode = (path: string) => {
+    const toggleNode = (path: string) => {
     setExpandedNodes(prev => ({ ...prev, [path]: !prev[path] }));
   };
 
@@ -605,34 +594,6 @@ export default function TransformDataDialog({
     '& .MuiSelect-icon': { color: '#f1f5f9' },
     '& .MuiInputLabel-root': { color: '#e2e8f0' },
   };
-
-    useEffect(() => {
-    if (mode !== 'transform' || !upstreamNode) return;
-    const uc = upstreamNode.config || {};
-    const rawUp: ParsedField[] = Array.isArray(uc.parsed_fields) && uc.parsed_fields.length > 0 ? uc.parsed_fields
-      : Array.isArray(uc.output_fields) && uc.output_fields.length > 0 ? uc.output_fields.map((n: any) => ({ name: typeof n === 'string' ? n : String(n?.name || ''), type: 'string' as const }))
-      : Array.isArray(uc.selected_fields) && uc.selected_fields.length > 0 ? uc.selected_fields.map((n: string) => ({ name: n, type: 'string' as const }))
-      : Array.isArray(uc.external_api_fields) ? uc.external_api_fields.map((n: string) => ({ name: n, type: 'string' as const })) : [];
-    const allowedOut: string[] = Array.isArray(uc.output_fields) && uc.output_fields.length > 0
-      ? uc.output_fields.map((f: any) => (typeof f === 'string' ? f : String(f?.name || f?.field || ''))).filter(Boolean)
-      : Array.isArray(uc.selected_fields) && uc.selected_fields.length > 0
-        ? uc.selected_fields.map((f: any) => String(f)).filter(Boolean)
-        : rawUp.map((f) => f.name);
-    const allowedSet = new Set(allowedOut);
-    const up = allowedOut.length > 0 ? rawUp.filter((f) => allowedSet.has(f.name)) : rawUp;
-    const finalUp = up.length > 0 ? up : allowedOut.map((n) => ({ name: n, type: 'string' as const }));
-    if (finalUp.length > 0) {
-      const validSet = new Set(finalUp.map((f) => f.name));
-      setConfig((prev) => {
-        const kept = (prev.selected_fields || []).filter((n: string) => validSet.has(n));
-        return {
-          ...prev,
-          parsed_fields: finalUp,
-          selected_fields: kept.length > 0 ? kept : finalUp.map((f) => f.name),
-        };
-      });
-    }
-  }, [mode, upstreamNode]);
 
   const parseSample = () => {
     const sample = config.input_sample.trim();
@@ -947,6 +908,7 @@ export default function TransformDataDialog({
           >
             Log: {(config.log_level || 'normal') === 'verbose' ? 'Verbose' : 'Normal'}
           </Button>
+          <ComponentHelpButton component={component} nodeType={node?.type} />
           <IconButton size="small" onClick={onToggleMaximize} sx={{ color: '#e2e8f0', '&:hover': { color: '#6366f1' } }} title={isMaximized ? 'Minimize' : 'Maximize'}>
             {isMaximized ? <Box sx={{ fontSize: 14, fontWeight: 'bold' }}>⊟</Box> : <Box sx={{ fontSize: 14, fontWeight: 'bold' }}>⊞</Box>}
           </IconButton>
@@ -1539,7 +1501,25 @@ export default function TransformDataDialog({
               </Box>
             ) : (
               <Box>
-                <Typography sx={{ fontSize: 13.5, color: '#f8fafc', mb: 0.5, fontWeight: 500, textAlign: 'right' }}>Transformation Code (JavaScript)</Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                    <Typography sx={{ fontSize: 13, color: '#cbd5e1', fontWeight: 500 }}>Language:</Typography>
+                    <FormControl size="small" sx={{ minWidth: 150 }}>
+                      <Select
+                        value={config.code_language || 'javascript'}
+                        onChange={(e) => setConfig({ ...config, code_language: String(e.target.value) })}
+                        sx={{ ...inputSx, '& .MuiSelect-select': { py: 0.45, px: 1.25, fontSize: 13, fontWeight: 600 } }}
+                        MenuProps={{ PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#f8fafc', fontSize: 13 } } } }}
+                      >
+                        <MenuItem value="javascript">JavaScript</MenuItem>
+                        <MenuItem value="python">Python</MenuItem>
+                      </Select>
+                    </FormControl>
+                  </Box>
+                  <Typography sx={{ fontSize: 13.5, color: '#f8fafc', fontWeight: 500 }}>
+                    Transformation Code ({(config.code_language || 'javascript') === 'python' ? 'Python' : 'JavaScript'})
+                  </Typography>
+                </Box>
                 <Box sx={{ display: 'flex', gap: 2 }}>
                   {/* Sidebar */}
                   <Box sx={{ width: 225, bgcolor: '#1a1a2e', borderRadius: 1, border: '1px solid #3a3a5a', overflow: 'hidden', alignSelf: 'flex-start' }}>
@@ -1549,7 +1529,7 @@ export default function TransformDataDialog({
                         sx={{ display: 'flex', alignItems: 'center', gap: 0.5, p: 0.75, cursor: 'pointer', bgcolor: '#252540', borderBottom: '1px solid #3a3a5a', '&:hover': { bgcolor: '#2a2a4a' } }}>
                         <ChevronRight sx={{ fontSize: 14, color: '#cbd5e1', transform: expandedNodes.jsFunctions ? 'rotate(90deg)' : 'none', transition: 'transform 0.2s' }} />
                         <Functions sx={{ fontSize: 14, color: '#8b5cf6' }} />
-                        <Typography sx={{ fontSize: 13.5, color: '#e2e8f0', fontWeight: 600 }}>JS Functions</Typography>
+                        <Typography sx={{ fontSize: 13.5, color: '#e2e8f0', fontWeight: 600 }}>{(config.code_language || 'javascript') === 'python' ? 'Helper Functions' : 'JS Functions'}</Typography>
                       </Box>
                       {expandedNodes.jsFunctions && (
                         <Box sx={{ maxHeight: 250, overflowY: 'auto', '&::-webkit-scrollbar': { width: 4 }, '&::-webkit-scrollbar-thumb': { background: '#4a4a6a', borderRadius: 2 } }}>
@@ -1713,7 +1693,9 @@ export default function TransformDataDialog({
                   <Box sx={{ flex: 1 }}>
                     <TextField fullWidth multiline rows={12} value={config.transformation_code}
                       onChange={(e) => setConfig({ ...config, transformation_code: e.target.value })}
-                      placeholder={`// input - input object with all fields\n// output - output object to return\n\nconst result = {\n  fullName: input.firstName + ' ' + input.lastName,\n  isAdult: input.age >= 18,\n};\n\nreturn result;`}
+                      placeholder={(config.code_language || 'javascript') === 'python'
+                        ? `# input - dict with all fields (also input.fieldName)\n# output - dict to populate (or return a dict)\n# vars / global_vars - workflow & global variables\n\noutput['fullName'] = f"{input.get('firstName', '')} {input.get('lastName', '')}".strip()\noutput['isAdult'] = (input.get('age') or 0) >= 18`
+                        : `// input - input object with all fields\n// output - output object to return\n\nconst result = {\n  fullName: input.firstName + ' ' + input.lastName,\n  isAdult: input.age >= 18,\n};\n\nreturn result;`}
                       inputProps={{ spellCheck: false }}
                       sx={{ ...inputSx, '& .MuiInputBase-root': { bgcolor: '#121224' }, '& .MuiInputBase-input': { fontFamily: "'Cascadia Code', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace", fontSize: 14, lineHeight: 1.65, letterSpacing: '0.02em', color: '#f8fafc', WebkitFontSmoothing: 'antialiased', direction: 'ltr', textAlign: 'left' } }}
                     />
@@ -1770,10 +1752,8 @@ export default function TransformDataDialog({
 
       {/* Footer - Compact */}
       <Box sx={{ display: 'flex', gap: 1, px: 2, py: 1, borderTop: '1px solid #3a3a5a', bgcolor: '#252540', flexShrink: 0 }}>
-        <Button variant="contained" size="small" startIcon={<Save sx={{ fontSize: 14 }} />} onClick={handleSave}
-          sx={{ px: 2, py: 0.5, fontSize: 13.5, background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', fontWeight: 600, boxShadow: '0 2px 8px rgba(99, 102, 241, 0.3)', '&:hover': { background: 'linear-gradient(135deg, #5558e8, #7c4fe0)' } }}>
-          Save
-        </Button>
+        <Button variant="contained" size="small" startIcon={<Check sx={{ fontSize: 14 }} />} onClick={handleSave}
+          sx={{ px: 2, py: 0.5, fontSize: 13.5, background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', fontWeight: 600, boxShadow: '0 2px 8px rgba(99, 102, 241, 0.3)', '&:hover': { background: 'linear-gradient(135deg, #5558e8, #7c4fe0)' } }}>OK</Button>
         <Button variant="outlined" size="small" onClick={onClose} sx={{ px: 2, py: 0.5, fontSize: 13.5, color: '#f1f5f9', borderColor: '#4a4a6a', '&:hover': { borderColor: '#6a6a8a', bgcolor: 'rgba(100, 100, 140, 0.1)' } }}>
           Cancel
         </Button>

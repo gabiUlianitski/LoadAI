@@ -16,12 +16,14 @@ const STATUS_COLOR: Record<string, string> = { connected: '#22c55e', untested: '
 interface ConnectorSelectProps {
   value: string;
   categories: ConnectorCategory[];
+  providers?: string[];
   onChange: (connectorId: string) => void;
   onFilenameChange?: (filename: string) => void;
   sx?: Record<string, any>;
 }
 
-export default function ConnectorSelect({ value, categories, onChange, onFilenameChange, sx }: ConnectorSelectProps) {
+export default function ConnectorSelect({ value, categories, providers, onChange, onFilenameChange, sx }: ConnectorSelectProps) {
+  const providerKey = (providers || []).join(',');
   const { t } = useLabels();
   const [connectors, setConnectors] = useState<Connector[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,13 +46,15 @@ export default function ConnectorSelect({ value, categories, onChange, onFilenam
       const cats = categoryKey ? (categoryKey.split(',') as ConnectorCategory[]) : undefined;
       const list = await connectorsApi.list(cats);
       const rawOnly = cats && cats.includes('storage') && !cats.includes('db');
-      setConnectors(rawOnly ? list.filter((c) => !c.dimensions && c.provider !== 'npy') : list);
+      let filtered = rawOnly ? list.filter((c) => !c.dimensions && c.provider !== 'npy') : list;
+      if (providerKey) { const allow = new Set(providerKey.split(',')); filtered = filtered.filter((c) => allow.has(String(c.provider || '').toLowerCase())); }
+      setConnectors(filtered);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setLoading(false);
     }
-  }, [categoryKey]);
+  }, [categoryKey, providerKey]);
 
   useEffect(() => {
     load();
