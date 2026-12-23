@@ -170,8 +170,8 @@ class GmailSourceComponent(BaseComponent):
     ]
 
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from database import get_connection
-        from vector_pipeline.connectors import SELECT_COLUMNS, row_to_internal
+        from core.database import get_connection
+        from engine.connectors import SELECT_COLUMNS, row_to_internal
         conn_id = str(config.get("connector_id") or "").strip()
         if not conn_id:
             return ExecutionResult(success=False, error="Select a Gmail connector")

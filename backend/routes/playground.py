@@ -4,9 +4,9 @@ from typing import Any, Dict, List, Optional
 import json, os, urllib.request
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
-from auth import ProjectContext, require_permission
+from core.auth import ProjectContext, require_permission
 from pydantic import BaseModel
-from database import get_connection
+from core.database import get_connection
 
 router = APIRouter()
 
@@ -154,8 +154,8 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
                     model_path = req.model_id
                     model_label = req.model_id
 
-        from vector_pipeline.embeddings import embed_texts_sync, cosine_sim_scores
-        from vector_pipeline.embedding_models import load_model
+        from engine.embeddings import embed_texts_sync, cosine_sim_scores
+        from engine.embedding_models import load_model
         _mrec = await load_model(req.model_id)
         _mkey = (_mrec or {}).get("api_key")
         _murl = (_mrec or {}).get("base_url")
@@ -165,9 +165,9 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
         q_emb = q_emb[0]
 
         if req.mode == "vectordb" and req.connector_id:
-            from vector_pipeline.connectors import load_connector
-            from vector_pipeline.io import cfg as vcfg, http_base, quote_ident
-            from vector_pipeline.pgconn import close_connection, connect as pg_connect
+            from engine.connectors import load_connector
+            from engine.io import cfg as vcfg, http_base, quote_ident
+            from engine.pgconn import close_connection, connect as pg_connect
 
             vconn = await load_connector(req.connector_id, org_id=ctx.org_id, project_id=ctx.project_id)
             if not vconn:
@@ -176,8 +176,8 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
             q_vec = [float(x) for x in q_emb.tolist()]
             matches = []
             if vconn["provider"] == "pgvector":
-                from vector_pipeline.supabase_rest import uses_https, _table_url, rest_headers, _client, _request, DATA_TIMEOUT, raise_for_rest
-                from vector_pipeline.io import parse_vector
+                from engine.supabase_rest import uses_https, _table_url, rest_headers, _client, _request, DATA_TIMEOUT, raise_for_rest
+                from engine.io import parse_vector
                 if uses_https(vconn):
                     url, schema, tbl_name = _table_url(vconn)
                     raw_vec_col = vcfg(vconn, "vector_column", "embedding")
@@ -245,7 +245,7 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
                         matches.append({"rank": len(matches) + 1, "score": round(float(pt.get("score", 0.0)), 4), "text": str(text_val), "metadata": pl})
             elif vconn["provider"] == "sqlite_vec":
                 import numpy as np
-                from vector_pipeline.io import open_sqlite, sqlite_path
+                from engine.io import open_sqlite, sqlite_path
 
                 db_path = sqlite_path(vconn)
                 table = quote_ident(vcfg(vconn, "collection", "documents"))

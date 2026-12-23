@@ -1,11 +1,11 @@
 from fastapi import Depends
-from auth import ProjectContext
-from auth import require_permission
+from core.auth import ProjectContext
+from core.auth import require_permission
 """
 Workflow Components API Routes
 API endpoints for workflow component management
 """
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from routes.variables import fetch_global_variables_map
 from pydantic import BaseModel
 from typing import Any, Dict, List, Optional
@@ -117,6 +117,7 @@ async def get_component_defaults(component_type: str):
 async def execute_component(
     component_type: str,
     request: ComponentExecuteRequest,
+    http_request: Request,
     ctx: ProjectContext = Depends(require_permission("flows:run")),
 ):
     """Execute a component with given inputs and config"""
@@ -143,6 +144,14 @@ async def execute_component(
     exec_inputs = dict(request.inputs or {})
     exec_inputs["_org_id"] = ctx.org_id
     exec_inputs["_project_id"] = ctx.project_id
+    fwd_headers = {}
+    if http_request.headers.get("authorization"):
+        fwd_headers["Authorization"] = http_request.headers["authorization"]
+    if ctx.org_id:
+        fwd_headers["X-Org-Id"] = str(ctx.org_id)
+    if ctx.project_id:
+        fwd_headers["X-Project-Id"] = str(ctx.project_id)
+    exec_inputs["_auth_headers"] = fwd_headers
     wf_vars = exec_inputs.get("_flow_variables") if isinstance(exec_inputs.get("_flow_variables"), dict) else {}
     in_globals = exec_inputs.get("_global_variables") if isinstance(exec_inputs.get("_global_variables"), dict) else {}
     merged_globals = {**global_map, **in_globals}

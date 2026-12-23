@@ -58,9 +58,9 @@ class VectorSourceComponent(BaseComponent):
     ]
 
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from vector_pipeline.connectors import load_connector
-        from vector_pipeline.io import ConnectorIOError
-        from vector_pipeline.streams import VectorStream, register_stream
+        from engine.connectors import load_connector
+        from engine.io import ConnectorIOError
+        from engine.streams import VectorStream, register_stream
 
         connector = await load_connector(config.get("connector_id"))
         if connector is None:

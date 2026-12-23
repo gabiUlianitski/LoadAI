@@ -22,7 +22,7 @@ async def _resolve_airtable_creds(config: Dict[str, Any]):
     conn_conf: Dict[str, Any] = {}
     conn_id = str(config.get("connector_id") or "").strip()
     if conn_id:
-        from vector_pipeline.connectors import load_connector
+        from engine.connectors import load_connector
         conn = await load_connector(conn_id)
         if not conn:
             return None, None, None, {}, f"Airtable connector '{conn_id}' not found"

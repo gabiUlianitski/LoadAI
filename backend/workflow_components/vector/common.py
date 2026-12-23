@@ -44,8 +44,8 @@ async def resolve_model(
       2. the model of the connected node       config[f"inherited_{role}_model_id"]  (injected by the workflow runner)
       3. optionally a model connector saved by older flows (config[f"{role}_model_connector_id"])
     """
-    from vector_pipeline.connectors import load_connector
-    from vector_pipeline.embedding_models import load_model
+    from engine.connectors import load_connector
+    from engine.embedding_models import load_model
 
     for key, origin in ((f"{role}_model_id", "node settings"), (f"inherited_{role}_model_id", linked_node)):
         if config.get(key):
@@ -70,7 +70,7 @@ async def resolve_model(
 
 async def embedding_model_for(model_ref: Any, dimensions: int, where: str) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """(registered model, error) for an optional `embedding_model_id`; the model must match the stream size."""
-    from vector_pipeline.embedding_models import load_model
+    from engine.embedding_models import load_model
 
     if not model_ref:
         return None, None

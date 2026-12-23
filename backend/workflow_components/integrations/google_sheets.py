@@ -70,7 +70,7 @@ async def _resolve_sheets_conn(config: Dict[str, Any]):
     creds: Dict[str, Any] = {}
     conf: Dict[str, Any] = {}
     if conn_id:
-        from vector_pipeline.connectors import load_connector
+        from engine.connectors import load_connector
         conn = await load_connector(conn_id)
         if not conn:
             return {}, {}, f"Google Sheets connector '{conn_id}' not found"

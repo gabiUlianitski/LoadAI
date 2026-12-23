@@ -96,7 +96,7 @@ class LLMRecordEnricherComponent(BaseComponent):
         return ((choices[0].get("message") or {}).get("content") or "{}") if choices else "{}"
 
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from vector_pipeline.connectors import load_connector
+        from engine.connectors import load_connector
         connector = await load_connector(config.get("connector_id"))
         if not connector:
             return ExecutionResult(success=False, error="Select an LLM Connector first")

@@ -460,7 +460,7 @@ class RelationalDBSourceComponent(BaseComponent):
         ConfigField(name="max_records", label="Max Rows (0 = all)", type=FieldType.NUMBER, default=0, tab="basic"),
     ]
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from vector_pipeline.connectors import load_connector
+        from engine.connectors import load_connector
         connector = await load_connector(config.get("connector_id"))
         if not connector:
             return ExecutionResult(success=False, error="Relational DB connector not found")
@@ -468,8 +468,8 @@ class RelationalDBSourceComponent(BaseComponent):
         try:
             import datetime as _dt
             from decimal import Decimal as _Dec
-            from vector_pipeline.io import ConnectorIOError, quote_ident
-            from vector_pipeline.pgconn import close_connection, connect as pg_connect
+            from engine.io import ConnectorIOError, quote_ident
+            from engine.pgconn import close_connection, connect as pg_connect
             if connector.get("provider") != "postgresql":
                 raise ConnectorIOError(f"Relational provider '{connector.get('provider')}' is not enabled yet")
             base_q = str(config.get("table_or_query") or config.get("sql_query") or config.get("table_name") or connector["config"].get("table") or "").strip().rstrip(";")
@@ -519,9 +519,9 @@ class RelationalDBTargetComponent(BaseComponent):
         ConfigField(name="table_name", label="Target Table Name", type=FieldType.TEXT, required=True, default="", tab="basic"),
     ]
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from vector_pipeline.connectors import load_connector
-        from vector_pipeline.io import quote_ident
-        from vector_pipeline.pgconn import close_connection, connect as pg_connect
+        from engine.connectors import load_connector
+        from engine.io import quote_ident
+        from engine.pgconn import close_connection, connect as pg_connect
         connector = await load_connector(config.get("connector_id"))
         if not connector:
             return ExecutionResult(success=False, error="Relational DB connector not found")
@@ -558,7 +558,7 @@ class FileSourceComponent(BaseComponent):
         ConfigField(name="max_records", label="Max Records (0 = all)", type=FieldType.NUMBER, default=0, tab="basic"),
     ]
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from vector_pipeline.connectors import load_connector
+        from engine.connectors import load_connector
         connector = await load_connector(config.get("connector_id"))
         if not connector:
             return ExecutionResult(success=False, error="File connector not found")
@@ -690,7 +690,7 @@ class FileTargetComponent(BaseComponent):
         ConfigField(name="write_mode", label="Write Mode", type=FieldType.SELECT, options=["overwrite", "append"], default="overwrite", tab="basic"),
     ]
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from vector_pipeline.connectors import load_connector
+        from engine.connectors import load_connector
         connector = await load_connector(config.get("connector_id"))
         if not connector:
             return ExecutionResult(success=False, error="Target file connector not found")

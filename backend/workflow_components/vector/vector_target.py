@@ -50,9 +50,9 @@ class VectorTargetComponent(BaseComponent):
     ]
 
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from vector_pipeline.connectors import load_connector
-        from vector_pipeline.io import ConnectorIOError, make_writer
-        from vector_pipeline.streams import get_stream, resolve_stream_id
+        from engine.connectors import load_connector
+        from engine.io import ConnectorIOError, make_writer
+        from engine.streams import get_stream, resolve_stream_id
 
         stream = get_stream(resolve_stream_id(inputs))
         if stream is None:

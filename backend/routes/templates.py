@@ -5,7 +5,7 @@ Uses flw_state_templates table for both system and user templates
 from typing import Optional, Any, List
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from database import get_connection
+from core.database import get_connection
 import json
 
 router = APIRouter()

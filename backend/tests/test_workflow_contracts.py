@@ -10,7 +10,13 @@ sys.path.insert(0, str(ROOT / "backend"))
 @pytest.mark.asyncio
 async def test_rdb_source_preserves_all_columns():
     from workflow_components.vector.data_io import RelationalDBSourceComponent
-    import database
+    import os
+    from dotenv import dotenv_values
+    env_vals = dotenv_values(ROOT / "backend" / ".env")
+    if env_vals.get("ENCRYPTION_KEY"):
+        os.environ["ENCRYPTION_KEY"] = env_vals["ENCRYPTION_KEY"]
+    import core.database as database
+    database._pool = None
 
     conn = await database.get_connection()
     try:
@@ -51,7 +57,7 @@ async def test_data_transform_preserves_mapped_fields():
 
 
 def test_loop_ui_modes_match_workflow_runner():
-    panel = (ROOT / "frontend/src/components/workflow/LoopStartConfigPanel.tsx").read_text(encoding="utf-8")
+    panel = (ROOT / "frontend/src/components/workflow/panels/LoopStartConfigPanel.tsx").read_text(encoding="utf-8")
     runner = (ROOT / "frontend/src/lib/workflowRunner.ts").read_text(encoding="utf-8")
 
     # Every execution_mode option in LoopStartConfigPanel must be handled in workflowRunner.ts

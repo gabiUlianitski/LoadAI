@@ -1,7 +1,7 @@
 from typing import Optional, Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from database import get_connection
+from core.database import get_connection
 
 router = APIRouter()
 

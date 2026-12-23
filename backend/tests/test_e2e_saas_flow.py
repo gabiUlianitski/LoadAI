@@ -3,6 +3,8 @@ from pathlib import Path
 import httpx, pytest, pytest_asyncio
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from dotenv import load_dotenv
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 STORE = Path(tempfile.mkdtemp(prefix="loadai_e2e_"))
 os.environ.update({
     "DEPLOYMENT_MODE": "saas",
@@ -48,11 +50,11 @@ async def pick_nodes(client):
     r = await client.get("/workflow-components/list")
     ids = [str(c.get("type") or c.get("id") or "") for c in rows(r.json(), "components", "items")] if r.status_code == 200 else []
     pick = lambda opts: next((x for x in ids if any(o in x.lower() for o in opts)), opts[0])
-    return pick(["file_source", "source"]), pick(["embed", "document_embedder"]), next((x for x in ids if "target" in x.lower() or "writer" in x.lower() or "upsert" in x.lower()), pick(["sqlite_vec", "pgvector", "vector"]))
+    return pick(["file_source", "source"]), pick(["embed", "document_embedder"]), next((x for x in ids if x == "vector-target"), pick(["sqlite_vec", "pgvector"]))
 
 @pytest_asyncio.fixture
 async def ctx():
-    import config, database, main
+    import core.config as config, core.database as database, main
     config.APP_CONFIG.update({"deployment_mode": "saas", "self_hosted_auto_login": False, "storage_root": str(STORE)})
     orgs, emails = [], []
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test", timeout=60) as client:
@@ -106,7 +108,7 @@ async def test_e2e_saas(ctx):
     used_model_id = {"id": ""}
     async def ingest_once():
         docs = [{"id": f"doc-{tag}-0", "text": f"Threshold 942 kPa ({tag})", "source": rel, "chunk_index": 0}]
-        m_id = "sentence-transformers/all-mpnet-base-v2"
+        m_id = "BAAI/bge-small-en-v1.5"
         for mp in ("/api/models", "/models"):
             ml = await client.get(mp, headers=ha, follow_redirects=True)
             if ml.status_code != 200:
@@ -122,8 +124,8 @@ async def test_e2e_saas(ctx):
                 json={
                     "name": f"E2E Embed {tag}",
                     "provider": "fastembed",
-                    "model_name": "sentence-transformers/all-mpnet-base-v2",
-                    "model_id": "sentence-transformers/all-mpnet-base-v2",
+                    "model_name": "BAAI/bge-small-en-v1.5",
+                    "model_id": "BAAI/bge-small-en-v1.5",
                     "dimensions": 384,
                 },
                 follow_redirects=True,

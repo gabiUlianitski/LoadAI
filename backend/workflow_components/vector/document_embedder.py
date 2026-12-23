@@ -94,8 +94,8 @@ def _extract_file_records(file_path: Path, text_column: str, max_records: Option
             records.append({"id": file_path.stem, "text": txt, "file": file_path.name})
     return records
 async def _extract_rdb_records(connector: Dict[str, Any], table_or_query: str, text_column: str, max_records: Optional[int]) -> List[Dict[str, Any]]:
-    from vector_pipeline.io import ConnectorIOError, quote_ident
-    from vector_pipeline.pgconn import close_connection, connect as pg_connect
+    from engine.io import ConnectorIOError, quote_ident
+    from engine.pgconn import close_connection, connect as pg_connect
     if connector.get("provider") != "postgresql":
         raise ConnectorIOError(f"Relational provider '{connector.get('provider')}' embedding is not enabled yet")
     sql_input = (table_or_query or connector["config"].get("table") or connector["config"].get("collection") or "").strip()
@@ -197,10 +197,10 @@ class DocumentEmbedderComponent(BaseComponent):
         _inc_run = uuid.uuid4().hex[:8]
         _inc_seq = 0
         import hashlib
-        from vector_pipeline.embeddings import embed_texts_sync
-        from vector_pipeline.connectors import load_connector
-        from vector_pipeline.io import ConnectorIOError, VectorBatch
-        from vector_pipeline.streams import VectorStream, register_stream
+        from engine.embeddings import embed_texts_sync
+        from engine.connectors import load_connector
+        from engine.io import ConnectorIOError, VectorBatch
+        from engine.streams import VectorStream, register_stream
 
         upstream_records: List[Dict[str, Any]] = []
         raw_in = inputs or {}
@@ -233,7 +233,7 @@ class DocumentEmbedderComponent(BaseComponent):
         model_ref = config.get("embedding_model_id")
         if not model_ref:
             return ExecutionResult(success=False, error="Select an Embedding Model")
-        from vector_pipeline.embedding_models import load_model
+        from engine.embedding_models import load_model
         model_info = await load_model(model_ref)
         if model_info is None:
             return ExecutionResult(success=False, error=f"Embedding model '{model_ref}' not found")

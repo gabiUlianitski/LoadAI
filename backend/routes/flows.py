@@ -5,9 +5,9 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from auth import ProjectContext, require_permission
-from database import get_connection
-from scheduler import compute_next_run
+from core.auth import ProjectContext, require_permission
+from core.database import get_connection
+from core.scheduler import compute_next_run
 
 router = APIRouter()
 

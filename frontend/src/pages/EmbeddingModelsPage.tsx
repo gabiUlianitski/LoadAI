@@ -16,7 +16,7 @@ import XCircle from '@mui/icons-material/HighlightOff';
 import Zap from '@mui/icons-material/Bolt';
 import { apiFetch } from '../lib/apiClient';
 import EmbeddingModelModal from '../components/EmbeddingModelModal';
-import { EmbeddingModelRecord } from '../components/ModelSelect';
+import { EmbeddingModelRecord } from '../lib/models';
 
 interface TestResult {
   ok: boolean;

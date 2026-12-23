@@ -173,7 +173,7 @@ async def _resolve_firecrawl_connector(config: Dict[str, Any], inputs: Dict[str,
     if not cid:
         return {}
     try:
-        from vector_pipeline.connectors import load_connector
+        from engine.connectors import load_connector
         conn = await load_connector(cid)
         if not conn:
             return {}

@@ -7,7 +7,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from database import get_connection
+from core.database import get_connection
 
 DEFAULT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 ASSET_TABLES = ("connectors", "flows", "embedding_models", "custom_apis")

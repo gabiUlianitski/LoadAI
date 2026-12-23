@@ -26,7 +26,7 @@ async def resolve_mcp_config(config: Dict[str, Any]) -> Dict[str, Any]:
     merged: Dict[str, Any] = dict(config or {})
     conn_id = str(merged.get("connector_id") or "").strip()
     if conn_id:
-        from vector_pipeline.connectors import load_connector
+        from engine.connectors import load_connector
         conn = await load_connector(conn_id)
         if conn is None:
             raise ValueError(f"MCP Connector '{conn_id}' not found")

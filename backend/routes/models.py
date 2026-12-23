@@ -5,11 +5,11 @@ from typing import Optional
 from asyncpg import UniqueViolationError
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
-from database import get_connection
-from vector_pipeline.embedding_models import (
+from core.database import get_connection
+from engine.embedding_models import (
     PROVIDERS, COLS, import_legacy_model_connectors, list_models, new_model_id, row_to_model
 )
-from vector_pipeline.embeddings import embed_texts_sync
+from engine.embeddings import embed_texts_sync
 
 router = APIRouter()
 
@@ -131,7 +131,7 @@ async def check_model_environment(body: ModelEnvCheckPayload):
         checks.append({"label": "SentenceTransformers", "detail": "Installed" if has_st else "Not installed (optional if FastEmbed active)", "ok": has_fe or has_st})
         if not has_fe and not has_st:
             status = "error"
-        if mid and (os.path.isabs(mid) or mid.startswith("trained_models")):
+        if mid and (os.path.isabs(mid) or mid.startswith(("trained_models", "storage/models", "storage\\models"))):
             exists = os.path.exists(mid)
             checks.append({"label": "Local Model Path", "detail": f"Found on disk: {mid}" if exists else f"Path not found: {mid}", "ok": exists})
             if not exists:

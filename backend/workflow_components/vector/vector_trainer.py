@@ -15,7 +15,7 @@ from .. import register_component
 from .common import positive_int
 
 
-TRAINED_MODELS_DIR = Path(os.getenv("LOADAI_TRAINED_MODELS_DIR", Path(__file__).resolve().parents[2] / "trained_models"))
+TRAINED_MODELS_DIR = Path(os.getenv("LOADAI_TRAINED_MODELS_DIR", Path(__file__).resolve().parents[2] / "storage" / "models"))
 
 
 def _read_raw_training_rows(
@@ -162,8 +162,8 @@ class VectorVaultTrainerComponent(BaseComponent):
 
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
         import asyncio
-        from vector_pipeline.connectors import load_connector
-        from vector_pipeline.embedding_models import load_model
+        from engine.connectors import load_connector
+        from engine.embedding_models import load_model
 
         connector_id = config.get("file_connector_id") or inputs.get("connector_id")
         if not connector_id:

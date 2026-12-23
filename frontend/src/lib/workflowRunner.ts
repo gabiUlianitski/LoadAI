@@ -69,6 +69,18 @@ const VECTOR_NODE_TYPES = new Set([
   'vectorvault-trainer', 'vectorvault-model-target', 'firecrawl', 'searchapi',
 ]);
 
+function buildExecHeaders(): Record<string, string> {
+  const token = localStorage.getItem('loadai_access_token') || localStorage.getItem('loadai_token') || '';
+  const pid = localStorage.getItem('loadai_project_id') || '';
+  const oid = localStorage.getItem('loadai_org_id') || '';
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(oid ? { 'X-Org-Id': oid } : {}),
+    ...(pid ? { 'X-Project-Id': pid } : {}),
+  };
+}
+
 const EXTRA_EXEC_TYPES = new Set([
   'api-request', 'slack', 'slack-source', 'slack-target', 'airtable', 'airtable-source',
   'airtable-target', 'google-sheets', 'google-sheets-source', 'google-sheets-target',
@@ -172,7 +184,7 @@ export async function startBackgroundWorkflowRun(params: {
       try {
         const res = await fetch(`${API_BASE_URL}/workflow-components/${node.type}/execute`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: buildExecHeaders(),
           body: JSON.stringify({
             component_type: node.type,
             inputs: { ...inputsPayload, _flow_variables: Object.fromEntries(varsCopy.map((v) => [v.name, v.currentValue !== '' ? v.currentValue : v.defaultValue])) },
@@ -285,7 +297,7 @@ export async function startBackgroundWorkflowRun(params: {
               try {
                 const res = await fetch(`${API_BASE_URL}/workflow-components/${bNode.type}/execute`, {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: buildExecHeaders(),
                   body: JSON.stringify({
                     component_type: bNode.type,
                     inputs: { ...bInputsPayload, _flow_variables: Object.fromEntries(varsCopy.map((v) => [v.name, v.currentValue !== '' ? v.currentValue : v.defaultValue])) },

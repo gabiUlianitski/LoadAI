@@ -10,11 +10,10 @@ import bcrypt
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
-
-import config
-from auth import OrgContext, get_current_org, get_current_user
-from database import get_connection
-from permissions import OrgRole, Permission
+import core.config as config
+from core.auth import OrgContext, get_current_org, get_current_user
+from core.database import get_connection
+from core.permissions import OrgRole, Permission
 
 router = APIRouter(tags=["Authentication & Workspaces"])
 

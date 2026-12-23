@@ -18,7 +18,7 @@ class RawDataSourceComponent(BaseComponent):
         ConfigField(name="max_records", label="Max Source Records (0 = all)", type=FieldType.NUMBER, default=0, tab="basic"),
     ]
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from vector_pipeline.connectors import load_connector
+        from engine.connectors import load_connector
         connector = await load_connector(config.get("connector_id"))
         if connector is None:
             return ExecutionResult(success=False, error="Raw data connector not found")

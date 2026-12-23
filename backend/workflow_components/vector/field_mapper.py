@@ -3,8 +3,8 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 
 from ..base import BaseComponent, ConfigField, FieldType, ExecutionResult
 from .. import register_component
-from vector_pipeline.io import VectorBatch
-from vector_pipeline.streams import VectorStream, get_stream, register_stream, resolve_stream_id
+from engine.io import VectorBatch
+from engine.streams import VectorStream, get_stream, register_stream, resolve_stream_id
 
 
 class MappedVectorStream(VectorStream):

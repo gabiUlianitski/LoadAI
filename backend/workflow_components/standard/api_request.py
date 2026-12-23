@@ -225,12 +225,20 @@ class ApiRequestComponent(BaseComponent):
             except:
                 request_body = {}
         
+        internal_headers: Dict[str, str] = {}
+        if isinstance(inputs.get("_auth_headers"), dict):
+            internal_headers.update({str(k): str(v) for k, v in inputs["_auth_headers"].items() if v})
+        if inputs.get("_org_id") and "X-Org-Id" not in internal_headers:
+            internal_headers["X-Org-Id"] = str(inputs["_org_id"])
+        if inputs.get("_project_id") and "X-Project-Id" not in internal_headers:
+            internal_headers["X-Project-Id"] = str(inputs["_project_id"])
         # Execute request
         try:
             async with httpx.AsyncClient(timeout=30) as client:
                 response = await client.request(
                     method=method,
                     url=url,
+                    headers=internal_headers,
                     json=request_body if request_body else None,
                 )
                 

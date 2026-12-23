@@ -9,7 +9,7 @@ async def _resolve_slack_creds(config: Dict[str, Any]):
     webhook_url, default_channel = "", ""
     conn_id = str(config.get("connector_id") or "").strip()
     if conn_id:
-        from vector_pipeline.connectors import load_connector
+        from engine.connectors import load_connector
         conn = await load_connector(conn_id)
         if not conn:
             return None, None, None, f"Slack connector '{conn_id}' not found"

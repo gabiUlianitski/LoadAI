@@ -96,3 +96,30 @@ export const modelsApi = {
     request<EmbeddingModel>(`/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
   remove: (id: string) => request<{ message: string }>(`/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
+
+export interface CalibrationLink {
+  id?: string;
+  target_model_id: string;
+  target_model_name?: string;
+  projection_path?: string;
+  score?: number;
+  created_at?: string;
+}
+
+export interface EmbeddingModelRecord {
+  id: string;
+  name: string;
+  model_id: string;
+  provider: string;
+  provider_label: string;
+  dimensions: number;
+  matrix_status: string;
+  calibrations: CalibrationLink[];
+  notes: string | null;
+  base_url?: string | null;
+  has_api_key?: boolean;
+  api_key_masked?: string | null;
+  is_verified?: boolean;
+  validation_error?: string | null;
+  created_at: string | null;
+}

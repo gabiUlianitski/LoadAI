@@ -43,7 +43,7 @@ import {
 } from '@mui/icons-material';
 import { API_BASE_URL } from '../config';
 import { useLabels } from '../contexts/LabelsContext';
-import JsonStructureBuilderDialog from '../components/workflow/JsonStructureBuilderDialog';
+import JsonStructureBuilderDialog from '../components/workflow/dialogs/JsonStructureBuilderDialog';
 
 interface ApiItem {
   api_key: string;

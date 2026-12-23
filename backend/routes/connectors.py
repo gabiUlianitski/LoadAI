@@ -5,15 +5,15 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from auth import ProjectContext, require_permission
-from database import get_connection
-from vector_pipeline import pgconn, supabase_rest
-from vector_pipeline.connectors import (
+from core.auth import ProjectContext, require_permission
+from core.database import get_connection
+from engine import pgconn, supabase_rest
+from engine.connectors import (
     CATEGORIES, PROVIDERS, SELECT_COLUMNS, encrypt_credentials_blob, ensure_integrations_category_allowed,
     merge_config, merge_credentials, normalize_config, row_to_internal, row_to_public,
 )
-from vector_pipeline.io import ConnectorIOError
-from vector_pipeline.probe import probe_connector
+from engine.io import ConnectorIOError
+from engine.probe import probe_connector
 
 router = APIRouter()
 DISCOVER_PROVIDERS = ("pgvector", "postgresql", "mysql", "mariadb", "mssql", "oracle")
@@ -106,7 +106,7 @@ async def validate_connector_sql(
     payload: Dict[str, Any],
     ctx: ProjectContext = Depends(require_permission("connectors:read")),
 ):
-    from vector_pipeline.connectors import load_connector
+    from engine.connectors import load_connector
     from workflow_components.vector.document_embedder import _extract_rdb_records
     connector = await load_connector(payload.get("connector_id"))
     if not connector:
@@ -153,12 +153,12 @@ async def discover_tables(
         if supabase_rest.uses_https(target):
             return await supabase_rest.discover(target)
         if request.provider == 'postgresql':
-            from vector_pipeline.probe_system import discover_rdb
+            from engine.probe_system import discover_rdb
             schema_res = await pgconn.discover_schema(target)
             rdb_res = await discover_rdb(target)
             return {**schema_res, **rdb_res}
         if request.provider != 'pgvector':
-            from vector_pipeline.probe_system import discover_rdb
+            from engine.probe_system import discover_rdb
             return await discover_rdb(target)
         return await pgconn.discover_schema(target)
     except ConnectorIOError as exc:

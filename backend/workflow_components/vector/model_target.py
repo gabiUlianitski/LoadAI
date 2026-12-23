@@ -33,8 +33,8 @@ class EmbeddingModelTargetComponent(BaseComponent):
     ]
 
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from database import get_connection
-        from vector_pipeline.embedding_models import SELECT_COLUMNS, new_model_id, row_to_model
+        from core.database import get_connection
+        from engine.embedding_models import SELECT_COLUMNS, new_model_id, row_to_model
 
         model_path_str = inputs.get("model_path")
         dimensions = inputs.get("dimensions")

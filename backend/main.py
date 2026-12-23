@@ -11,14 +11,17 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from config import APP_CONFIG
-from database import init_pool, close_pool, get_connection
-from scheduler import scheduler_loop
-from routes.custom_apis import event_watcher_loop
+from core.config import APP_CONFIG
+from core.database import init_pool, close_pool, get_connection
+from core.scheduler import scheduler_loop
+from workers.event_watcher import event_watcher_loop
 
 from routes.flows import router as flows_router
 from routes.templates import router as templates_router
 from routes.custom_apis import router as custom_apis_router
+from routes.webhooks import router as webhooks_router
+from routes.event_triggers import router as event_triggers_router
+from routes.daemons import router as daemons_router
 from routes.workflow_components import router as workflow_components_router
 from routes.connectors import router as connectors_router
 from routes.models import router as models_router
@@ -28,7 +31,7 @@ from routes.mcp_client import router as mcp_client_router
 from routes.variables import router as variables_router
 from routes.auth import router as auth_router
 from routes.org_admin import router as org_admin_router
-from vector_pipeline.embedding_models import import_legacy_model_connectors
+from engine.embedding_models import import_legacy_model_connectors
 
 SQL_DIR = Path(__file__).resolve().parent / "sql"
 # Idempotent schema files applied on every startup (scripts/init_db.py applies all of sql/*.sql)
@@ -88,6 +91,9 @@ app.add_middleware(
 app.include_router(flows_router, prefix="/state-flows", tags=["State Flows"])
 app.include_router(templates_router, prefix="/state-templates", tags=["State Templates"])
 app.include_router(custom_apis_router, prefix="/custom-apis", tags=["API Registry"])
+app.include_router(webhooks_router, prefix="/custom-apis", tags=["Webhooks"])
+app.include_router(event_triggers_router, prefix="/custom-apis", tags=["Event Triggers"])
+app.include_router(daemons_router)
 app.include_router(workflow_components_router, prefix="/workflow-components", tags=["Workflow Components"])
 app.include_router(connectors_router, prefix="/api/connectors", tags=["Connectors"])
 app.include_router(models_router, prefix="/api/models", tags=["Embedding Models"])
@@ -107,7 +113,7 @@ async def root():
 @app.get("/health")
 async def health():
     """Liveness + DB check."""
-    from database import get_connection
+    from core.database import get_connection
 
     conn = await get_connection()
     try:

@@ -27,7 +27,7 @@ import numpy as np
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BACKEND_DIR))
 
-from vector_pipeline.calibration import (  # noqa: E402
+from engine.calibration import (  # noqa: E402
     DEFAULT_ANCHORS,
     CalibrationError,
     build_calibration,
@@ -35,7 +35,7 @@ from vector_pipeline.calibration import (  # noqa: E402
     infer_provider,
     save_calibration,
 )
-from vector_pipeline.engine import VectorProjectionEngine  # noqa: E402
+from engine.engine import VectorProjectionEngine  # noqa: E402
 
 
 def main() -> None:

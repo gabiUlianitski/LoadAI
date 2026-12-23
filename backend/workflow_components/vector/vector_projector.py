@@ -73,8 +73,8 @@ class VectorVaultProjectorComponent(BaseComponent):
     @staticmethod
     async def _detect_source_model(target: Dict[str, Any], dimensions: int) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
         """The one registered model whose matrix to `target` accepts `dimensions`-sized vectors."""
-        from vector_pipeline.embedding_models import list_models
-        from vector_pipeline.engine import calibration_source_dim, find_calibration, model_slugs
+        from engine.embedding_models import list_models
+        from engine.engine import calibration_source_dim, find_calibration, model_slugs
 
         matches = [
             m for m in await list_models()
@@ -106,9 +106,9 @@ class VectorVaultProjectorComponent(BaseComponent):
         return matches[0], None
 
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from vector_pipeline.calibration import CalibrationError, ensure_calibration
-        from vector_pipeline.engine import VectorProjectionEngine
-        from vector_pipeline.streams import get_stream, register_stream, resolve_stream_id
+        from engine.calibration import CalibrationError, ensure_calibration
+        from engine.engine import VectorProjectionEngine
+        from engine.streams import get_stream, register_stream, resolve_stream_id
 
         stream = get_stream(resolve_stream_id(inputs))
         if stream is None:

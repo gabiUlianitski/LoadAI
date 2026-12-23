@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import Body, APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from auth import ProjectContext, require_permission
-from storage_provider import StorageProvider
+from core.auth import ProjectContext, require_permission
+from services.storage_provider import StorageProvider
 from pydantic import BaseModel
 
 router = APIRouter()
@@ -190,7 +190,7 @@ async def preview_connector_schema(
 ):
     import csv
     import json
-    from vector_pipeline.connectors import load_connector
+    from engine.connectors import load_connector
 
     connector = await load_connector(connector_id, org_id=ctx.org_id, project_id=ctx.project_id)
     if not connector:
@@ -380,7 +380,7 @@ async def inspect_json_structure(
     payload: dict | None = Body(default=None),
     ctx: ProjectContext = Depends(require_permission("files:read")),
 ):
-    from vector_pipeline.connectors import load_connector
+    from engine.connectors import load_connector
     from workflow_components.vector.data_io import _parse_json_with_engine, _strip_json_comments_and_trailing_commas
 
     body = payload or {}

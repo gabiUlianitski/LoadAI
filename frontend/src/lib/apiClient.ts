@@ -38,7 +38,13 @@ export function installApiInterceptor(onUnauthorized?: () => void) {
 
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-    if (!url.startsWith(API_BASE_URL)) {
+    const isLocalApi =
+      url.startsWith(API_BASE_URL) ||
+      url.startsWith(window.location.origin) ||
+      url.startsWith('http://localhost:8000') ||
+      url.startsWith('http://127.0.0.1:8000') ||
+      url.startsWith('/');
+    if (!isLocalApi) {
       return origFetch(input, init);
     }
     const { token, orgId, projectId } = getAuthStorage();
