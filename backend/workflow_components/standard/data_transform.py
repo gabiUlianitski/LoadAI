@@ -14,9 +14,11 @@ def _resolve_source_value(row: Dict[str, Any], src: str, idx: int) -> Any:
         return s[1:-1]
     if s in ("{{index}}", "$index", "index"):
         return idx
+    if s.startswith("{{") and s.endswith("}}"):
+        s = s[2:-2].strip()
     if s in row:
         return row[s]
-    cleaned = re.sub(r"^(\$\.|input\.|row\.|item\.|data\.|records\[\d+\]\.|\[\d+\]\.)", "", s)
+    cleaned = re.sub(r"^(\$\.|input\.|row\.|item\.|data\.|records\[\d+\]\.|\[\d+\]\.|node-[A-Za-z0-9_-]+\.)", "", s)
     if cleaned in row:
         return row[cleaned]
     cur: Any = row

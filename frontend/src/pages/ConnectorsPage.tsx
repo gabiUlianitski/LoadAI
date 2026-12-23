@@ -33,9 +33,12 @@ import Grid from '@mui/material/Grid';
 import {
   Add,
   ContentCopy,
+  CheckCircleOutline,
   Delete,
   Dns,
   Edit,
+  Visibility,
+  VisibilityOff,
   FolderOpen,
   InsertDriveFile,
   NetworkCheck,
@@ -68,7 +71,7 @@ import {
 
 const ACCENT = '#8b5cf6';
 /** Embedding models live on their own page (/models); this page only handles data storage. */
-const PAGE_CATEGORIES = CONNECTOR_CATEGORIES.filter((category) => category !== 'model' && category !== 'rdb');
+const PAGE_CATEGORIES = CONNECTOR_CATEGORIES.filter((category) => category !== 'model');
 
 const CATEGORY_ICON: Record<ConnectorCategory, ReactElement> = {
   db: <Storage fontSize="small" />,
@@ -168,32 +171,71 @@ const RECORD_FILE_FIELDS = (placeholder: string): FieldDef[] => [
 
 const PASSWORD: FieldDef = { key: 'password', labelKey: 'connectors.field.password' };
 
-/** Host / port / database / user form shared by the relational providers. */
-const rdbForm = (port: number, oracle = false): ProviderForm => ({
-  config: [
-    { key: 'host', labelKey: 'connectors.field.host', placeholder: 'localhost', required: true, half: true },
-    { key: 'port', labelKey: 'connectors.field.port', placeholder: String(port), number: true, half: true },
-    {
-      key: 'database',
-      labelKey: oracle ? 'connectors.field.service_name' : 'connectors.field.database',
-      placeholder: oracle ? 'ORCLPDB1' : undefined,
-      required: oracle,
-      half: true,
-    },
-    { key: 'schema', labelKey: 'connectors.field.schema', half: true },
-    { key: 'username', labelKey: 'connectors.field.username', half: true },
-  ],
-  credentials: [PASSWORD],
-});
+const SSL_MODE_OPTIONS = [
+  { value: 'prefer', label: 'Prefer (Default)' },
+  { value: 'require', label: 'Require SSL' },
+  { value: 'disable', label: 'Disable SSL' },
+];
 
 const PROVIDER_FORMS: Record<string, ProviderForm> = {
-  postgresql: rdbForm(5432),
-  mssql: rdbForm(1433),
-  oracle: rdbForm(1521, true),
-  mysql: rdbForm(3306),
-  mariadb: rdbForm(3306),
+  postgresql: {
+    config: [
+      { key: 'host', labelKey: 'connectors.field.host', placeholder: 'localhost', defaultValue: 'localhost', required: true, half: true },
+      { key: 'port', labelKey: 'connectors.field.port', placeholder: '5432', defaultValue: '5432', number: true, required: true, half: true },
+      { key: 'username', labelKey: 'connectors.field.username', placeholder: 'postgres', required: true, half: true },
+      { key: 'sslmode', labelKey: 'SSL Mode', options: SSL_MODE_OPTIONS, defaultValue: 'prefer', half: true },
+      { key: 'database', labelKey: 'connectors.field.database', placeholder: 'postgres', defaultValue: 'postgres', required: true, half: true },
+      { key: 'schema', labelKey: 'connectors.field.schema', placeholder: 'public', defaultValue: 'public', half: true },
+    ],
+    credentials: [{ ...PASSWORD, required: true }],
+  },
+  mysql: {
+    config: [
+      { key: 'host', labelKey: 'connectors.field.host', placeholder: 'localhost', defaultValue: 'localhost', required: true, half: true },
+      { key: 'port', labelKey: 'connectors.field.port', placeholder: '3306', defaultValue: '3306', number: true, required: true, half: true },
+      { key: 'username', labelKey: 'connectors.field.username', placeholder: 'root', required: true, half: true },
+      { key: 'charset', labelKey: 'Charset', placeholder: 'utf8mb4', defaultValue: 'utf8mb4', half: true },
+      { key: 'sslmode', labelKey: 'SSL Mode', options: SSL_MODE_OPTIONS, defaultValue: 'prefer', half: true },
+      { key: 'database', labelKey: 'connectors.field.database', placeholder: 'app_db', required: true, half: true },
+    ],
+    credentials: [PASSWORD],
+  },
+  mariadb: {
+    config: [
+      { key: 'host', labelKey: 'connectors.field.host', placeholder: 'localhost', defaultValue: 'localhost', required: true, half: true },
+      { key: 'port', labelKey: 'connectors.field.port', placeholder: '3306', defaultValue: '3306', number: true, required: true, half: true },
+      { key: 'username', labelKey: 'connectors.field.username', placeholder: 'root', required: true, half: true },
+      { key: 'charset', labelKey: 'Charset', placeholder: 'utf8mb4', defaultValue: 'utf8mb4', half: true },
+      { key: 'database', labelKey: 'connectors.field.database', placeholder: 'app_db', required: true, half: true },
+    ],
+    credentials: [PASSWORD],
+  },
+  oracle: {
+    config: [
+      { key: 'host', labelKey: 'connectors.field.host', placeholder: 'localhost', defaultValue: 'localhost', required: true, half: true },
+      { key: 'port', labelKey: 'connectors.field.port', placeholder: '1521', defaultValue: '1521', number: true, required: true, half: true },
+      { key: 'username', labelKey: 'connectors.field.username', placeholder: 'system', required: true, half: true },
+      { key: 'database', labelKey: 'connectors.field.service_name', placeholder: 'ORCLPDB1', required: true, half: true },
+      { key: 'schema', labelKey: 'connectors.field.schema', placeholder: 'HR', half: true },
+    ],
+    credentials: [{ ...PASSWORD, required: true }],
+  },
+  mssql: {
+    config: [
+      { key: 'host', labelKey: 'connectors.field.host', placeholder: 'localhost', defaultValue: 'localhost', required: true, half: true },
+      { key: 'port', labelKey: 'connectors.field.port', placeholder: '1433', defaultValue: '1433', number: true, required: true, half: true },
+      { key: 'username', labelKey: 'connectors.field.username', placeholder: 'sa', required: true, half: true },
+      { key: 'encrypt', labelKey: 'Connection Encryption', options: [{ value: 'true', label: 'Encrypt (Recommended)' }, { value: 'false', label: 'Unencrypted' }], defaultValue: 'true', half: true },
+      { key: 'database', labelKey: 'connectors.field.database', placeholder: 'master', required: true, half: true },
+      { key: 'schema', labelKey: 'connectors.field.schema', placeholder: 'dbo', defaultValue: 'dbo', half: true },
+    ],
+    credentials: [{ ...PASSWORD, required: true }],
+  },
   sqlite: {
-    config: [{ key: 'file_path', labelKey: 'connectors.field.db_path', placeholder: 'C:\\data\\app.db', required: true }],
+    config: [
+      { key: 'file_path', labelKey: 'connectors.field.db_path', placeholder: 'C:\\data\\app.db', required: true },
+      { key: 'journal_mode', labelKey: 'Journal Mode', options: [{ value: 'WAL', label: 'WAL (Write-Ahead Logging)' }, { value: 'DELETE', label: 'DELETE (Default)' }], defaultValue: 'WAL', half: true },
+    ],
     credentials: [],
   },
   openai_llm: {
@@ -453,8 +495,12 @@ interface FormState {
 }
 
 /** Values pre-filled when a provider is chosen. */
-const providerDefaults = (provider: string): Record<string, string> =>
-  provider === 'pgvector' ? { hosting: PG_DEFAULTS.hosting, port: PG_DEFAULTS.port, database: PG_DEFAULTS.database } : {};
+const providerDefaults = (provider: string): Record<string, string> => {
+  if (provider === 'pgvector') return { hosting: PG_DEFAULTS.hosting, port: PG_DEFAULTS.port, database: PG_DEFAULTS.database };
+  const pf = PROVIDER_FORMS[provider];
+  if (!pf) return {};
+  return Object.fromEntries(pf.config.filter((f) => f.defaultValue !== undefined).map((f) => [f.key, f.defaultValue!]));
+};
 
 const emptyForm = (category: ConnectorCategory): FormState => {
   const provider = (PROVIDERS[category] || PROVIDERS.db)[0].id;
@@ -482,6 +528,38 @@ export default function ConnectorsPage() {
   const [form, setForm] = useState<FormState>(emptyForm('db'));
   const [saving, setSaving] = useState(false);
   const [showCredHelp, setShowCredHelp] = useState(false);
+  const [showSecrets, setShowSecrets] = useState<Record<string, boolean>>({});
+  const [rdbDatabases, setRdbDatabases] = useState<string[]>([]);
+  const [rdbSchemas, setRdbSchemas] = useState<string[]>([]);
+  const [rdbDiscovering, setRdbDiscovering] = useState(false);
+
+  const fetchRdbCatalog = async (overrideDb?: string) => {
+    setRdbDiscovering(true);
+    setFormError(null);
+    try {
+      const cfg = overrideDb !== undefined ? { ...form.config, database: overrideDb } : form.config;
+      const res: any = await connectorsApi.discover({
+        provider: form.provider,
+        connector_id: editing?.id,
+        config: cfg,
+        credentials: form.credentials,
+      });
+      const dbs: string[] = Array.isArray(res?.databases) ? res.databases : [];
+      const sch: string[] = Array.isArray(res?.schemas) ? res.schemas : [];
+      if (dbs.length) setRdbDatabases(dbs);
+      setRdbSchemas(sch);
+      if (overrideDb === undefined && dbs.length && !dbs.includes(cfg.database)) {
+        patchConfig({ database: dbs[0] });
+      }
+      if (sch.length && cfg.schema && !sch.includes(cfg.schema)) {
+        patchConfig({ schema: sch.includes('public') ? 'public' : sch[0] });
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRdbDiscovering(false);
+    }
+  };
   const [portChecking, setPortChecking] = useState(false);
   const [showCustomGoogleApp, setShowCustomGoogleApp] = useState(false);
   const [portResults, setPortResults] = useState<any[]>([]);
@@ -512,7 +590,7 @@ export default function ConnectorsPage() {
     return result;
   }, [connectors]);
 
-  const visible = connectors.filter((c) => (tab === 'db' ? c.category === 'db' || c.category === 'rdb' : c.category === tab));
+  const visible = connectors.filter((c) => c.category === tab);
   const providerForm = PROVIDER_FORMS[form.provider] || { config: [], credentials: [] };
 
   const replaceConnector = (updated: Connector) =>
@@ -545,26 +623,39 @@ export default function ConnectorsPage() {
     setEditing(null);
     setForm(emptyForm(tab));
     setFormError(null);
-    setPortResults([]); setShowCustomGoogleApp(false); setDialogTab('connection'); setDialogOpen(true);
+    setPortResults([]); setShowCustomGoogleApp(false); setShowSecrets({}); setRdbDatabases([]); setRdbSchemas([]); setDialogTab('connection'); setDialogOpen(true);
   };
 
   const openEdit = (connector: Connector) => {
     setEditing(connector);
     let config = stringify(connector.config);
-    if ((connector.provider === 'pgvector' || connector.provider === 'postgresql')) {
+    if (connector.provider === 'pgvector') {
       config = { ...providerDefaults('pgvector'), ...hydrateFromLegacyUri(config) };
       // connectors saved before the HTTPS option existed keep working over TCP
       if (config.hosting === 'supabase' && !config.connection_mode) config.connection_mode = supabaseMode(config) ?? 'tcp';
     }
     setForm({
       name: connector.name,
-      category: connector.category === 'rdb' ? 'db' : connector.category,
+      category: connector.category,
       provider: connector.provider,
       config,
       credentials: stringify(connector.credentials),
     });
     setFormError(null);
-    setPortResults([]); setShowCustomGoogleApp(false); setDialogTab('connection'); setDialogOpen(true);
+    setPortResults([]); setShowCustomGoogleApp(false); setShowSecrets({}); setRdbDatabases([]); setRdbSchemas([]); setDialogTab('connection'); setDialogOpen(true);
+    if (connector.category === 'rdb' && connector.provider !== 'sqlite') {
+      setTimeout(() => {
+        connectorsApi.discover({
+          provider: connector.provider,
+          connector_id: connector.id,
+          config,
+          credentials: stringify(connector.credentials),
+        }).then((res: any) => {
+          if (Array.isArray(res?.databases)) setRdbDatabases(res.databases);
+          if (Array.isArray(res?.schemas)) setRdbSchemas(res.schemas);
+        }).catch(() => {});
+      }, 0);
+    }
   };
 
   const handleDuplicate = async (connector: Connector) => {
@@ -589,15 +680,17 @@ export default function ConnectorsPage() {
   };
 
   const buildPayload = (): ConnectorPayload => {
-    const fromForm = Object.fromEntries(providerForm.config.map((f) => [f.key, form.config[f.key] ?? f.defaultValue ?? '']));
+    const advKeys = ['fetch_size', 'bulk_batch_size', 'pool_size', 'query_timeout_sec', 'commit_mode', 'read_only', 'batch_size', 'concurrency', 'max_retries', 'timeout_sec', 'max_records_cap', 'typecast'];
+    const advConfig = Object.fromEntries(advKeys.filter((k) => form.config[k] !== undefined && form.config[k] !== '').map((k) => [k, form.config[k]]));
+    const fromForm = { ...advConfig, ...Object.fromEntries(providerForm.config.map((f) => [f.key, form.config[f.key] ?? f.defaultValue ?? ''])) };
     const keepExtras = editing && editing.provider === form.provider;
     const config = keepExtras ? { ...stringify(editing.config), ...fromForm } : fromForm;
-    const httpsMode = (form.provider === 'pgvector' || form.provider === 'postgresql') && supabaseMode(form.config) === 'https';
+    const httpsMode = form.provider === 'pgvector' && supabaseMode(form.config) === 'https';
     const credentials = Object.fromEntries(
       providerForm.credentials.map((f) => [
         f.key,
         // the HTTPS API key only belongs to Supabase HTTPS connectors: never keep a stray one
-        (form.provider === 'pgvector' || form.provider === 'postgresql') && f.key === 'api_key' && !httpsMode ? '' : form.credentials[f.key] ?? '',
+        form.provider === 'pgvector' && f.key === 'api_key' && !httpsMode ? '' : form.credentials[f.key] ?? '',
       ]),
     );
     return { name: form.name.trim(), category: form.category, provider: form.provider, config, credentials };
@@ -609,7 +702,7 @@ export default function ConnectorsPage() {
       return;
     }
     // Supabase over the HTTPS API needs a project URL (and key) instead of a PostgreSQL host
-    const httpsMode = (form.provider === 'pgvector' || form.provider === 'postgresql') && supabaseMode(form.config) === 'https';
+    const httpsMode = form.provider === 'pgvector' && supabaseMode(form.config) === 'https';
     const isRequired = (f: FieldDef) => (httpsMode ? f.key === 'project_url' : f.required);
     const missing = providerForm.config.find((f) => isRequired(f) && !String(form.config[f.key] ?? f.defaultValue ?? '').trim());
     if (missing) {
@@ -620,7 +713,7 @@ export default function ConnectorsPage() {
       setFormError(t('connectors.pg.err.api_key'));
       return;
     }
-    if ((form.provider === 'pgvector' || form.provider === 'postgresql')) {
+    if (form.provider === 'pgvector') {
       const { errors } = validatePgConnection(form.config);
       if (errors.length) {
         setFormError(t(errors[0]));
@@ -635,7 +728,7 @@ export default function ConnectorsPage() {
         ? await connectorsApi.update(editing.id, payload)
         : await connectorsApi.create(payload);
       replaceConnector(saved);
-      setTab(saved.category === 'rdb' ? 'db' : saved.category);
+      setTab(saved.category);
       setDialogOpen(false);
       setFeedback({ message: t('connectors.saved'), severity: 'success' });
       if (andTest) await runTest(saved);
@@ -660,7 +753,7 @@ export default function ConnectorsPage() {
     (patch: Record<string, string>) => setForm((prev) => ({ ...prev, credentials: { ...prev.credentials, ...patch } })),
     [],
   );
-  const isPgvector = (form.provider === 'pgvector' || form.provider === 'postgresql');
+  const isPgvector = form.provider === 'pgvector';
 
   const formatDate = (value: string | null) =>
     value ? new Date(value).toLocaleString(language === 'he' ? 'he-IL' : 'en-US') : t('connectors.never_tested');
@@ -723,6 +816,68 @@ export default function ConnectorsPage() {
     const label = `${t(field.labelKey)}${field.required ? ' *' : ''}`;
     const helperText = field.helpKey ? t(field.helpKey) : undefined;
 
+    if (form.category === 'rdb' && field.key === 'database') {
+      const opts = Array.from(new Set([value, ...rdbDatabases].filter(Boolean)));
+      return (
+        <FormControl fullWidth size="small" required={Boolean(field.required)}>
+          <InputLabel>{t(field.labelKey)}</InputLabel>
+          <Select
+            label={t(field.labelKey)}
+            value={value}
+            onChange={async (e) => {
+              const nextDb = String(e.target.value);
+              if (nextDb === '__custom__') {
+                const typed = await promptDialog('Enter Database / Service Name:', value || '');
+                if (typed && typed.trim()) {
+                  setConfigValue('database', typed.trim());
+                  fetchRdbCatalog(typed.trim());
+                }
+                return;
+              }
+              setConfigValue('database', nextDb);
+              fetchRdbCatalog(nextDb);
+            }}
+          >
+            {opts.map((db) => (
+              <MenuItem key={db} value={db}>{db}</MenuItem>
+            ))}
+            <MenuItem value="__custom__" sx={{ fontStyle: 'italic', color: ACCENT }}>
+              + Enter database name manually...
+            </MenuItem>
+          </Select>
+        </FormControl>
+      );
+    }
+
+    if (form.category === 'rdb' && field.key === 'schema') {
+      const opts = Array.from(new Set([value, ...rdbSchemas].filter(Boolean)));
+      return (
+        <FormControl fullWidth size="small">
+          <InputLabel>{t(field.labelKey)}</InputLabel>
+          <Select
+            label={t(field.labelKey)}
+            value={value}
+            onChange={async (e) => {
+              const nextSc = String(e.target.value);
+              if (nextSc === '__custom__') {
+                const typed = await promptDialog('Enter Schema Name:', value || 'public');
+                if (typed && typed.trim()) setConfigValue('schema', typed.trim());
+                return;
+              }
+              setConfigValue('schema', nextSc);
+            }}
+          >
+            {opts.map((sc) => (
+              <MenuItem key={sc} value={sc}>{sc}</MenuItem>
+            ))}
+            <MenuItem value="__custom__" sx={{ fontStyle: 'italic', color: ACCENT }}>
+              + Enter schema name manually...
+            </MenuItem>
+          </Select>
+        </FormControl>
+      );
+    }
+
     if (field.options) {
       return (
         <FormControl fullWidth size="small">
@@ -757,26 +912,36 @@ export default function ConnectorsPage() {
     );
   };
 
-  return (
-    <Box sx={{ p: 3, direction: uiDirection }}>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 3, gap: 2, flexWrap: 'wrap' }}>
-        <Box>
-          <Typography variant="h4">{t('connectors.title')}</Typography>
-          <Typography variant="body2" color="text.secondary">
-            {t('connectors.subtitle')}
-          </Typography>
-        </Box>
-        <Box sx={{ display: 'flex', gap: 1 }}>
-          <Button startIcon={<Refresh />} onClick={fetchConnectors} disabled={loading}>
-            {t('common.refresh')}
-          </Button>
-          <Button variant="contained" startIcon={<Add />} onClick={openCreate} sx={{ bgcolor: ACCENT, '&:hover': { bgcolor: '#7c3aed' } }}>
-            {t('connectors.new')}
-          </Button>
-        </Box>
-      </Box>
+  const activeProviderMeta = providerInfo(form.provider);
+  const livePreviewUri = (() => {
+    const c = form.config || {};
+    if (form.category !== 'rdb') return '';
+    if (form.provider === 'sqlite') return c.file_path ? `sqlite:///${c.file_path}` : 'sqlite:///path/to/app.db';
+    return `${form.provider}://${c.username ? `${c.username}@` : ''}${c.host || 'localhost'}${c.port ? `:${c.port}` : ''}${c.database ? `/${c.database}` : ''}`;
+  })();
 
-      <Paper sx={{ mb: 3 }}>
+  return (
+    <Box sx={{ p: { xs: 2, md: 3.5 }, direction: uiDirection, maxWidth: 1600, mx: 'auto' }}>
+      <Paper elevation={0} sx={{ p: { xs: 2.5, md: 3 }, mb: 3, borderRadius: 3, border: '1px solid', borderColor: 'divider', background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.08) 0%, rgba(59, 130, 246, 0.04) 50%, transparent 100%)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 2, flexWrap: 'wrap' }}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          <Box sx={{ width: 48, height: 48, borderRadius: 2.5, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'linear-gradient(135deg, #8b5cf6 0%, #6d28d9 100%)', color: 'white', boxShadow: '0 8px 20px -4px rgba(139, 92, 246, 0.45)' }}>
+            <Dns />
+          </Box>
+          <Box>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
+              <Typography variant="h5" fontWeight={700} letterSpacing="-0.02em">{t('connectors.title')}</Typography>
+              <Chip size="small" label={`${connectors.length} total`} sx={{ height: 22, fontWeight: 600, fontSize: 11.5, bgcolor: 'rgba(139, 92, 246, 0.12)', color: ACCENT }} />
+            </Box>
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.25 }}>{t('connectors.subtitle')}</Typography>
+          </Box>
+        </Box>
+        <Box sx={{ display: 'flex', gap: 1.25 }}>
+          <Button variant="outlined" startIcon={<Refresh />} onClick={fetchConnectors} disabled={loading} sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600 }}>{t('common.refresh')}</Button>
+          <Button variant="contained" startIcon={<Add />} onClick={openCreate} sx={{ borderRadius: 2, px: 2.5, textTransform: 'none', fontWeight: 600, background: 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)', boxShadow: '0 6px 16px -4px rgba(124, 58, 237, 0.5)', '&:hover': { background: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)' } }}>{t('connectors.new')}</Button>
+        </Box>
+      </Paper>
+
+      <Paper elevation={0} sx={{ mb: 3, borderRadius: 2.5, border: '1px solid', borderColor: 'divider' }}>
         <Tabs
           value={tab}
           onChange={(_, value) => setTab(value)}
@@ -796,9 +961,9 @@ export default function ConnectorsPage() {
               iconPosition="start"
               label={
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-                  {category === 'db' ? 'DB' : category === 'integrations' ? 'Integrations' : category === 'llm' ? 'AI / LLM' : category === 'scrape' ? 'Scrape' : t(`connectors.tab.${category}`)}
+                  {category === 'db' ? 'Vector DB' : category === 'rdb' ? 'Relational DB' : category === 'integrations' ? 'Integrations' : category === 'llm' ? 'AI / LLM' : category === 'scrape' ? 'Scrape' : t(`connectors.tab.${category}`)}
                   <Chip
-                    label={(category === 'db' ? (counts.db || 0) + (counts.rdb || 0) : counts[category])}
+                    label={counts[category]}
                     size="small"
                     sx={{
                       height: 20,
@@ -828,7 +993,7 @@ export default function ConnectorsPage() {
           const target = connectorTarget(connector);
           return (
             <Grid size={{ xs: 12, sm: 6, md: 4, lg: 3 }} key={connector.id}>
-              <Card sx={{ height: '100%', display: 'flex', flexDirection: 'column', borderTop: `4px solid ${provider.color}` }}>
+              <Card elevation={0} sx={{ height: '100%', display: 'flex', flexDirection: 'column', borderRadius: 2.5, border: '1px solid', borderColor: 'divider', borderTop: `4px solid ${provider.color}`, transition: 'transform 160ms ease, box-shadow 160ms ease, border-color 160ms ease', '&:hover': { transform: 'translateY(-2px)', boxShadow: '0 12px 24px -8px rgba(15, 23, 42, 0.14)', borderColor: provider.color } }}>
                 <CardContent sx={{ flex: 1 }}>
                   <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 1, mb: 1 }}>
                     <Typography variant="h6" component="div" sx={{ overflowWrap: 'break-word', minWidth: 0 }}>
@@ -930,17 +1095,28 @@ export default function ConnectorsPage() {
         )}
       </Grid>
 
-      <Dialog open={dialogOpen} onClose={() => !saving && setDialogOpen(false)} maxWidth="md" fullWidth>
-        <DialogTitle>
-          {editing ? `${t('connectors.dialog.edit')}: ${editing.name}` : t('connectors.dialog.new')}
-        </DialogTitle>
-        <Box sx={{ borderBottom: 1, borderColor: 'divider', px: 3 }}>
-          <Tabs value={dialogTab} onChange={(_, v) => setDialogTab(v)}>
+      <Dialog open={dialogOpen} onClose={() => !saving && setDialogOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { borderRadius: 3, overflow: 'hidden', border: '1px solid', borderColor: 'divider', boxShadow: '0 24px 48px -12px rgba(15, 23, 42, 0.25)' } }}>
+        <Box sx={{ px: 3, pt: 2.5, pb: 0, background: `linear-gradient(135deg, ${activeProviderMeta.color}14 0%, transparent 65%)`, borderBottom: 1, borderColor: 'divider' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2, mb: 1.5 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+              <Box sx={{ width: 38, height: 38, borderRadius: 2, bgcolor: activeProviderMeta.color, color: 'white', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 15, boxShadow: `0 6px 14px -3px ${activeProviderMeta.color}66` }}>
+                {activeProviderMeta.label.slice(0, 2).toUpperCase()}
+              </Box>
+              <Box>
+                <Typography variant="h6" fontWeight={700} lineHeight={1.2}>
+                  {editing ? `${t('connectors.dialog.edit')}: ${editing.name}` : t('connectors.dialog.new')}
+                </Typography>
+                <Typography variant="caption" color="text.secondary">{activeProviderMeta.label} | Encrypted credentials vault</Typography>
+              </Box>
+            </Box>
+            <Chip size="small" icon={<CheckCircleOutline sx={{ fontSize: '15px !important' }} />} label={activeProviderMeta.label} sx={{ fontWeight: 600, bgcolor: `${activeProviderMeta.color}18`, color: activeProviderMeta.color, border: `1px solid ${activeProviderMeta.color}40` }} />
+          </Box>
+          <Tabs value={dialogTab} onChange={(_, v) => setDialogTab(v)} sx={{ minHeight: 40, '& .MuiTab-root': { minHeight: 40, textTransform: 'none', fontWeight: 600, fontSize: 13.5 }, '& .Mui-selected': { color: `${ACCENT} !important` }, '& .MuiTabs-indicator': { bgcolor: ACCENT, height: 2.5, borderRadius: '2px 2px 0 0' } }}>
             <Tab value="connection" label={t('connectors.connection') || 'Connection'} />
             <Tab value="advanced" label="Advanced" />
           </Tabs>
         </Box>
-        <DialogContent dividers sx={{ direction: uiDirection }}>
+        <DialogContent sx={{ p: 3, direction: uiDirection }}>
           {formError && (
             <Alert severity="error" sx={{ mb: 2 }}>
               {formError}
@@ -973,7 +1149,7 @@ export default function ConnectorsPage() {
                     <MenuItem key={category} value={category}>
                       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                         {CATEGORY_ICON[category]}
-                        {category === 'integrations' ? 'Integrations' : category === 'llm' ? 'AI / LLM' : category === 'scrape' ? 'Scrape' : t(`connectors.tab.${category}`)}
+                        {category === 'db' ? 'Vector DB' : category === 'rdb' ? 'Relational DB' : category === 'integrations' ? 'Integrations' : category === 'llm' ? 'AI / LLM' : category === 'scrape' ? 'Scrape' : t(`connectors.tab.${category}`)}
                       </Box>
                     </MenuItem>
                   ))}
@@ -988,7 +1164,7 @@ export default function ConnectorsPage() {
                   value={form.provider}
                   onChange={(e) => {
                     const provider = String(e.target.value);
-                    setForm({ ...form, provider, config: { ...providerDefaults(provider), ...form.config } });
+                    setForm({ ...form, provider, config: providerDefaults(provider), credentials: {} });
                   }}
                 >
                   {PROVIDERS[form.category].map((p) => (
@@ -1116,8 +1292,16 @@ export default function ConnectorsPage() {
                     </Box>
                   </Grid>
                 )}
+                {form.category === 'rdb' && livePreviewUri && (
+                  <Grid size={{ xs: 12 }}>
+                    <Box sx={{ px: 1.75, py: 1.1, borderRadius: 2, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 1 }}>
+                      <Typography variant="caption" color="text.secondary" fontWeight={600}>TARGET ENDPOINT</Typography>
+                      <Typography variant="body2" dir="ltr" sx={{ fontFamily: 'monospace', fontSize: 12.5, color: 'text.primary', overflow: 'hidden', textOverflow: 'ellipsis' }}>{livePreviewUri}</Typography>
+                    </Box>
+                  </Grid>
+                )}
                 {providerForm.config
-                  .filter((field) => !field.advancedOnly && (!field.visibleWhen || field.visibleWhen(form.config)))
+                  .filter((field) => !field.advancedOnly && !(form.category === 'rdb' && (field.key === 'database' || field.key === 'schema')) && (!field.visibleWhen || field.visibleWhen(form.config)))
                   .map((field) => (
                     <Grid key={field.key} size={{ xs: 12, md: field.half ? 6 : 12 }}>
                       {renderConfigField(field)}
@@ -1228,24 +1412,73 @@ export default function ConnectorsPage() {
                     </Typography>
                   )}
                 </Grid>
-                {providerForm.credentials.filter((f) => !f.visibleWhen || f.visibleWhen(form.config)).map((field) => (
-                  <Grid key={field.key} size={{ xs: 12, md: providerForm.credentials.length > 1 ? 6 : 12 }}>
-                    <TextField
-                      fullWidth
-                      size="small"
-                      type="password"
-                      autoComplete="new-password"
-                      required={Boolean(field.required)}
-                      label={t(field.labelKey)}
-                      value={form.credentials[field.key] ?? ''}
-                      onChange={(e) => setCredentialValue(field.key, e.target.value)}
-                      slotProps={{ htmlInput: { dir: 'ltr' } }}
-                    />
-                  </Grid>
-                ))}
+                {providerForm.credentials.filter((f) => !f.visibleWhen || f.visibleWhen(form.config)).map((field) => {
+                  const revealed = Boolean(showSecrets[field.key]);
+                  return (
+                    <Grid key={field.key} size={{ xs: 12, md: providerForm.credentials.length > 1 ? 6 : 12 }}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type={revealed ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required={Boolean(field.required)}
+                        label={t(field.labelKey)}
+                        value={form.credentials[field.key] ?? ''}
+                        onChange={(e) => setCredentialValue(field.key, e.target.value)}
+                        slotProps={{
+                          htmlInput: { dir: 'ltr' },
+                          input: {
+                            endAdornment: (
+                              <IconButton size="small" edge="end" onClick={() => setShowSecrets((prev) => ({ ...prev, [field.key]: !revealed }))}>
+                                {revealed ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+                              </IconButton>
+                            ),
+                          },
+                        }}
+                      />
+                    </Grid>
+                  );
+                })}
               </>
               );
             })()}
+            {!isPgvector && form.category === 'rdb' && form.provider !== 'sqlite' && (
+              <>
+                <Grid size={{ xs: 12 }}>
+                  <Divider textAlign="left">
+                    <Typography variant="overline" color="text.secondary">
+                      Database &amp; Schema Selection
+                    </Typography>
+                  </Divider>
+                </Grid>
+                <Grid size={{ xs: 12 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, p: 1.25, borderRadius: 2, bgcolor: 'action.hover', border: '1px solid', borderColor: 'divider' }}>
+                    <Typography variant="caption" color="text.secondary">
+                      {rdbDatabases.length > 0
+                        ? `Loaded ${rdbDatabases.length} database(s)${rdbSchemas.length ? ` and ${rdbSchemas.length} schema(s)` : ''}`
+                        : 'Enter Host, Username, and Password above, then fetch available databases & schemas'}
+                    </Typography>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      disabled={rdbDiscovering}
+                      startIcon={rdbDiscovering ? <CircularProgress size={14} /> : <Refresh />}
+                      onClick={() => fetchRdbCatalog()}
+                      sx={{ textTransform: 'none', fontWeight: 600, borderColor: ACCENT, color: ACCENT }}
+                    >
+                      {rdbDiscovering ? 'Fetching...' : 'Fetch Databases & Schemas'}
+                    </Button>
+                  </Box>
+                </Grid>
+                {providerForm.config
+                  .filter((field) => field.key === 'database' || field.key === 'schema')
+                  .map((field) => (
+                    <Grid key={field.key} size={{ xs: 12, md: 6 }}>
+                      {renderConfigField(field)}
+                    </Grid>
+                  ))}
+              </>
+            )}
           </Grid>
           ) : (
           <Grid container spacing={2}>
@@ -1279,7 +1512,61 @@ export default function ConnectorsPage() {
                 </Box>
               </Grid>
             )}
-            <Grid size={{ xs: 12 }}>
+            {form.category === 'rdb' ? (
+              <>
+                <Grid size={{ xs: 12 }}>
+                  <Typography variant="body2" color="text.secondary">
+                    Configure bulk read/write chunk sizes, connection pooling, query timeouts, and transaction commit behavior.
+                  </Typography>
+                </Grid>
+                <Grid size={{ xs: 12, md: 4 }}>
+                  <TextField fullWidth size="small" type="number" label="Bulk Read Fetch Size (rows / chunk)"
+                    value={form.config.fetch_size ?? 5000}
+                    onChange={(e) => patchConfig({ fetch_size: String(Math.max(100, Math.min(100000, Number(e.target.value) || 5000))) })}
+                    helperText="Rows streamed per cursor fetchmany() batch" slotProps={{ htmlInput: { min: 100, max: 100000, step: 500 } }} />
+                </Grid>
+                <Grid size={{ xs: 12, md: 4 }}>
+                  <TextField fullWidth size="small" type="number" label="Bulk Write Batch Size (rows / commit)"
+                    value={form.config.bulk_batch_size ?? 1000}
+                    onChange={(e) => patchConfig({ bulk_batch_size: String(Math.max(50, Math.min(50000, Number(e.target.value) || 1000))) })}
+                    helperText="Rows inserted/upserted per bulk execute batch" slotProps={{ htmlInput: { min: 50, max: 50000, step: 100 } }} />
+                </Grid>
+                <Grid size={{ xs: 12, md: 4 }}>
+                  <TextField fullWidth size="small" type="number" label="Connection Pool Size"
+                    value={form.config.pool_size ?? 5}
+                    onChange={(e) => patchConfig({ pool_size: String(Math.max(1, Math.min(50, Number(e.target.value) || 5))) })}
+                    helperText="Max concurrent pooled DB connections" slotProps={{ htmlInput: { min: 1, max: 50 } }} />
+                </Grid>
+                <Grid size={{ xs: 12, md: 4 }}>
+                  <TextField fullWidth size="small" type="number" label="Query Timeout (seconds)"
+                    value={form.config.query_timeout_sec ?? 60}
+                    onChange={(e) => patchConfig({ query_timeout_sec: String(Math.max(5, Math.min(3600, Number(e.target.value) || 60))) })}
+                    helperText="Statement execution timeout" slotProps={{ htmlInput: { min: 5, max: 3600 } }} />
+                </Grid>
+                <Grid size={{ xs: 12, md: 4 }}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Bulk Commit Mode</InputLabel>
+                    <Select label="Bulk Commit Mode" value={String(form.config.commit_mode || 'per_batch')}
+                      onChange={(e) => patchConfig({ commit_mode: e.target.value })}>
+                      <MenuItem value="per_batch">Commit Per Bulk Batch (Recommended)</MenuItem>
+                      <MenuItem value="single_tx">Single Transaction (All-or-Nothing)</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Grid>
+                <Grid size={{ xs: 12, md: 4 }}>
+                  <FormControl fullWidth size="small">
+                    <InputLabel>Session Access Mode</InputLabel>
+                    <Select label="Session Access Mode" value={String(form.config.read_only) === 'true' ? 'true' : 'false'}
+                      onChange={(e) => patchConfig({ read_only: e.target.value })}>
+                      <MenuItem value="false">Read & Write</MenuItem>
+                      <MenuItem value="true">Read-Only (Source Safe)</MenuItem>
+                    </Select>
+                  </FormControl>
+                </Grid>
+              </>
+            ) : (
+              <>
+                <Grid size={{ xs: 12 }}>
               <Typography variant="body2" color="text.secondary">
                 Configure batching, parallel concurrency, retry behavior, and timeouts for this connector.
               </Typography>
@@ -1325,23 +1612,20 @@ export default function ConnectorsPage() {
                 </Select>
               </FormControl>
             </Grid>
-          </Grid>
+          
+              </>
+            )}</Grid>
           )}
         </DialogContent>
-        <DialogActions sx={{ px: 3, py: 2 }}>
-          <Button onClick={() => setDialogOpen(false)} disabled={saving}>
+        <DialogActions sx={{ px: 3, py: 2, borderTop: 1, borderColor: 'divider', bgcolor: 'action.hover', gap: 1 }}>
+          <Button onClick={() => setDialogOpen(false)} disabled={saving} sx={{ textTransform: 'none', fontWeight: 600, color: 'text.secondary' }}>
             {t('common.cancel')}
           </Button>
-          <Button variant="outlined" onClick={() => handleSave(true)} disabled={saving} startIcon={<NetworkCheck />} sx={{ borderColor: ACCENT, color: ACCENT }}>
+          <Box sx={{ flex: 1 }} />
+          <Button variant="outlined" onClick={() => handleSave(true)} disabled={saving} startIcon={<NetworkCheck />} sx={{ borderRadius: 2, textTransform: 'none', fontWeight: 600, borderColor: ACCENT, color: ACCENT }}>
             {t('connectors.save_and_test')}
           </Button>
-          <Button
-            variant="contained"
-            onClick={() => handleSave(false)}
-            disabled={saving}
-            startIcon={saving ? <CircularProgress size={14} color="inherit" /> : undefined}
-            sx={{ bgcolor: ACCENT, '&:hover': { bgcolor: '#7c3aed' } }}
-          >
+          <Button variant="contained" onClick={() => handleSave(false)} disabled={saving} startIcon={saving ? <CircularProgress size={14} color="inherit" /> : undefined} sx={{ borderRadius: 2, px: 2.5, textTransform: 'none', fontWeight: 600, background: 'linear-gradient(135deg, #8b5cf6 0%, #7c3aed 100%)', boxShadow: '0 4px 12px -2px rgba(124, 58, 237, 0.45)', '&:hover': { background: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)' } }}>
             {t('common.save')}
           </Button>
         </DialogActions>

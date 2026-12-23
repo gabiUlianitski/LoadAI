@@ -1,0 +1,40 @@
+{"category": "trigger", "description": "Run workflow on demand", "icon": "▶️", "name": "Manual Trigger", "type": "trigger-manual"}
+{"category": "trigger", "description": "HTTP webhook endpoint", "icon": "🔗", "name": "Webhook Trigger", "type": "trigger-webhook"}
+{"category": "trigger", "description": "Watch folders, database tables, or registered connectors for new events", "icon": "📨", "name": "Event Trigger", "type": "trigger-event"}
+{"category": "standard", "description": "Internal System APIs or External HTTP requests", "icon": "🌐", "name": "API Request", "type": "api-request"}
+{"category": "standard", "description": "Process, map & filter data", "icon": "??", "name": "Transform Data", "type": "data-transform"}
+{"category": "standard", "description": "If/else logic flow", "icon": "🔀", "name": "Conditional Branch", "type": "condition"}
+{"category": "standard", "description": "Start a loop over a container, fixed numeric range, condition, or cursor", "icon": "??", "name": "Loop Start", "type": "loop"}
+{"category": "standard", "description": "Advance loop counter/item, check exit criteria, and aggregate iteration outputs", "icon": "??", "name": "Loop End", "type": "loop_end"}
+{"category": "standard", "description": "Combine multiple inputs", "icon": "🔗", "name": "Merge Data", "type": "merge"}
+{"category": "standard", "description": "Pause execution", "icon": "⏱️", "name": "Delay/Wait", "type": "delay"}
+{"category": "ai", "description": "Enrich ETL records with structured JSON fields using a configured LLM Connector", "icon": "?", "name": "LLM Record Enricher", "type": "llm-record-enricher"}
+{"category": "scraping", "description": "Web scraping via Firecrawl API with built-in local fallback", "icon": "??", "name": "Firecrawl", "type": "firecrawl"}
+{"category": "scraping", "description": "Phase 2: Browser extension capture (use Firecrawl Custom Headers for auth now)", "icon": "??", "name": "Chrome Extension (Coming Soon)", "type": "chrome-ext"}
+{"category": "scraping", "description": "Phase 2: Autonomous browser agent (use SearchAPI + Firecrawl in Phase 1)", "icon": "??", "name": "Web Agent (Coming Soon)", "type": "web-agent"}
+{"category": "scraping", "description": "Web search via SearchAPI, Serper, Tavily, or DuckDuckGo fallback", "icon": "??", "name": "SearchAPI", "type": "searchapi"}
+{"category": "vector", "description": "Read messages & threads from a Slack channel", "icon": "💬", "name": "Slack Source", "type": "slack-source"}
+{"category": "vector", "description": "Send messages to a Slack channel", "icon": "📨", "name": "Slack Target", "type": "slack-target"}
+{"category": "vector", "description": "Send messages to a Slack channel", "icon": "📨", "name": "Slack Target", "type": "slack"}
+{"category": "vector", "description": "Read rows from a Google Sheets worksheet", "icon": "📊", "name": "Google Sheets Source", "type": "google-sheets-source"}
+{"category": "vector", "description": "Append, overwrite, or update rows in a Google Sheets worksheet", "icon": "📝", "name": "Google Sheets Target", "type": "google-sheets-target"}
+{"category": "vector", "description": "Read and search emails from a connected Gmail account", "icon": "📧", "name": "Gmail Source", "type": "gmail-source"}
+{"category": "vector", "description": "Read records from an Airtable table", "icon": "📋", "name": "Airtable Source", "type": "airtable-source"}
+{"category": "vector", "description": "Write or update records in an Airtable table", "icon": "📤", "name": "Airtable Target", "type": "airtable-target"}
+{"category": "vector", "description": "Write or update records in an Airtable table", "icon": "📤", "name": "Airtable Target", "type": "airtable"}
+{"category": "integrations", "description": "2000+ app integrations", "icon": "⚡", "name": "Pipedream", "type": "pipedream"}
+{"category": "integrations", "description": "Pull structured records or documents from an external Model Context Protocol (MCP) server", "icon": "🔌", "name": "MCP Source", "type": "mcp-source"}
+{"category": "custom", "description": "Call other workflows", "icon": "📦", "name": "Reusable Workflow", "type": "reusable"}
+{"category": "custom", "description": "Redis/cache storage", "icon": "💾", "name": "State Storage", "type": "state-store"}
+{"category": "vector", "description": "Stream vectors from a DB / file connector", "icon": "📥", "name": "Vector Source", "type": "vector-source"}
+{"category": "ai_transformation", "description": "Cross-model projection (X @ W) with quality metrics", "icon": "🧬", "name": "VectorVault Projector", "type": "vectorvault-projector"}
+{"category": "vector", "description": "Bulk-upsert vectors into a DB / file connector", "icon": "📤", "name": "Vector Target", "type": "vector-target"}
+{"category": "ai_transformation", "description": "Train a custom domain embedding model from raw text data", "icon": "🎓", "name": "Train Embedding Model", "type": "vectorvault-trainer"}
+{"category": "vector", "description": "Choose where to save and register your newly trained embedding model", "icon": "??", "name": "Embedding Model Target", "type": "vectorvault-model-target"}
+{"category": "ai_transformation", "description": "Chunk & embed raw PDF, JSON, CSV, or DB records into a Vector Stream", "icon": "🧬", "name": "Generate Vectors", "type": "document-embedder"}
+{"category": "ai_transformation", "description": "Map input fields (id, text, file, page, metadata) to exact target database column names", "icon": "??", "name": "Field Mapper", "type": "vector-field-mapper"}
+{"category": "vector", "description": "Read raw rows or documents from a file, storage, or relational DB connector", "icon": "📄", "name": "Raw Data Source", "type": "raw-data-source"}
+{"category": "vector", "description": "Query rows from a PostgreSQL or relational DB connector", "icon": "🗄️", "name": "Relational DB Source", "type": "rdb-source"}
+{"category": "vector", "description": "Insert upstream rows into a PostgreSQL / relational DB table", "icon": "💾", "name": "Relational DB Target", "type": "rdb-target"}
+{"category": "vector", "description": "Read records from a PDF, CSV, JSON, or TXT file/storage connector", "icon": "📂", "name": "File / Storage Source", "type": "file-source"}
+{"category": "vector", "description": "Write upstream records to JSON, JSONL, or CSV files (supports dynamic {{variable}} filenames)", "icon": "??", "name": "File / Storage Target", "type": "file-target"}

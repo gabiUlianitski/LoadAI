@@ -6,7 +6,7 @@ import {
   Tooltip, Typography,
 } from '@mui/material';
 import {
-  Add, AdminPanelSettings, Business, ContentCopy, Delete, Edit, FolderSpecial, Group, PersonAdd, Security,
+  Add, AdminPanelSettings, Business, ContentCopy, Delete, Edit, FolderSpecial, Group, Memory, PersonAdd, PlayArrow, Refresh, Save, Security,
 } from '@mui/icons-material';
 import { API_BASE_URL } from '../config';
 import { useAuth } from '../contexts/AuthContext';
@@ -43,7 +43,7 @@ export default function OrganizationPage() {
   const activeOrg = orgs.find(o => o.id === activeOrgId) || orgs[0];
   const isAdmin = activeOrg?.role === 'admin';
 
-  const [tab, setTab] = useState<'members' | 'roles' | 'projects'>('members');
+  const [tab, setTab] = useState<'members' | 'roles' | 'projects' | 'daemons'>('members');
   const [members, setMembers] = useState<MemberItem[]>([]);
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [catalog, setCatalog] = useState<CatalogGroup[]>([]);
@@ -207,20 +207,22 @@ export default function OrganizationPage() {
 
   const loadAll = useCallback(async () => {
     if (!activeOrgId) { setLoading(false); return; }
-    setLoading(true);
     setError('');
+    const ctrl = new AbortController();
+    const tid = window.setTimeout(() => ctrl.abort(), 8000);
     try {
       const [mRes, rRes, cRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/orgs/${activeOrgId}/members`),
-        fetch(`${API_BASE_URL}/orgs/${activeOrgId}/roles`),
-        fetch(`${API_BASE_URL}/orgs/${activeOrgId}/permission-catalog`),
+        fetch(`${API_BASE_URL}/orgs/${activeOrgId}/members`, { signal: ctrl.signal }),
+        fetch(`${API_BASE_URL}/orgs/${activeOrgId}/roles`, { signal: ctrl.signal }),
+        fetch(`${API_BASE_URL}/orgs/${activeOrgId}/permission-catalog`, { signal: ctrl.signal }),
       ]);
       if (mRes.ok) setMembers((await mRes.json()).members || []);
       if (rRes.ok) setRoles((await rRes.json()).roles || []);
       if (cRes.ok) setCatalog((await cRes.json()).catalog || []);
     } catch (e: any) {
-      setError(e.message || 'Failed to load organization details');
+      if (e?.name !== 'AbortError') setError(e.message || 'Failed to load organization details');
     } finally {
+      window.clearTimeout(tid);
       setLoading(false);
     }
   }, [activeOrgId]);
@@ -340,6 +342,100 @@ export default function OrganizationPage() {
   const togglePerm = (permId: string) => {
     setRPerms(prev => (prev.includes(permId) ? prev.filter(p => p !== permId) : [...prev, permId]));
   };
+  const [daemonProjectId, setDaemonProjectId] = useState('');
+  const [daemonLoading, setDaemonLoading] = useState(false);
+  const [schedEnabled, setSchedEnabled] = useState(true);
+  const [schedInterval, setSchedInterval] = useState(5);
+  const [schedLastTick, setSchedLastTick] = useState(null as string | null);
+  const [evEnabled, setEvEnabled] = useState(true);
+  const [evInterval, setEvInterval] = useState(5);
+  const [evLastTick, setEvLastTick] = useState(null as string | null);
+  const [daemonLogs, setDaemonLogs] = useState({ scheduler: [] as any[], events: [] as any[] });
+  const [runningDaemon, setRunningDaemon] = useState(null as string | null);
+
+  useEffect(() => {
+    if (!daemonProjectId && projects.length > 0) setDaemonProjectId(projects[0].id);
+  }, [projects, daemonProjectId]);
+
+  const loadProjectDaemons = useCallback(async (pid: string, silent = false) => {
+    if (!activeOrgId || !pid) return;
+    if (!silent) setDaemonLoading(true);
+    const ctrl = new AbortController();
+    const tid = window.setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${pid}/daemons`, { signal: ctrl.signal });
+      if (res.ok) {
+        const data = await res.json();
+        const s = data.daemons?.scheduler || {};
+        const e = data.daemons?.events || {};
+        if (!silent) {
+          setSchedEnabled(s.enabled !== false);
+          setSchedInterval(Number(s.poll_seconds || 5));
+          setEvEnabled(e.enabled !== false);
+          setEvInterval(Number(e.poll_seconds || 5));
+        }
+        setSchedLastTick(s.last_tick_at || null);
+        setEvLastTick(e.last_tick_at || null);
+        setDaemonLogs(data.logs || { scheduler: [], events: [] });
+      }
+    } catch (err: any) {
+      if (!silent && err?.name !== 'AbortError') setError(err.message || 'Failed to load daemon settings');
+    } finally {
+      window.clearTimeout(tid);
+      setDaemonLoading(false);
+    }
+  }, [activeOrgId]);
+
+  useEffect(() => {
+    if (tab !== 'daemons' || !daemonProjectId) return;
+    loadProjectDaemons(daemonProjectId, false);
+    const timer = window.setInterval(() => {
+      loadProjectDaemons(daemonProjectId, true);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [tab, daemonProjectId, loadProjectDaemons]);
+
+  const handleSaveDaemon = async (daemonName: 'scheduler' | 'events', enabledVal: boolean, secVal: number) => {
+    if (!activeOrgId || !daemonProjectId) return;
+    setError('');
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${daemonProjectId}/daemons/${daemonName}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: enabledVal, poll_seconds: Math.max(1, Number(secVal) || 5) }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Failed to save daemon config');
+      setSuccess(`Saved ${daemonName === 'scheduler' ? 'Scheduler' : 'Event Watcher'} daemon settings`);
+      await loadProjectDaemons(daemonProjectId);
+    } catch (err: any) {
+      setError(err.message);
+    }
+  };
+
+  const handleRunDaemonNow = async (daemonName: 'scheduler' | 'events') => {
+    if (!activeOrgId || !daemonProjectId) return;
+    setRunningDaemon(daemonName);
+    setError('');
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${daemonProjectId}/daemons/${daemonName}/run-now`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'Daemon tick failed');
+      setSuccess(`${daemonName === 'scheduler' ? 'Scheduler' : 'Event Watcher'}: ${data.details || 'Tick executed'}`);
+      await loadProjectDaemons(daemonProjectId);
+    } catch (err: any) {
+      setError(err.message);
+    } finally {
+      setRunningDaemon(null);
+    }
+  };
+
+  const handleClearDaemonLogs = async (daemonName: 'scheduler' | 'events') => {
+    if (!activeOrgId || !daemonProjectId) return;
+    await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${daemonProjectId}/daemons/${daemonName}/logs`, { method: 'DELETE' });
+    await loadProjectDaemons(daemonProjectId);
+  };
+
   return (
     <Box sx={{ p: 3, maxWidth: 1200, mx: 'auto' }}>
       <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5, flexWrap: 'wrap', gap: 1 }}>
@@ -367,7 +463,7 @@ export default function OrganizationPage() {
         <Chip icon={<AdminPanelSettings />} label={`Your Role: ${(activeOrg?.role || 'viewer').toUpperCase()}`} color="primary" variant="outlined" />
       </Box>
 
-      {loading && <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={28} /></Box>}
+      {loading && tab !== 'daemons' && members.length === 0 && <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={28} /></Box>}
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {success && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>{success}</Alert>}
 
@@ -376,6 +472,7 @@ export default function OrganizationPage() {
           <Tab value="members" icon={<Group fontSize="small" />} iconPosition="start" label={`Users & Members (${members.length})`} />
           <Tab value="roles" icon={<Security fontSize="small" />} iconPosition="start" label={`Roles & Component Permissions (${roles.length})`} />
           <Tab value="projects" icon={<FolderSpecial fontSize="small" />} iconPosition="start" label={`Projects (${projects.length})`} />
+          <Tab value="daemons" icon={<Memory fontSize="small" />} iconPosition="start" label="Daemons Maintenance" />
         </Tabs>
 
         {tab === 'members' && (
@@ -511,7 +608,8 @@ export default function OrganizationPage() {
                       </Stack>
                     )}
                   </Box>
-                </Paper>
+          
+      </Paper>
               ))}
             </Stack>
           </Box>
@@ -552,6 +650,11 @@ export default function OrganizationPage() {
                   </Box>
                   {isAdmin && (
                     <Stack direction="row" spacing={0.5} alignItems="center">
+                      <Tooltip title="Manage Daemons (Scheduler & Events)">
+                        <IconButton size="small" color="info" onClick={() => { setDaemonProjectId(p.id); setTab('daemons'); }}>
+                          <Memory fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
                       <Tooltip title="Edit project">
                         <IconButton size="small" color="primary" onClick={() => openEditProject(p)}>
                           <Edit fontSize="small" />
@@ -586,6 +689,73 @@ export default function OrganizationPage() {
                 </Paper>
               ))}
             </Stack>
+          </Box>
+        )}
+        {tab === 'daemons' && (
+          <Box sx={{ p: 3 }}>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5, flexWrap: 'wrap', gap: 1.5 }}>
+              <Box>
+                <Typography variant="subtitle1" fontWeight={700}>Project Background Daemons Maintenance</Typography>
+                <Typography variant="caption" color="text.secondary">Configure heartbeat interval, toggle On/Off, and inspect execution logs for Scheduler and Event Watcher daemons per project</Typography>
+              </Box>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <Select size="small" value={daemonProjectId} onChange={e => setDaemonProjectId(e.target.value)} sx={{ minWidth: 220 }}>
+                  {projects.map(p => (<MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>))}
+                </Select>
+                <Tooltip title="Refresh status & logs"><IconButton size="small" onClick={() => loadProjectDaemons(daemonProjectId)}><Refresh fontSize="small" /></IconButton></Tooltip>
+              </Stack>
+            </Box>
+            {daemonLoading ? (<Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={24} /></Box>) : (
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
+                {[
+                  { key: 'scheduler' as const, title: 'Scheduler Daemon', sub: 'Checks flw_scheduled_tasks and launches due cron / scheduled workflows', enabled: schedEnabled, setEnabled: setSchedEnabled, interval: schedInterval, setInterval: setSchedInterval, lastTick: schedLastTick, logs: daemonLogs.scheduler || [] },
+                  { key: 'events' as const, title: 'Event Watcher Daemon', sub: 'Polls flw_event_triggers (local folders & DB tables) and triggers workflows on new events', enabled: evEnabled, setEnabled: setEvEnabled, interval: evInterval, setInterval: setEvInterval, lastTick: evLastTick, logs: daemonLogs.events || [] },
+                ].map(d => (
+                  <Paper key={d.key} variant="outlined" sx={{ p: 2.25, borderRadius: 2, display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
+                      <Box>
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          <Typography variant="subtitle1" fontWeight={700}>{d.title}</Typography>
+                          <Chip label={d.enabled ? 'RUNNING' : 'STOPPED'} size="small" color={d.enabled ? 'success' : 'default'} />
+                        </Stack>
+                        <Typography variant="caption" color="text.secondary">{d.sub}</Typography>
+                      </Box>
+                      <Switch checked={d.enabled} disabled={!isAdmin} onChange={e => { const next = e.target.checked; d.setEnabled(next); handleSaveDaemon(d.key, next, d.interval); }} />
+                    </Box>
+                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <TextField label="Heartbeat Interval (sec)" type="number" size="small" disabled={!isAdmin} value={d.interval} onChange={e => d.setInterval(Math.max(1, Number(e.target.value) || 5))} sx={{ width: 170 }} />
+                      {isAdmin && (
+                        <>
+                          <Button size="small" variant="contained" startIcon={<Save />} onClick={() => handleSaveDaemon(d.key, d.enabled, d.interval)} sx={{ bgcolor: '#6366f1' }}>Save</Button>
+                          <Button size="small" variant="outlined" startIcon={<PlayArrow />} disabled={runningDaemon === d.key} onClick={() => handleRunDaemonNow(d.key)}>{runningDaemon === d.key ? 'Running...' : 'Run Tick'}</Button>
+                        </>
+                      )}
+                    </Stack>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Typography variant="caption" color="text.secondary">Last heartbeat: <strong>{d.lastTick ? new Date(d.lastTick).toLocaleString() : 'Never'}</strong></Typography>
+                      {isAdmin && d.logs.length > 0 && (<Button size="small" color="inherit" onClick={() => handleClearDaemonLogs(d.key)} sx={{ fontSize: 11, textTransform: 'none' }}>Clear Logs</Button>)}
+                    </Box>
+                    <TableContainer sx={{ maxHeight: 240, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+                      <Table size="small" stickyHeader>
+                        <TableHead><TableRow><TableCell>Time</TableCell><TableCell>Status</TableCell><TableCell>Triggered</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
+                        <TableBody>
+                          {d.logs.length === 0 ? (
+                            <TableRow><TableCell colSpan={4} align="center" sx={{ color: 'text.secondary', py: 2 }}>No execution logs recorded yet</TableCell></TableRow>
+                          ) : d.logs.map((lg: any) => (
+                            <TableRow key={lg.id}>
+                              <TableCell sx={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>{lg.executed_at ? new Date(lg.executed_at).toLocaleTimeString() : '-'}</TableCell>
+                              <TableCell><Chip label={lg.status} size="small" color={lg.status === 'failed' ? 'error' : 'success'} sx={{ height: 20, fontSize: 10.5 }} /></TableCell>
+                              <TableCell sx={{ fontSize: 11.5 }}>{lg.items_triggered}/{lg.items_checked}</TableCell>
+                              <TableCell sx={{ fontSize: 11.5 }}>{lg.details} ({lg.duration_ms}ms)</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                  </Paper>
+                ))}
+              </Box>
+            )}
           </Box>
         )}
       </Paper>

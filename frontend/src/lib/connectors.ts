@@ -50,11 +50,6 @@ export const CONNECTOR_CATEGORIES: ConnectorCategory[] = ['db', 'model', 'file',
 export const PROVIDERS: Record<ConnectorCategory, ProviderInfo[]> = {
   db: [
     { id: 'pgvector', label: 'PostgreSQL / Supabase (TCP & HTTPS)', color: '#336791' },
-    { id: 'oracle', label: 'Oracle', color: '#f80000' },
-    { id: 'mssql', label: 'Microsoft SQL Server', color: '#cc2927' },
-    { id: 'mysql', label: 'MySQL', color: '#00758f' },
-    { id: 'mariadb', label: 'MariaDB', color: '#003545' },
-    { id: 'sqlite', label: 'SQLite', color: '#0f80cc' },
     { id: 'qdrant', label: 'Qdrant', color: '#dc244c' },
     { id: 'pinecone', label: 'Pinecone', color: '#1c1c3a' },
     { id: 'weaviate', label: 'Weaviate', color: '#00a142' },
@@ -186,6 +181,8 @@ export const connectorsApi = {
     ),
   checkPorts: (provider: string) =>
     request<{ provider: string; results: Array<{ key: string; protocol: string; host: string; port: number; open: boolean; latency_ms: number | null; message: string }> }>('/port-check', { method: 'POST', body: JSON.stringify({ provider }) }),
+  validateSql: (payload: { connector_id: string; table_name?: string; sql_query?: string; sql_filter?: string }) =>
+    request<{ valid: boolean; message?: string; error?: string }>('/validate-sql', { method: 'POST', body: JSON.stringify(payload) }),
 };
 
 export interface DiscoverPayload {

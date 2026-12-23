@@ -14,9 +14,6 @@ export const TriggerEventConfig: ComponentConfig = {
       options: [
         'Local Folder (New File)',
         'Database Table (New / Updated Row)',
-        'Registered Connector Event',
-        'Gmail / IMAP (New Email)',
-        'Slack / Webhook Stream',
       ],
       default: 'Local Folder (New File)',
       required: true,

@@ -70,7 +70,7 @@ const VECTOR_NODE_TYPES = new Set([
 ]);
 
 const EXTRA_EXEC_TYPES = new Set([
-  'slack', 'slack-source', 'slack-target', 'airtable', 'airtable-source',
+  'api-request', 'slack', 'slack-source', 'slack-target', 'airtable', 'airtable-source',
   'airtable-target', 'google-sheets', 'google-sheets-source', 'google-sheets-target',
   'gmail', 'gmail-source', 'pipedream', 'mcp-source',
 ]);
@@ -194,18 +194,170 @@ export async function startBackgroundWorkflowRun(params: {
         st.cancelRequested = true;
       }
     } else {
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 200));
     }
 
     const elapsed = Date.now() - t0;
     trace.push({ node_id: node.id, node_type: node.type, name: compName, status: st.cancelRequested ? 'error' : 'completed', duration_ms: elapsed });
-    if (elapsed < 800 && !st.cancelRequested) await new Promise((r) => setTimeout(r, 800 - elapsed));
+    if (elapsed < 400 && !st.cancelRequested) await new Promise((r) => setTimeout(r, 400 - elapsed));
     st.runningNodeIds = st.runningNodeIds.filter((id) => id !== nodeId);
     emit();
   };
 
-  for (const nid of order) {
+  const consumedByLoop = new Set<string>();
+  for (let i = 0; i < order.length; i++) {
     if (st.cancelRequested) break;
+    const nid = order[i];
+    if (consumedByLoop.has(nid)) continue;
+    const node = nodes.find((n) => n.id === nid);
+    if (node?.type === 'loop') {
+      const endIdx = order.findIndex((candId, idx) => {
+        if (idx <= i) return false;
+        const cand = nodes.find((n) => n.id === candId);
+        return cand?.type === 'loop_end' && (!cand.config?.paired_loop_id || cand.config.paired_loop_id === nid);
+      });
+      if (endIdx > i) {
+        const endNid = order[endIdx];
+        const bodyIds = order.slice(i + 1, endIdx);
+        bodyIds.forEach((b) => consumedByLoop.add(b));
+        consumedByLoop.add(endNid);
+
+        const cfg = node.config || {};
+        const loopMode = String(cfg.loop_mode || 'For Each (Container)');
+        const isForEach = loopMode.startsWith('For Each');
+        const maxIter = Math.max(1, Number(cfg.max_iterations ?? 1000) || 1000);
+        const loopLabel = cfg.node_name?.trim() || cfg.loop_name?.trim() || 'Loop Start';
+
+        const inSrcs = edges.filter((e) => e.target === nid).map((e) => e.source).filter((sid) => nodeOutputs[sid] !== undefined);
+        const srcData = inSrcs.length === 1 ? nodeOutputs[inSrcs[0]] : lastOutput;
+        const rawList = Array.isArray(srcData)
+          ? srcData
+          : Array.isArray(srcData?.records)
+            ? srcData.records
+            : Array.isArray(srcData?.items)
+              ? srcData.items
+              : [];
+
+        let iterItems: any[] = [];
+        if (isForEach) {
+          iterItems = rawList.slice(0, maxIter);
+        } else {
+          const stVal = Number(cfg.range_start ?? 0);
+          const enVal = Number(cfg.range_end ?? 10);
+          const spVal = Number(cfg.range_step ?? 1) || 1;
+          const inc = Boolean(cfg.range_inclusive);
+          for (let v = stVal; (spVal >= 0 ? (inc ? v <= enVal : v < enVal) : (inc ? v >= enVal : v > enVal)) && iterItems.length < maxIter; v += spVal) {
+            iterItems.push({ index: v });
+          }
+        }
+
+        const execMode = String(cfg.execution_mode || 'Sequential').trim();
+        const isParallel = execMode.toLowerCase() === 'parallel';
+        const isBatch = execMode.toLowerCase().includes('batch');
+        const batchSize = Math.max(1, Number(cfg.batch_size ?? 10) || 10);
+
+        const runIsolatedBody = async (iterRecords: any[], iterIndex: number, totalCount: number, labelPrefix: string): Promise<any[]> => {
+          const localOutputs: Record<string, any> = { ...nodeOutputs };
+          let localLast: Record<string, any> = {
+            records: iterRecords,
+            items: iterRecords,
+            current_item: iterRecords[0],
+            current_index: iterIndex,
+            iteration: iterIndex + 1,
+            total_iterations: totalCount,
+          };
+          localOutputs[nid] = localLast;
+          pushMsg('bot', `${labelPrefix} ${loopLabel}`);
+          for (const bId of bodyIds) {
+            if (st.cancelRequested) break;
+            const bNode = nodes.find((n) => n.id === bId);
+            if (!bNode) continue;
+            const bName = bNode.config?.node_name?.trim() || bNode.config?.template_name || bNode.type;
+            st.runningNodeIds = Array.from(new Set([...st.runningNodeIds, bId]));
+            emit();
+            pushMsg('bot', `${labelPrefix} Running: ${bName}`);
+            const bt0 = Date.now();
+            if (VECTOR_NODE_TYPES.has(bNode.type) || EXTRA_EXEC_TYPES.has(bNode.type)) {
+              const bInSrcs = edges.filter((e) => e.target === bNode.id).map((e) => e.source).filter((sid) => localOutputs[sid] !== undefined);
+              const bInputsPayload = bInSrcs.length === 1
+                ? (Array.isArray(localOutputs[bInSrcs[0]]) ? { records: localOutputs[bInSrcs[0]], items: localOutputs[bInSrcs[0]] } : (localOutputs[bInSrcs[0]] || {}))
+                : localLast;
+              try {
+                const res = await fetch(`${API_BASE_URL}/workflow-components/${bNode.type}/execute`, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    component_type: bNode.type,
+                    inputs: { ...bInputsPayload, _flow_variables: Object.fromEntries(varsCopy.map((v) => [v.name, v.currentValue !== '' ? v.currentValue : v.defaultValue])) },
+                    config: bNode.config || {},
+                  }),
+                });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                  pushMsg('system', `${labelPrefix} Error in ${bName}: ${data.error || res.statusText}`);
+                  st.cancelRequested = true;
+                } else {
+                  localLast = Array.isArray(data.data) ? { records: data.data, items: data.data } : (data.data || {});
+                  localOutputs[bNode.id] = data.data || {};
+                  const logs = Array.isArray(data.logs) ? data.logs.join('\n') : '';
+                  pushMsg('bot', `${labelPrefix} Completed: ${bName}${logs ? '\n' + logs : ''}`);
+                }
+              } catch (err: any) {
+                pushMsg('system', `${labelPrefix} Error in ${bName}: ${err?.message || String(err)}`);
+                st.cancelRequested = true;
+              }
+            } else {
+              await new Promise((r) => setTimeout(r, 150));
+            }
+            trace.push({ node_id: bNode.id, node_type: bNode.type, name: `${labelPrefix} ${bName}`, status: st.cancelRequested ? 'error' : 'completed', duration_ms: Date.now() - bt0 });
+            st.runningNodeIds = st.runningNodeIds.filter((id) => id !== bId);
+            emit();
+          }
+          return Array.isArray(localLast?.records) ? localLast.records : iterRecords;
+        };
+
+        const aggregated: any[] = [];
+        if (isParallel) {
+          pushMsg('bot', `Loop Start (${loopLabel}): ${iterItems.length} parallel iteration(s)`);
+          st.runningNodeIds = Array.from(new Set([nid, ...bodyIds]));
+          emit();
+          const parallelResults = await Promise.all(
+            iterItems.map((curItem, idx) => {
+              const iterRec = curItem && typeof curItem === 'object' ? curItem : { value: curItem };
+              return runIsolatedBody([iterRec], idx, iterItems.length, `[Parallel ${idx + 1}/${iterItems.length}]`);
+            })
+          );
+          st.runningNodeIds = [];
+          emit();
+          parallelResults.forEach((recs) => aggregated.push(...recs));
+        } else if (isBatch) {
+          const chunks: any[][] = [];
+          for (let c = 0; c < iterItems.length; c += batchSize) {
+            chunks.push(iterItems.slice(c, c + batchSize).map((it) => (it && typeof it === 'object' ? it : { value: it })));
+          }
+          pushMsg('bot', `Loop Start (${loopLabel}): ${chunks.length} batch(es) of up to ${batchSize} record(s)`);
+          for (let bIdx = 0; bIdx < chunks.length; bIdx++) {
+            if (st.cancelRequested) break;
+            const outRecs = await runIsolatedBody(chunks[bIdx], bIdx, chunks.length, `[Batch ${bIdx + 1}/${chunks.length}]`);
+            aggregated.push(...outRecs);
+          }
+        } else {
+          pushMsg('bot', `Loop Start (${loopLabel}): ${iterItems.length} sequential iteration(s)`);
+          for (let idx = 0; idx < iterItems.length; idx++) {
+            if (st.cancelRequested) break;
+            const curItem = iterItems[idx];
+            const iterRec = curItem && typeof curItem === 'object' ? curItem : { value: curItem };
+            const outRecs = await runIsolatedBody([iterRec], idx, iterItems.length, `[Iter ${idx + 1}/${iterItems.length}]`);
+            aggregated.push(...outRecs);
+          }
+        }
+        const finalOut = { records: aggregated, items: aggregated, iterations_completed: iterItems.length, loop_completed: true };
+        nodeOutputs[endNid] = finalOut;
+        lastOutput = finalOut;
+        pushMsg('bot', `Completed: Loop End (${iterItems.length} iterations, ${aggregated.length} records)`);
+        continue;
+      }
+    }
     await runNode(nid);
   }
 

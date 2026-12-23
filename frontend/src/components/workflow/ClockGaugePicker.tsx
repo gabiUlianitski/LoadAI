@@ -61,10 +61,19 @@ export const ClockGaugePicker: React.FC<ClockGaugePickerProps> = ({
     if (deg < 0) deg += 360;
     if (activeMode === 'hour') {
       const idx = Math.round(deg / 30) % 12;
-      setHour(dist < 66 ? idx + 12 : idx);
+      const nextH = dist < 66 ? idx + 12 : idx;
+      setHour(nextH);
       setMode('minute');
+      if (editingSlot) {
+        onUpdateTime(editingSlot, `${pad2(nextH)}:${pad2(minute)}`);
+      }
     } else {
-      setMinute(Math.round(deg / 6) % 60);
+      const nextM = Math.round(deg / 6) % 60;
+      setMinute(nextM);
+      if (editingSlot) {
+        const nextVal = minuteOnly ? `:${pad2(nextM)}` : `${pad2(hour)}:${pad2(nextM)}`;
+        onUpdateTime(editingSlot, nextVal);
+      }
     }
   };
 
@@ -125,17 +134,85 @@ export const ClockGaugePicker: React.FC<ClockGaugePickerProps> = ({
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
           {!minuteOnly ? (
             <>
-              <Box onClick={() => setMode('hour')} sx={{ px: 2, py: 1, borderRadius: 2, cursor: 'pointer', fontFamily: 'monospace', fontSize: 24, fontWeight: 700, bgcolor: activeMode === 'hour' ? 'rgba(99,102,241,0.28)' : '#23233d', color: activeMode === 'hour' ? '#ffffff' : '#94a3b8', border: activeMode === 'hour' ? '1.5px solid #818cf8' : '1px solid #353558' }}>
-                {pad2(hour)}
-              </Box>
+              <Box
+                component="input"
+                type="number"
+                min={0}
+                max={23}
+                aria-label="Hour"
+                value={pad2(hour)}
+                onFocus={(e) => { setMode('hour'); e.currentTarget.select(); }}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/\D/g, '').slice(-2);
+                  const nextH = Math.max(0, Math.min(23, Number(raw || 0)));
+                  setHour(nextH);
+                  if (editingSlot) {
+                    onUpdateTime(editingSlot, `${pad2(nextH)}:${pad2(minute)}`);
+                  }
+                }}
+                sx={{
+                  width: 74, textAlign: 'center', px: 1.5, py: 1, borderRadius: 2, outline: 'none',
+                  fontFamily: 'monospace', fontSize: 24, fontWeight: 700,
+                  bgcolor: activeMode === 'hour' ? 'rgba(99,102,241,0.28)' : '#23233d',
+                  color: activeMode === 'hour' ? '#ffffff' : '#cbd5e1',
+                  border: activeMode === 'hour' ? '1.5px solid #818cf8' : '1px solid #353558',
+                  '&:focus': { borderColor: '#a5b4fc', boxShadow: '0 0 0 2px rgba(129,140,248,0.35)' },
+                  '&::-webkit-outer-spin-button, &::-webkit-inner-spin-button': { WebkitAppearance: 'none', margin: 0 },
+                }}
+              />
               <Typography sx={{ fontSize: 24, fontWeight: 700, color: '#64748b' }}>:</Typography>
-              <Box onClick={() => setMode('minute')} sx={{ px: 2, py: 1, borderRadius: 2, cursor: 'pointer', fontFamily: 'monospace', fontSize: 24, fontWeight: 700, bgcolor: activeMode === 'minute' ? 'rgba(99,102,241,0.28)' : '#23233d', color: activeMode === 'minute' ? '#ffffff' : '#94a3b8', border: activeMode === 'minute' ? '1.5px solid #818cf8' : '1px solid #353558' }}>
-                {pad2(minute)}
-              </Box>
+              <Box
+                component="input"
+                type="number"
+                min={0}
+                max={59}
+                aria-label="Minute"
+                value={pad2(minute)}
+                onFocus={(e) => { setMode('minute'); e.currentTarget.select(); }}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/\D/g, '').slice(-2);
+                  const nextM = Math.max(0, Math.min(59, Number(raw || 0)));
+                  setMinute(nextM);
+                  if (editingSlot) {
+                    onUpdateTime(editingSlot, `${pad2(hour)}:${pad2(nextM)}`);
+                  }
+                }}
+                sx={{
+                  width: 74, textAlign: 'center', px: 1.5, py: 1, borderRadius: 2, outline: 'none',
+                  fontFamily: 'monospace', fontSize: 24, fontWeight: 700,
+                  bgcolor: activeMode === 'minute' ? 'rgba(99,102,241,0.28)' : '#23233d',
+                  color: activeMode === 'minute' ? '#ffffff' : '#cbd5e1',
+                  border: activeMode === 'minute' ? '1.5px solid #818cf8' : '1px solid #353558',
+                  '&:focus': { borderColor: '#a5b4fc', boxShadow: '0 0 0 2px rgba(129,140,248,0.35)' },
+                  '&::-webkit-outer-spin-button, &::-webkit-inner-spin-button': { WebkitAppearance: 'none', margin: 0 },
+                }}
+              />
             </>
           ) : (
-            <Box sx={{ px: 2.25, py: 1, borderRadius: 2, fontFamily: 'monospace', fontSize: 24, fontWeight: 700, bgcolor: 'rgba(99,102,241,0.28)', color: '#ffffff', border: '1.5px solid #818cf8' }}>
-              :{pad2(minute)}
+            <Box sx={{ display: 'inline-flex', alignItems: 'center', px: 1.75, py: 0.75, borderRadius: 2, bgcolor: 'rgba(99,102,241,0.28)', border: '1.5px solid #818cf8', '&:focus-within': { borderColor: '#a5b4fc', boxShadow: '0 0 0 2px rgba(129,140,248,0.35)' } }}>
+              <Typography sx={{ fontFamily: 'monospace', fontSize: 24, fontWeight: 700, color: '#a5b4fc', mr: 0.25 }}>:</Typography>
+              <Box
+                component="input"
+                type="number"
+                min={0}
+                max={59}
+                aria-label="Minute"
+                value={pad2(minute)}
+                onFocus={(e) => e.currentTarget.select()}
+                onChange={(e) => {
+                  const raw = e.target.value.replace(/\D/g, '').slice(-2);
+                  const nextM = Math.max(0, Math.min(59, Number(raw || 0)));
+                  setMinute(nextM);
+                  if (editingSlot) {
+                    onUpdateTime(editingSlot, `:${pad2(nextM)}`);
+                  }
+                }}
+                sx={{
+                  width: 46, textAlign: 'left', border: 'none', outline: 'none', background: 'transparent',
+                  fontFamily: 'monospace', fontSize: 24, fontWeight: 700, color: '#ffffff',
+                  '&::-webkit-outer-spin-button, &::-webkit-inner-spin-button': { WebkitAppearance: 'none', margin: 0 },
+                }}
+              />
             </Box>
           )}
         </Box>

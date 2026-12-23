@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from config import APP_CONFIG
 from database import init_pool, close_pool, get_connection
 from scheduler import scheduler_loop
+from routes.custom_apis import event_watcher_loop
 
 from routes.flows import router as flows_router
 from routes.templates import router as templates_router
@@ -55,14 +56,16 @@ async def lifespan(app: FastAPI):
     await apply_startup_schema()
     stop_event = asyncio.Event()
     sched_task = asyncio.create_task(scheduler_loop(stop_event, poll_seconds=5))
+    event_task = asyncio.create_task(event_watcher_loop(stop_event, poll_seconds=5))
     try:
         yield
     finally:
         stop_event.set()
-        try:
-            await sched_task
-        except Exception:
-            pass
+        for _t in (sched_task, event_task):
+            try:
+                await _t
+            except Exception:
+                pass
         await close_pool()
 
 

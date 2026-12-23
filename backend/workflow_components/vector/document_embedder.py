@@ -95,7 +95,7 @@ def _extract_file_records(file_path: Path, text_column: str, max_records: Option
     return records
 async def _extract_rdb_records(connector: Dict[str, Any], table_or_query: str, text_column: str, max_records: Optional[int]) -> List[Dict[str, Any]]:
     from vector_pipeline.io import ConnectorIOError, quote_ident
-    from vector_pipeline.pgconn import close_connection, pg_connect
+    from vector_pipeline.pgconn import close_connection, connect as pg_connect
     if connector.get("provider") != "postgresql":
         raise ConnectorIOError(f"Relational provider '{connector.get('provider')}' embedding is not enabled yet")
     sql_input = (table_or_query or connector["config"].get("table") or connector["config"].get("collection") or "").strip()

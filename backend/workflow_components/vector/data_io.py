@@ -466,7 +466,42 @@ class RelationalDBSourceComponent(BaseComponent):
             return ExecutionResult(success=False, error="Relational DB connector not found")
         max_rec = positive_int(config.get("max_records"), 0) or None
         try:
-            records = await _extract_rdb_records(connector, str(config.get("table_or_query") or ""), "", max_rec)
+            import datetime as _dt
+            from decimal import Decimal as _Dec
+            from vector_pipeline.io import ConnectorIOError, quote_ident
+            from vector_pipeline.pgconn import close_connection, connect as pg_connect
+            if connector.get("provider") != "postgresql":
+                raise ConnectorIOError(f"Relational provider '{connector.get('provider')}' is not enabled yet")
+            base_q = str(config.get("table_or_query") or config.get("sql_query") or config.get("table_name") or connector["config"].get("table") or "").strip().rstrip(";")
+            if not base_q:
+                raise ConnectorIOError("Specify a Table Name or SELECT query")
+            flt = str(config.get("sql_filter") or "").strip()
+            if flt:
+                eff_q = f"SELECT * FROM ({base_q}) _sub WHERE {flt}" if base_q.lower().startswith("select") else f"SELECT * FROM {quote_ident(base_q)} WHERE {flt}"
+            else:
+                eff_q = base_q if base_q.lower().startswith("select") else f"SELECT * FROM {quote_ident(base_q)}"
+            if max_rec and "limit " not in eff_q.lower():
+                eff_q = f"{eff_q} LIMIT {int(max_rec)}"
+            keep_cols = [c for c in (config.get("output_fields") or config.get("selected_fields") or []) if isinstance(c, str) and c.strip()]
+            conn = await pg_connect(connector)
+            try:
+                rows = await conn.fetch(eff_q)
+            finally:
+                await close_connection(conn)
+            records = []
+            for r in rows:
+                row_dict = {}
+                for k, v in dict(r).items():
+                    if keep_cols and k not in keep_cols:
+                        continue
+                    if isinstance(v, (bytes, memoryview)):
+                        continue
+                    if isinstance(v, _Dec):
+                        v = float(v)
+                    elif isinstance(v, (_dt.datetime, _dt.date, _dt.time)):
+                        v = v.isoformat()
+                    row_dict[k] = v
+                records.append(row_dict)
         except Exception as exc:
             return ExecutionResult(success=False, error=f"{exc.__class__.__name__}: {exc}")
         return ExecutionResult(success=True, data={"records": records, "records_read": len(records), **connector_summary(connector), "sample": records[:3]}, logs=[f"Read {len(records)} rows from '{connector['name']}'"])
@@ -486,7 +521,7 @@ class RelationalDBTargetComponent(BaseComponent):
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
         from vector_pipeline.connectors import load_connector
         from vector_pipeline.io import quote_ident
-        from vector_pipeline.pgconn import close_connection, pg_connect
+        from vector_pipeline.pgconn import close_connection, connect as pg_connect
         connector = await load_connector(config.get("connector_id"))
         if not connector:
             return ExecutionResult(success=False, error="Relational DB connector not found")

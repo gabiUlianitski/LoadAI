@@ -111,6 +111,17 @@ export const COMPONENT_VALIDATORS: Record<string, ComponentValidatorFn> = {
     return ok();
   },
 
+  'loop': (cfg) => {
+    const errors: string[] = [];
+    if (isBlank(cfg.loop_name) && isBlank(cfg.node_name)) {
+      errors.push('Loop Name is required');
+    }
+    if (cfg.loop_mode === 'While Condition' && isBlank(cfg.while_condition)) {
+      errors.push('Continue While Expression is required');
+    }
+    return result(errors);
+  },
+
   'loop-foreach': (cfg) => {
     if (isBlank(cfg.collection) && isBlank(cfg.items) && isBlank(cfg.array_path) && isBlank(cfg.source_field)) {
       return result(['Collection / Array field to iterate over is required']);

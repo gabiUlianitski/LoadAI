@@ -8,7 +8,7 @@ import { DocumentEmbedderFieldsTab } from '../components/workflow/DocumentEmbedd
 import { DocumentEmbedderMappingTab } from '../components/workflow/DocumentEmbedderMappingTab';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Box, Typography, TextField, Button, Paper, IconButton, Dialog, Tabs, Tab, Select, MenuItem, FormControl, Chip, CircularProgress, Switch, Divider, Tooltip, InputLabel, Radio, RadioGroup, FormControlLabel } from '@mui/material';
-import { Delete, Edit, Save, Download, AccountTree, Tune, ExpandMore, ExpandLess, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronLeft, ChevronRight, Functions, Input, Output, KeyboardArrowUp,
+import { Delete, Edit, Save, Download, AccountTree, Star, Tune, ExpandMore, ExpandLess, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronLeft, ChevronRight, Functions, Input, Output, KeyboardArrowUp,
   KeyboardArrowDown,
 } from '@mui/icons-material';
 import { Home as HomeIcon, Language as LanguageIcon } from '@mui/icons-material';
@@ -176,6 +176,7 @@ export default function AdvancedWorkflowPage() {
   const [nodeHeights, setNodeHeights] = useState<Record<string, number>>({});
   const nodeCardRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const justDraggedConnectionRef = useRef(false);
+  const justDraggedNodeRef = useRef(false);
 
 
   useEffect(() => {
@@ -204,6 +205,9 @@ export default function AdvancedWorkflowPage() {
   const [connectingFrom, setConnectingFrom] = useState<string | null>(null);
   const [isDraggingConnection, setIsDraggingConnection] = useState(false);
   const [dragConnectionEnd, setDragConnectionEnd] = useState<{ x: number; y: number } | null>(null);
+  const [snapTargetNodeId, setSnapTargetNodeId] = useState<string | null>(null);
+  const [canvasZoom, setCanvasZoom] = useState<number>(1);
+  const dragStartPosRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!isDraggingConnection) return;
@@ -213,6 +217,8 @@ export default function AdvancedWorkflowPage() {
       setConnectingFrom(null);
       setIsDraggingConnection(false);
       setDragConnectionEnd(null);
+      setSnapTargetNodeId(null);
+      dragStartPosRef.current = null;
     };
     window.addEventListener('mouseup', handleWindowMouseUp);
     return () => window.removeEventListener('mouseup', handleWindowMouseUp);
@@ -284,7 +290,7 @@ export default function AdvancedWorkflowPage() {
   useEffect(() => { chatMessagesRef.current = chatMessages; }, [chatMessages]);
   const lastNodeOutputRef = useRef<Record<string, any> | null>(null);
   const runtimeVarsRef = useRef<Record<string, any>>({});
-  const loopRuntimeRef = useRef<Record<string, { current: number; iteration: number; active: boolean }>>({});
+  const loopRuntimeRef = useRef<Record<string, { current: number; iteration: number; active: boolean; mode?: string; items?: any[]; aggregated?: any[] }>>({});
   const loopJumpRef = useRef<{ jumpToNodeId?: string; exitAfterNodeId?: string } | null>(null);
   const nodeOutputsRef = useRef<Record<string, any>>({});
   interface WorkflowTab {
@@ -859,66 +865,104 @@ export default function AdvancedWorkflowPage() {
     applyTabToCanvas(tab);
   };
 
+  const cancelConnection = () => {
+    setConnectingFrom(null);
+    setIsDraggingConnection(false);
+    setDragConnectionEnd(null);
+    setSnapTargetNodeId(null);
+    dragStartPosRef.current = null;
+  };
+
   const startConnection = (nodeId: string, e?: React.MouseEvent) => {
     if (connectingFrom === null) {
       setConnectingFrom(nodeId);
+      setSnapTargetNodeId(null);
       if (e) {
+        dragStartPosRef.current = { x: e.clientX, y: e.clientY };
         setIsDraggingConnection(true);
         const rect = canvasRef.current?.getBoundingClientRect();
         if (rect) {
           setDragConnectionEnd({
-            x: e.clientX - rect.left + (canvasRef.current?.scrollLeft || 0),
-            y: e.clientY - rect.top + (canvasRef.current?.scrollTop || 0),
+            x: (e.clientX - rect.left + (canvasRef.current?.scrollLeft || 0)) / canvasZoom,
+            y: (e.clientY - rect.top + (canvasRef.current?.scrollTop || 0)) / canvasZoom,
           });
         }
       }
     } else if (connectingFrom !== nodeId) {
-      // Create edge from connectingFrom to nodeId
-      const newEdge: WorkflowEdge = {
-        id: `edge-${Date.now()}`,
-        source: connectingFrom,
-        target: nodeId,
-        conditionType: 'always',
-      };
-      setEdges(prev => [...prev, newEdge]);
-      setConnectingFrom(null);
-      setIsDraggingConnection(false);
-      setDragConnectionEnd(null);
+      setEdges(prev => {
+        if (prev.some(ed => ed.source === connectingFrom && ed.target === nodeId)) return prev;
+        return [...prev, {
+          id: `edge-${Date.now()}`,
+          source: connectingFrom,
+          target: nodeId,
+          conditionType: 'always',
+        }];
+      });
+      cancelConnection();
     } else {
-      // Clicked same node, cancel connection
-      setConnectingFrom(null);
-      setIsDraggingConnection(false);
-      setDragConnectionEnd(null);
+      cancelConnection();
     }
   };
 
   const handleConnectionDrag = (e: React.MouseEvent) => {
-    if (isDraggingConnection && canvasRef.current) {
+    if ((isDraggingConnection || connectingFrom) && canvasRef.current) {
       const rect = canvasRef.current.getBoundingClientRect();
-      setDragConnectionEnd({
-        x: e.clientX - rect.left + canvasRef.current.scrollLeft,
-        y: e.clientY - rect.top + canvasRef.current.scrollTop,
-      });
+      const cx = (e.clientX - rect.left + canvasRef.current.scrollLeft) / canvasZoom;
+      const cy = (e.clientY - rect.top + canvasRef.current.scrollTop) / canvasZoom;
+
+      // Magnetic snap to closest valid target input port (within 56px) or card body
+      let bestTarget: WorkflowNode | null = null;
+      let bestDist = 56;
+      for (const cand of nodes) {
+        if (cand.id === connectingFrom || cand.type === 'trigger-manual') continue;
+        if (edges.some(ed => ed.source === connectingFrom && ed.target === cand.id)) continue;
+        const portX = cand.x - 11;
+        const portY = cand.y + (nodeHeights[cand.id] || 120) / 2;
+        const dist = Math.hypot(cx - portX, cy - portY);
+        const insideCard = cx >= cand.x - 16 && cx <= cand.x + 260 && cy >= cand.y - 8 && cy <= cand.y + (nodeHeights[cand.id] || 120) + 8;
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestTarget = cand;
+        } else if (insideCard && !bestTarget) {
+          bestTarget = cand;
+        }
+      }
+
+      if (bestTarget) {
+        setSnapTargetNodeId(bestTarget.id);
+        setDragConnectionEnd({
+          x: bestTarget.x - 11,
+          y: bestTarget.y + (nodeHeights[bestTarget.id] || 120) / 2,
+        });
+      } else {
+        setSnapTargetNodeId(null);
+        setDragConnectionEnd({ x: cx, y: cy });
+      }
     }
   };
 
   const endConnectionDrag = (targetNodeId?: string) => {
+    const startPos = dragStartPosRef.current;
+    const wasRealDrag = startPos && dragConnectionEnd ? true : false;
+    const resolvedTarget = targetNodeId || snapTargetNodeId || undefined;
     justDraggedConnectionRef.current = true;
     setTimeout(() => { justDraggedConnectionRef.current = false; }, 120);
-    if (connectingFrom && targetNodeId && connectingFrom !== targetNodeId) {
+    if (connectingFrom && resolvedTarget && connectingFrom !== resolvedTarget) {
       setEdges(prev => {
-        if (prev.some(e => e.source === connectingFrom && e.target === targetNodeId)) return prev;
+        if (prev.some(e => e.source === connectingFrom && e.target === resolvedTarget)) return prev;
         return [...prev, {
           id: `edge-${Date.now()}`,
           source: connectingFrom,
-          target: targetNodeId,
+          target: resolvedTarget,
           conditionType: 'always',
         }];
       });
+      cancelConnection();
+      return;
     }
-    setConnectingFrom(null);
-    setIsDraggingConnection(false);
-    setDragConnectionEnd(null);
+    if (wasRealDrag) {
+      cancelConnection();
+    }
   };
 
   const selectEdge = (edgeId: string) => {
@@ -1644,7 +1688,7 @@ export default function AdvancedWorkflowPage() {
   const componentCategories = categories.filter(cat => cat.id !== 'vector').map(cat => ({
     id: cat.id,
     title: `${cat.icon} ${cat.label}`,
-    items: allComponents.filter(c => c.category === cat.id),
+    items: allComponents.filter(c => c.category === cat.id && c.name !== 'Conditional Branch'),
   })).filter(cat => cat.items.length > 0);
 
   const handleDragStart = (e: React.DragEvent, type: string) => {
@@ -1661,8 +1705,8 @@ export default function AdvancedWorkflowPage() {
     if (!canvasRef.current) return;
 
     const rect = canvasRef.current.getBoundingClientRect();
-    const x = e.clientX - rect.left + canvasRef.current.scrollLeft - 130;
-    const y = e.clientY - rect.top + canvasRef.current.scrollTop - 50;
+    const x = (e.clientX - rect.left + canvasRef.current.scrollLeft) / canvasZoom - 130;
+    const y = (e.clientY - rect.top + canvasRef.current.scrollTop) / canvasZoom - 50;
 
     // Check if dropping a flow (reusable workflow)
     const flowData = e.dataTransfer.getData('flow');
@@ -1733,39 +1777,49 @@ export default function AdvancedWorkflowPage() {
   };
 
   const handleNodeDrag = useCallback((nodeId: string, e: React.MouseEvent) => {
-    if (!canvasRef.current) return;
+    if (e.button !== 0 || !canvasRef.current) return;
     e.preventDefault();
-    
+
     const startX = e.clientX;
     const startY = e.clientY;
     const node = nodes.find(n => n.id === nodeId);
     if (!node) return;
-    
+
     const startNodeX = node.x;
     const startNodeY = node.y;
-
     let dragged = false;
+
     const onMouseMove = (moveEvent: MouseEvent) => {
-      const deltaX = moveEvent.clientX - startX;
-      const deltaY = moveEvent.clientY - startY;
+      if ((moveEvent.buttons & 1) === 0) {
+        onMouseUp();
+        return;
+      }
+      const deltaX = (moveEvent.clientX - startX) / canvasZoom;
+      const deltaY = (moveEvent.clientY - startY) / canvasZoom;
       if (!dragged && Math.hypot(deltaX, deltaY) < 4) return;
       dragged = true;
-      
-      setNodes(prev => prev.map(n => 
-        n.id === nodeId 
+
+      setNodes(prev => prev.map(n =>
+        n.id === nodeId
           ? { ...n, x: Math.max(0, startNodeX + deltaX), y: Math.max(0, startNodeY + deltaY) }
           : n
       ));
     };
 
     const onMouseUp = () => {
-      document.removeEventListener('mousemove', onMouseMove);
-      document.removeEventListener('mouseup', onMouseUp);
+      if (dragged) {
+        justDraggedNodeRef.current = true;
+        setTimeout(() => { justDraggedNodeRef.current = false; }, 120);
+      }
+      window.removeEventListener('mousemove', onMouseMove, true);
+      window.removeEventListener('mouseup', onMouseUp, true);
+      window.removeEventListener('blur', onMouseUp);
     };
 
-    document.addEventListener('mousemove', onMouseMove);
-    document.addEventListener('mouseup', onMouseUp);
-  }, [nodes]);
+    window.addEventListener('mousemove', onMouseMove, true);
+    window.addEventListener('mouseup', onMouseUp, true);
+    window.addEventListener('blur', onMouseUp);
+  }, [nodes, canvasZoom]);
 
   const deleteNode = async (nodeId: string) => {
     const target = nodes.find(n => n.id === nodeId);
@@ -2063,70 +2117,94 @@ export default function AdvancedWorkflowPage() {
       await executeVectorNode(node, componentName);
     } else if (node.type === 'loop') {
       const cfg = node.config || {};
+      const loopMode = String(cfg.loop_mode || 'For Each (Container)');
+      const isForEach = loopMode.startsWith('For Each');
       const idxVar = String(cfg.index_variable || cfg.index_var || 'index').trim() || 'index';
+      const itemVar = String(cfg.loop_variable || 'item').trim() || 'item';
+      const maxIter = Math.max(1, Number(cfg.max_iterations ?? 1000) || 1000);
       const startVal = Number(cfg.range_start ?? 0);
       const endVal = Number(cfg.range_end ?? 10);
-      const stepVal = Number(cfg.range_step ?? 1) || 1;
+      const stepVal = isForEach ? 1 : (Number(cfg.range_step ?? 1) || 1);
       const inclusive = Boolean(cfg.range_inclusive);
-      const state = loopRuntimeRef.current[node.id] || { current: startVal, iteration: 0, active: true };
-      const shouldContinue = stepVal >= 0
-        ? (inclusive ? state.current <= endVal : state.current < endVal)
-        : (inclusive ? state.current >= endVal : state.current > endVal);
+      let state = loopRuntimeRef.current[node.id];
+      if (!state) {
+        if (isForEach) {
+          const prevOut = lastNodeOutputRef.current || {};
+          const rawList = Array.isArray(prevOut.records) ? prevOut.records : Array.isArray(prevOut.items) ? prevOut.items : Array.isArray(prevOut) ? prevOut : [];
+          state = { current: 0, iteration: 0, active: true, mode: 'foreach', items: rawList.slice(0, maxIter), aggregated: [] };
+        } else {
+          state = { current: startVal, iteration: 0, active: true, mode: 'range', aggregated: [] };
+        }
+      }
+      const shouldContinue = isForEach
+        ? state.current < (state.items?.length || 0)
+        : (state.iteration < maxIter && (stepVal >= 0 ? (inclusive ? state.current <= endVal : state.current < endVal) : (inclusive ? state.current >= endVal : state.current > endVal)));
       if (!shouldContinue) {
+        const finalRecords = state.aggregated || [];
         delete loopRuntimeRef.current[node.id];
+        const endNode = nodes.find(n => n.type === 'loop_end' && (n.config?.paired_loop_id === node.id || !n.config?.paired_loop_id));
+        if (isForEach) {
+          const summaryOut = { records: finalRecords, items: finalRecords, iterations_completed: state.iteration, loop_completed: true };
+          lastNodeOutputRef.current = summaryOut;
+          nodeOutputsRef.current[node.id] = summaryOut;
+          if (endNode) nodeOutputsRef.current[endNode.id] = summaryOut;
+        }
         setChatMessages(prev => [...prev, {
           id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
           sender: 'bot',
-          text: `?? ${componentName} completed (${state.iteration} iterations).`,
+          text: `? ${componentName} completed (${state.iteration} iteration${state.iteration === 1 ? '' : 's'}).`,
           timestamp: new Date(),
         }]);
-        const endNode = nodes.find(n => n.type === 'loop_end' && (n.config?.paired_loop_id === node.id || !n.config?.paired_loop_id));
         if (singleStep) {
           loopJumpRef.current = { exitAfterNodeId: endNode ? endNode.id : node.id };
           return;
         }
         if (endNode) {
           const afterEnd = edges.find(e => e.source === endNode.id);
-          if (afterEnd) {
-            await executeFlowFromNode(afterEnd.target);
-            return;
-          }
+          if (afterEnd) { await executeFlowFromNode(afterEnd.target); return; }
         }
         isRunningRef.current = false;
         setIsRunning(false);
         setRunningNodeIds(new Set());
-        setChatMessages(prev => [...prev, {
-          id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          sender: 'system',
-          text: '? Flow finished successfully!',
-          timestamp: new Date(),
-        }]);
+        setChatMessages(prev => [...prev, { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, sender: 'system', text: '? Flow finished successfully!', timestamp: new Date() }]);
         return;
       }
       state.iteration += 1;
       loopRuntimeRef.current[node.id] = state;
       runtimeVarsRef.current[idxVar] = state.current;
-      setFlowVariables(prev => prev.map(v => v.name === idxVar ? { ...v, currentValue: String(state.current) } : v));
-      setChatMessages(prev => [...prev, {
-        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        sender: 'bot',
-        text: `?? ${componentName} ? Pass #${state.iteration} (${idxVar} = ${state.current})`,
-        timestamp: new Date(),
-      }]);
+      if (isForEach && state.items) {
+        const curItem = state.items[state.current];
+        const iterRec = curItem && typeof curItem === 'object' ? curItem : { value: curItem };
+        runtimeVarsRef.current[itemVar] = curItem;
+        const iterPayload = { records: [iterRec], items: [iterRec], current_item: curItem, current_index: state.current, iteration: state.iteration, total_iterations: state.items.length };
+        lastNodeOutputRef.current = iterPayload;
+        nodeOutputsRef.current[node.id] = iterPayload;
+        setChatMessages(prev => [...prev, { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, sender: 'bot', text: `?? ${componentName} ? Iteration ${state.iteration}/${state.items!.length}`, timestamp: new Date() }]);
+      } else {
+        setFlowVariables(prev => prev.map(v => v.name === idxVar ? { ...v, currentValue: String(state.current) } : v));
+        setChatMessages(prev => [...prev, { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, sender: 'bot', text: `?? ${componentName} ? Pass #${state.iteration} (${idxVar} = ${state.current})`, timestamp: new Date() }]);
+      }
     } else if (node.type === 'loop_end') {
       const cfg = node.config || {};
-      const pairedId = String(cfg.paired_loop_id || '').trim()
-        || nodes.find(n => n.type === 'loop')?.id
-        || '';
+      const pairedId = String(cfg.paired_loop_id || '').trim() || nodes.find(n => n.type === 'loop')?.id || '';
       const loopNode = nodes.find(n => n.id === pairedId);
       if (loopNode && loopRuntimeRef.current[loopNode.id]) {
         const lCfg = loopNode.config || {};
-        const stepVal = Number(lCfg.range_step ?? 1) || 1;
+        const isForEach = String(lCfg.loop_mode || 'For Each (Container)').startsWith('For Each');
+        const stepVal = isForEach ? 1 : (Number(lCfg.range_step ?? 1) || 1);
         const idxVar = String(lCfg.index_variable || lCfg.index_var || 'index').trim() || 'index';
         const st = loopRuntimeRef.current[loopNode.id];
+        const bodyOut = lastNodeOutputRef.current || {};
+        if (Array.isArray(bodyOut.records) && bodyOut.records.length > 0) {
+          st.aggregated = [...(st.aggregated || []), ...bodyOut.records];
+        } else if (st.mode === 'foreach' && st.items && st.current < st.items.length) {
+          st.aggregated = [...(st.aggregated || []), st.items[st.current]];
+        }
         st.current += stepVal;
         runtimeVarsRef.current[idxVar] = st.current;
-        setFlowVariables(prev => prev.map(v => v.name === idxVar ? { ...v, currentValue: String(st.current) } : v));
+        if (!isForEach) {
+          setFlowVariables(prev => prev.map(v => v.name === idxVar ? { ...v, currentValue: String(st.current) } : v));
+        }
         if (singleStep) {
           loopJumpRef.current = { jumpToNodeId: loopNode.id };
         } else {
@@ -2350,18 +2428,18 @@ export default function AdvancedWorkflowPage() {
                 }}
               >
                 <Box sx={{
-                  width: 24, height: 24, borderRadius: 1, fontSize: 13,
+                  width: 24, height: 24, borderRadius: 1, color: '#fff',
                   background: isMain ? 'linear-gradient(135deg, #f59e0b, #fbbf24)' : tab.flow ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : 'linear-gradient(135deg, #22c55e, #4ade80)',
                   display: 'flex', alignItems: 'center', justifyContent: 'center',
                 }}>
-                  {isMain ? '?' : tab.flow ? '??' : '?'}
+                  {isMain ? <Star sx={{ fontSize: 15 }} /> : tab.flow ? <AccountTree sx={{ fontSize: 14 }} /> : <Add sx={{ fontSize: 15 }} />}
                 </Box>
                 <Box>
                   <Typography sx={{ fontSize: 9.5, color: isActive ? '#a5b4fc' : '#707090', lineHeight: 1.1 }}>
                     {tab.flow ? (isActive ? 'Editing:' : 'Open:') : 'New flow:'}
                   </Typography>
                   <Typography sx={{ fontSize: 13, fontWeight: isActive ? 700 : 500, color: isActive ? '#f8fafc' : '#cbd5e1', lineHeight: 1.2, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                    <span>{label}{isDirty ? ' ?' : ''}</span>
+                    <span>{label}</span>{isDirty && <Box component="span" title="Unsaved changes" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: '#f59e0b', flexShrink: 0 }} />}
                     {runningTabKeys.includes(tab.key) && (
                       <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#22c55e', boxShadow: '0 0 8px #22c55e', flexShrink: 0 }} />
                     )}
@@ -3155,7 +3233,7 @@ export default function AdvancedWorkflowPage() {
         onDrop={handleDrop}
         onMouseMove={handleConnectionDrag}
         onMouseUp={() => endConnectionDrag()}
-        onClick={() => { setSelectedNode(null); setSelectedEdge(null); }}
+        onClick={() => { setSelectedNode(null); setSelectedEdge(null); if (connectingFrom) cancelConnection(); }}
         sx={{
           flex: 1, bgcolor: '#0f0f1e', position: 'relative', overflow: 'auto', mt: '50px',
           backgroundImage: 'linear-gradient(#1a1a2e 1px, transparent 1px), linear-gradient(90deg, #1a1a2e 1px, transparent 1px)',
@@ -3190,10 +3268,20 @@ export default function AdvancedWorkflowPage() {
           </Box>
         )}
 
-        {/* Render edges as SVG */}
+        {/* Zoomable stage */}
+        <Box sx={{
+          position: 'relative',
+          transform: `scale(${canvasZoom})`,
+          transformOrigin: '0 0',
+          width: Math.max(2400, ...nodes.map(n => n.x + 600)),
+          height: Math.max(1600, ...nodes.map(n => n.y + (nodeHeights[n.id] || 140) + 400)),
+        }}>
+        {/* Render edges as SVG sized to full scrollable canvas bounds */}
         <svg style={{ 
           position: 'absolute', top: 0, left: 0, 
-          width: '100%', height: '100%', 
+          width: Math.max(2400, ...nodes.map(n => n.x + 600)),
+          height: Math.max(1600, ...nodes.map(n => n.y + (nodeHeights[n.id] || 140) + 400)),
+          overflow: 'visible',
           pointerEvents: 'none', zIndex: 5,
         }}>
           <defs>
@@ -3348,7 +3436,7 @@ export default function AdvancedWorkflowPage() {
                   endConnectionDrag(node.id);
                 }
               }}
-              onClick={(e) => { e.stopPropagation(); setSelectedNode(node.id); setSelectedEdge(null); const nextOpen = !expandedCardIds[node.id];
+              onClick={(e) => { e.stopPropagation(); if (justDraggedNodeRef.current) return; setSelectedNode(node.id); setSelectedEdge(null); const nextOpen = !expandedCardIds[node.id];
                           setExpandedCardIds((prev) => ({ ...prev, [node.id]: nextOpen }));
                           const cId = node.config?.connectorId || node.config?.connector_id;
                           if (nextOpen && cId && !connectorFieldsCache[cId]) {
@@ -3397,9 +3485,11 @@ export default function AdvancedWorkflowPage() {
                       position: 'absolute', left: -11, top: '50%', transform: 'translateY(-50%)',
                       width: 22, height: 22,
                       display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      bgcolor: connectingFrom && connectingFrom !== node.id ? '#f59e0b' : '#4f46e5',
+                      bgcolor: snapTargetNodeId === node.id ? '#22c55e' : (connectingFrom && connectingFrom !== node.id ? '#f59e0b' : '#4f46e5'),
                       border: '3px solid #0f0f1e',
-                      boxShadow: connectingFrom && connectingFrom !== node.id
+                      boxShadow: snapTargetNodeId === node.id
+                        ? '0 0 0 6px rgba(34, 197, 94, 0.45)'
+                        : connectingFrom && connectingFrom !== node.id
                         ? '0 0 0 4px rgba(245, 158, 11, 0.35)'
                         : '0 0 0 2px rgba(99, 102, 241, 0.45)',
                       borderRadius: '50%', cursor: 'pointer',
@@ -3594,23 +3684,37 @@ export default function AdvancedWorkflowPage() {
                 };
 
                 const inSet = new Set<string>();
-                const hasUpstreamFields = Boolean(upNode);
-                if (hasUpstreamFields && upNode) {
-                  const uCfg = upNode.config || {};
-                  if (upNode.type === 'data-transform') {
+                let schemaUpNode = upNode;
+                const visitedUp = new Set<string>();
+                while (
+                  schemaUpNode &&
+                  ['loop', 'loop_end', 'delay', 'log'].includes(schemaUpNode.type) &&
+                  !(Array.isArray(schemaUpNode.config?.output_fields) && schemaUpNode.config.output_fields.length > 0) &&
+                  !(Array.isArray(schemaUpNode.config?.selected_fields) && schemaUpNode.config.selected_fields.length > 0) &&
+                  !visitedUp.has(schemaUpNode.id)
+                ) {
+                  visitedUp.add(schemaUpNode.id);
+                  const prevEdge = edges.find((e) => e.target === schemaUpNode!.id);
+                  schemaUpNode = prevEdge ? nodes.find((n) => n.id === prevEdge.source) || null : null;
+                }
+                const effectiveUp = schemaUpNode || upNode;
+                const hasUpstreamFields = Boolean(effectiveUp);
+                if (hasUpstreamFields && effectiveUp) {
+                  const uCfg = effectiveUp.config || {};
+                  if (effectiveUp.type === 'data-transform') {
                     (uCfg.output_mappings || []).forEach((m: any) => { const n = m?.output || m?.target || m?.to || m?.field; if (n) inSet.add(String(n)); });
                     (uCfg.output_fields || []).forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) inSet.add(String(n)); });
                   } else if (Array.isArray(uCfg.output_fields)) {
                     uCfg.output_fields.forEach((f: any) => { const n = typeof f === 'string' ? f : f?.name || f?.field; if (n) inSet.add(String(n)); });
                   } else if (Array.isArray(uCfg.selected_fields)) {
                     uCfg.selected_fields.forEach((f: any) => f && inSet.add(String(f)));
-                  } else if (upNode.type === 'vectorvault-projector') {
+                  } else if (effectiveUp.type === 'vectorvault-projector') {
                     const pTgtDims = cfg.dimensions;
                     const pVecCol = String(cfg.vector_column || 'embedding');
                     inSet.add(String(cfg.id_column || 'id'));
                     inSet.add(pTgtDims ? `${pVecCol} (${pTgtDims}D)` : `${pVecCol} (projected)`);
                   } else {
-                    extractFieldsFromCfg(uCfg, inSet, upNode?.type);
+                    extractFieldsFromCfg(uCfg, inSet, effectiveUp?.type);
                   }
                   if (node.type === 'vector-target') {
                     extractFieldsFromCfg(cfg, inSet, node.type);
@@ -3727,6 +3831,93 @@ export default function AdvancedWorkflowPage() {
             </Paper>
           );
         })}
+        </Box>
+
+        {/* Floating Bottom-Right Zoom Controls */}
+        <Box
+          onClick={(e) => e.stopPropagation()}
+          sx={{
+            position: 'fixed',
+            right: 20,
+            bottom: 20,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 0.5,
+            bgcolor: 'rgba(26, 26, 46, 0.94)',
+            backdropFilter: 'blur(8px)',
+            border: '1px solid #3d3d54',
+            borderRadius: 2,
+            px: 1,
+            py: 0.5,
+            boxShadow: '0 6px 20px rgba(0, 0, 0, 0.45)',
+            zIndex: 40,
+          }}
+        >
+          <Tooltip title="Zoom out (-)" arrow>
+            <IconButton
+              size="small"
+              onClick={() => setCanvasZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))}
+              sx={{ color: '#e2e8f0', fontWeight: 700, width: 28, height: 28, '&:hover': { bgcolor: '#2d2d44', color: '#818cf8' } }}
+            >-</IconButton>
+          </Tooltip>
+          <Tooltip title="Reset zoom to 100%" arrow>
+            <Button
+              size="small"
+              onClick={() => setCanvasZoom(1)}
+              sx={{
+                minWidth: 50,
+                px: 0.75,
+                py: 0.25,
+                fontSize: 11.5,
+                fontWeight: 700,
+                fontFamily: 'monospace',
+                color: '#a5b4fc',
+                '&:hover': { bgcolor: '#2d2d44' },
+              }}
+            >
+              {Math.round(canvasZoom * 100)}%
+            </Button>
+          </Tooltip>
+          <Tooltip title="Zoom in (+)" arrow>
+            <IconButton
+              size="small"
+              onClick={() => setCanvasZoom((z) => Math.min(1.6, Number((z + 0.1).toFixed(2))))}
+              sx={{ color: '#e2e8f0', fontWeight: 700, width: 28, height: 28, '&:hover': { bgcolor: '#2d2d44', color: '#818cf8' } }}
+            >
+              +
+            </IconButton>
+          </Tooltip>
+          {nodes.length > 0 && (
+            <Tooltip title="Fit entire flow in view" arrow>
+              <Button
+                size="small"
+                onClick={() => {
+                  if (!canvasRef.current || nodes.length === 0) return;
+                  const maxX = Math.max(...nodes.map((n) => n.x + 320));
+                  const maxY = Math.max(...nodes.map((n) => n.y + (nodeHeights[n.id] || 140) + 120));
+                  const fit = Math.min(canvasRef.current.clientWidth / maxX, canvasRef.current.clientHeight / maxY, 1);
+                  setCanvasZoom(Math.max(0.4, Number(fit.toFixed(2))));
+                  canvasRef.current.scrollTo({ left: 0, top: 0, behavior: 'smooth' });
+                }}
+                sx={{
+                  minWidth: 'auto',
+                  px: 1,
+                  py: 0.25,
+                  ml: 0.25,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  textTransform: 'none',
+                  color: '#cbd5e1',
+                  borderLeft: '1px solid #3d3d54',
+                  borderRadius: 0,
+                  '&:hover': { color: '#22c55e', bgcolor: 'transparent' },
+                }}
+              >
+                Fit
+              </Button>
+            </Tooltip>
+          )}
+        </Box>
       </Box>
 
 
@@ -3780,9 +3971,25 @@ export default function AdvancedWorkflowPage() {
               node={configNode}
               mode="transform" 
               upstreamNode={(() => {
+                const resolveUp = (start?: WorkflowNode): WorkflowNode | undefined => {
+                  let cur = start;
+                  const seen = new Set<string>();
+                  while (
+                    cur &&
+                    ['loop', 'loop_end', 'delay', 'log'].includes(cur.type) &&
+                    !(Array.isArray(cur.config?.output_fields) && cur.config.output_fields.length > 0) &&
+                    !(Array.isArray(cur.config?.parsed_fields) && cur.config.parsed_fields.length > 0) &&
+                    !seen.has(cur.id)
+                  ) {
+                    seen.add(cur.id);
+                    const e = edges.find(ed => ed.target === cur!.id);
+                    cur = e ? nodes.find(n => n.id === e.source) : undefined;
+                  }
+                  return cur || start;
+                };
                 const inNodes = edges
                   .filter(e => e.target === configNode.id)
-                  .map(e => nodes.find(n => n.id === e.source))
+                  .map(e => resolveUp(nodes.find(n => n.id === e.source)))
                   .filter((n): n is WorkflowNode => Boolean(n));
                 return (
                   inNodes.find(n => (Array.isArray(n.config?.output_fields) && n.config.output_fields.length > 0) || (Array.isArray(n.config?.parsed_fields) && n.config.parsed_fields.length > 0)) ||
@@ -3824,24 +4031,6 @@ export default function AdvancedWorkflowPage() {
                 setNodes(prev => prev.map(n => 
                   n.id === configNodeId ? { ...n, config } : n
                 ));
-                if (configNode?.type === 'trigger-manual' && selectedFlow?.id) {
-                  const nextNodes = nodes.map(n => n.id === configNodeId ? { ...n, config } : n);
-                  const serializedStates = JSON.stringify(nextNodes.map(node => ({
-                    id: node.id,
-                    type: node.type,
-                    position: { x: node.x, y: node.y },
-                    data: { nodeType: node.type, config: node.config },
-                  })));
-                  fetch(`${API_BASE_URL}/state-flows/${selectedFlow.id}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ states: serializedStates }),
-                  }).then(res => {
-                    if (res.ok) {
-                      lastSavedSnapshotRef.current = buildFlowSnapshot(selectedFlow.flow_name, nextNodes, edges, flowVariables, wfProperties);
-                    }
-                  }).catch(() => {});
-                }
                 if (configNode?.type === 'merge') {
                   const chosen = Object.keys(config).filter(k => /^merge_fields_[0-9]+$/.test(k))
                     .flatMap(k => String(config[k] || '').split(',').map(s => s.trim()).filter(Boolean));

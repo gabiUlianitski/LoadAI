@@ -18,6 +18,7 @@ import {
 } from '@mui/icons-material';
 import { confirmDialog, promptDialog, showToast } from '../UiDialogProvider';
 import { StartScheduleTab } from './StartScheduleTab';
+import { LoopStartConfigPanel } from './LoopStartConfigPanel';
 import { WebhookTriggerConfigPanel } from './WebhookTriggerConfigPanel';
 import { EventTriggerConfigPanel } from './EventTriggerConfigPanel';
 import { ManagedVariable } from './VariablesManagerDialog';
@@ -449,7 +450,23 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
       const response = await fetch(`${API_BASE_URL}/custom-apis/${apiKey}/fields`);
       if (response.ok) {
         const data = await response.json();
-        setApiFields(Array.isArray(data.fields) ? data.fields : []);
+        const clean = (Array.isArray(data.fields) ? data.fields : [])
+          .map((f: string) => String(f || '').replace(/^\[\]\./, '').trim())
+          .filter(Boolean);
+        setApiFields(clean);
+        setConfig((prev: Record<string, any>) => {
+          const prevSel = Array.isArray(prev.selected_fields) && prev.selected_fields.length > 0
+            ? prev.selected_fields.filter((x: string) => clean.includes(x))
+            : [];
+          const nextSel = prevSel.length > 0 ? prevSel : clean;
+          return {
+            ...prev,
+            output_fields: nextSel,
+            selected_fields: nextSel,
+            in_fields: clean,
+            parsed_fields: clean.map((name: string) => ({ name, type: 'string', sample: '' })),
+          };
+        });
       }
     } catch (err) {
       console.error('Failed to fetch API fields:', err);
@@ -550,7 +567,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
       const sampleCfg = { ...config };
       if (node.type === 'firecrawl') {
         if (upstreamScrapeConnId && !sampleCfg.connector_id) sampleCfg.connector_id = upstreamScrapeConnId;
-        if (!String(sampleCfg.path || sampleCfg.url || '').trim() && !inheritedBaseUrl) sampleCfg.url = 'https://example.com';
+        if (!String(sampleCfg.path || sampleCfg.url || '').trim() && !inheritedBaseUrl) { setSampleFeedback({ ok: false, message: 'Enter a target URL or select a Scrape Connector first.', fields: [] }); setSamplingComponent(false); return; }
       }
       if (node.type === 'searchapi' && !String(sampleCfg.query || '').trim()) {
         sampleCfg.query = 'PostgreSQL vector database';
@@ -672,6 +689,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
           cursor_field: config.cursor_field || 'mtime',
           event_filter: config.event_filter || '',
           run_workflow: true,
+          delete_after_execution: Boolean(config.delete_after_execution),
         }),
       });
       const data = await res.json();
@@ -1174,9 +1192,9 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
                     />
                   )}
                   <Chip 
-                    label="ApiResult â†" 
+                    label="Downstream Ready" 
                     size="small" 
-                    sx={{ fontSize: 10, height: 22, bgcolor: '#f59e0b', color: '#000' }}
+                    sx={{ fontSize: 10, height: 22, bgcolor: 'rgba(34, 197, 94, 0.2)', color: '#4ade80', border: '1px solid rgba(34, 197, 94, 0.4)' }}
                   />
                 </Box>
               )}
@@ -1184,11 +1202,99 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
 
             {selectedApi && (
               <>
+                {apiFields.length > 0 && (() => {
+                  const sel: string[] = Array.isArray(config.selected_fields) ? config.selected_fields : apiFields;
+                  const toggleField = (fname: string) => {
+                    const next = sel.includes(fname) ? sel.filter((x) => x !== fname) : [...sel, fname];
+                    setConfig({
+                      ...config,
+                      selected_fields: next,
+                      output_fields: next,
+                      parsed_fields: next.map((name) => ({ name, type: 'string', sample: '' })),
+                    });
+                  };
+                  return (
+                    <Box sx={{ mb: 2.5, p: 1.75, bgcolor: '#17172b', borderRadius: 2, border: '1px solid #323252' }}>
+                      <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1 }}>
+                        <Box>
+                          <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#e2e8f0' }}>
+                            Downstream Output Fields ({sel.length} of {apiFields.length} selected)
+                          </Typography>
+                          <Typography sx={{ fontSize: 11, color: '#94a3b8' }}>
+                            Passed automatically to connected downstream components (no variables required)
+                          </Typography>
+                        </Box>
+                        <Box sx={{ display: 'flex', gap: 1 }}>
+                          <Typography onClick={() => setConfig({ ...config, selected_fields: apiFields, output_fields: apiFields, parsed_fields: apiFields.map((name) => ({ name, type: 'string', sample: '' })) })} sx={{ fontSize: 11, color: '#818cf8', cursor: 'pointer', fontWeight: 600 }}>All</Typography>
+                          <Typography sx={{ fontSize: 11, color: '#475569' }}>|</Typography>
+                          <Typography onClick={() => setConfig({ ...config, selected_fields: [], output_fields: [], parsed_fields: [] })} sx={{ fontSize: 11, color: '#94a3b8', cursor: 'pointer' }}>None</Typography>
+                        </Box>
+                      </Box>
+                      <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75, mt: 1 }}>
+                        {apiFields.map((f) => {
+                          const active = sel.includes(f);
+                          return (
+                            <Chip
+                              key={f}
+                              label={f}
+                              size="small"
+                              onClick={() => toggleField(f)}
+                              icon={active ? <Check sx={{ fontSize: '14px !important', color: '#4ade80 !important' }} /> : undefined}
+                              sx={{
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                                bgcolor: active ? 'rgba(99, 102, 241, 0.22)' : '#10101e',
+                                color: active ? '#e0e7ff' : '#64748b',
+                                border: active ? '1px solid rgba(129, 140, 248, 0.5)' : '1px solid #2e2e4a',
+                                cursor: 'pointer',
+                                '&:hover': { borderColor: '#818cf8' },
+                              }}
+                            />
+                          );
+                        })}
+                      </Box>
+                    </Box>
+                  );
+                })()}
 
-                {/* Output Mappings */}
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 1.5, fontWeight: 500 }}>
-                  Map Results to Variables
-                </Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.25 }}>
+                  <Typography sx={{ fontSize: 12, color: '#94a3b8', fontWeight: 500 }}>
+                    Map Results to Flow Variables (Optional)
+                  </Typography>
+                  {apiFields.length > 0 && (
+                    <Button
+                      size="small"
+                      startIcon={<Tune sx={{ fontSize: 14 }} />}
+                      onClick={() => {
+                        const targetFields = (Array.isArray(config.selected_fields) && config.selected_fields.length > 0)
+                          ? config.selected_fields
+                          : apiFields;
+                        const mapped = targetFields.map((f) => {
+                          const fl = f.toLowerCase();
+                          const match = flowVariables.find(
+                            (v) => v.name.toLowerCase() === fl || v.name.toLowerCase() === `api_${fl}` || v.name.toLowerCase().endsWith(`_${fl}`)
+                          );
+                          return { field: f, variable: match ? match.name : `api_${f}` };
+                        });
+                        setOutputMappings(mapped);
+                        showToast(`Auto-mapped ${mapped.length} field(s) to variables`, 'success');
+                      }}
+                      sx={{
+                        fontSize: 11.5,
+                        py: 0.25,
+                        px: 1.25,
+                        textTransform: 'none',
+                        fontWeight: 600,
+                        color: '#c4b5fd',
+                        bgcolor: 'rgba(139, 92, 246, 0.16)',
+                        border: '1px solid rgba(139, 92, 246, 0.4)',
+                        '&:hover': { bgcolor: 'rgba(139, 92, 246, 0.28)' },
+                      }}
+                    >
+                      Auto-Map
+                    </Button>
+                  )}
+                </Box>
                 
                 {outputMappings.map((mapping, index) => (
                   <Box key={index} sx={{ display: 'flex', gap: 1.5, mb: 1.5, alignItems: 'center' }}>
@@ -1258,6 +1364,14 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
                         <MenuItem value="" disabled>
                           <em style={{ color: '#8080a0' }}>Select variable...</em>
                         </MenuItem>
+                        {mapping.variable && !flowVariables.some((v) => v.name === mapping.variable) && (
+                          <MenuItem key={mapping.variable} value={mapping.variable}>
+                            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                              <Chip label="auto" size="small" sx={{ fontSize: 9, height: 18, bgcolor: '#8b5cf6', color: '#fff' }} />
+                              <span>{mapping.variable}</span>
+                            </Box>
+                          </MenuItem>
+                        )}
                         {flowVariables.map((v) => (
                           <MenuItem key={v.name} value={v.name}>
                             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -1320,52 +1434,77 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
             </Tabs>
 
             {/* Basic Tab */}
-            {externalTab === 0 && (
-              <Box>
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>
-                  URL <span style={{ color: '#ef4444' }}>*</span>
-                </Typography>
-                <TextField
-                  fullWidth size="small"
-                  value={config.url || ''}
-                  onChange={(e) => setConfig({ ...config, url: e.target.value })}
-                  placeholder="https://api.example.com/data"
-                  sx={{ ...inputSx, mb: 2 }}
-                />
+            {externalTab === 0 && (() => {
+              const curMethod = String(config.method || 'GET').toUpperCase();
+              const methodColors: Record<string, { bg: string; fg: string }> = {
+                GET: { bg: 'rgba(34, 197, 94, 0.18)', fg: '#4ade80' },
+                POST: { bg: 'rgba(59, 130, 246, 0.18)', fg: '#60a5fa' },
+                PUT: { bg: 'rgba(245, 158, 11, 0.18)', fg: '#fbbf24' },
+                PATCH: { bg: 'rgba(168, 85, 247, 0.18)', fg: '#c084fc' },
+                DELETE: { bg: 'rgba(239, 68, 68, 0.18)', fg: '#f87171' },
+              };
+              const mStyle = methodColors[curMethod] || methodColors.GET;
+              const formatJson = (key: 'headers' | 'body') => {
+                const fallback = key === 'headers' ? '{\n  "Content-Type": "application/json"\n}' : '{}';
+                const raw = String(config[key] ?? fallback).trim() || fallback;
+                try { setConfig({ ...config, [key]: JSON.stringify(JSON.parse(raw), null, 2) }); }
+                catch { showToast('Invalid JSON syntax', 'error'); }
+              };
+              return (
+                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <Box sx={{ p: 1.75, bgcolor: '#17172b', border: '1px solid #323252', borderRadius: 2 }}>
+                    <Typography sx={{ fontSize: 11, color: '#94a3b8', mb: 1, fontWeight: 600, textTransform: 'uppercase' }}>
+                      Endpoint Request <span style={{ color: '#ef4444' }}>*</span>
+                    </Typography>
+                    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                      <FormControl size="small" sx={{ minWidth: 108 }}>
+                        <Select value={curMethod} onChange={(e) => setConfig({ ...config, method: e.target.value })}
+                          sx={{ bgcolor: mStyle.bg, color: mStyle.fg, fontWeight: 700, fontFamily: 'monospace', fontSize: 13, '& .MuiOutlinedInput-notchedOutline': { borderColor: 'rgba(139,92,246,0.35)' }, '& .MuiSelect-icon': { color: mStyle.fg } }}
+                          MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#1e1e36', border: '1px solid #3d3d5c' } } }}>
+                          {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(m => <MenuItem key={m} value={m} sx={{ fontFamily: 'monospace', fontWeight: 700, color: methodColors[m].fg }}>{m}</MenuItem>)}
+                        </Select>
+                      </FormControl>
+                      <TextField fullWidth size="small" value={config.url || ''} onChange={(e) => setConfig({ ...config, url: e.target.value })}
+                        placeholder="Enter endpoint URL (https://...)"
+                        sx={{ ...inputSx, '& .MuiOutlinedInput-root': { bgcolor: '#10101e', color: '#f8fafc', fontFamily: 'monospace', fontSize: 13 } }} />
+                      <Button variant="contained" size="small" startIcon={<PlayArrow sx={{ fontSize: 16 }} />}
+                        disabled={loadingExternalFields || !String(config.url || '').trim()}
+                        onClick={() => { setExternalTab(3); testExternalApi(); }}
+                        sx={{ px: 2, py: 0.9, textTransform: 'none', fontWeight: 600, background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}>
+                        Test
+                      </Button>
+                    </Box>
+                  </Box>
 
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.5, fontWeight: 500 }}>Method</Typography>
-                <FormControl fullWidth size="small" sx={{ mb: 2 }}>
-                  <Select 
-                    value={config.method || 'GET'} 
-                    onChange={(e) => setConfig({ ...config, method: e.target.value })} 
-                    sx={inputSx}
-                    MenuProps={{ sx: { zIndex: 2000 }, PaperProps: { sx: { bgcolor: '#2a2a42', '& .MuiMenuItem-root': { color: '#e0e0e0' } } } }}
-                  >
-                    {['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].map(m => <MenuItem key={m} value={m}>{m}</MenuItem>)}
-                  </Select>
-                </FormControl>
+                  <Box sx={{ p: 1.75, bgcolor: '#17172b', border: '1px solid #323252', borderRadius: 2 }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+                      <Typography sx={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>Request Headers (JSON)</Typography>
+                      <Button size="small" onClick={() => formatJson('headers')} sx={{ fontSize: 11, py: 0.15, px: 1, minWidth: 0, textTransform: 'none', color: '#a5b4fc' }}>Format JSON</Button>
+                    </Box>
+                    <TextField fullWidth size="small" multiline minRows={2} maxRows={5}
+                      value={config.headers ?? '{\n  "Content-Type": "application/json"\n}'}
+                      onChange={(e) => setConfig({ ...config, headers: e.target.value })}
+                      placeholder="{}"
+                      sx={{ ...inputSx, '& .MuiOutlinedInput-root': { bgcolor: '#10101e' }, '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: 12.5 } }} />
+                  </Box>
 
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>Headers (JSON)</Typography>
-                <TextField
-                  fullWidth size="small" multiline rows={2}
-                  value={config.headers || '{\n  "Content-Type": "application/json"\n}'}
-                  onChange={(e) => setConfig({ ...config, headers: e.target.value })}
-                  sx={{ ...inputSx, mb: 2, '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: 12 } }}
-                />
-
-                <Typography sx={{ fontSize: 12, color: '#b0b0d0', mb: 0.75, fontWeight: 500 }}>Body (JSON)</Typography>
-                <TextField
-                  fullWidth size="small" multiline rows={3}
-                  value={config.body || ''}
-                  onChange={(e) => setConfig({ ...config, body: e.target.value })}
-                  placeholder='{\n  "key": "{{input.value}}"\n}'
-                  sx={{ ...inputSx, '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: 12 } }}
-                />
-                <Typography sx={{ fontSize: 11, color: '#7070a0', mt: 0.5 }}>
-                  Request body for POST/PUT/PATCH
-                </Typography>
-              </Box>
-            )}
+                  <Box sx={{ p: 1.75, bgcolor: '#17172b', border: '1px solid #323252', borderRadius: 2 }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1 }}>
+                      <Typography sx={{ fontSize: 11, color: '#94a3b8', fontWeight: 600, textTransform: 'uppercase' }}>Request Body (JSON)</Typography>
+                      <Box sx={{ display: 'flex', gap: 1 }}>
+                        <Button size="small" onClick={() => formatJson('body')} sx={{ fontSize: 11, py: 0.15, px: 1, minWidth: 0, textTransform: 'none', color: '#a5b4fc' }}>Format JSON</Button>
+                        <Button size="small" onClick={() => setJsonBuilderField({ name: 'body', label: 'Request Body (JSON)' })} sx={{ fontSize: 11, py: 0.15, px: 1, minWidth: 0, textTransform: 'none', color: '#c4b5fd', fontFamily: 'monospace', fontWeight: 600 }}>fx Builder</Button>
+                      </Box>
+                    </Box>
+                    <TextField fullWidth size="small" multiline minRows={4} maxRows={8}
+                      value={config.body || ''}
+                      onChange={(e) => setConfig({ ...config, body: e.target.value })}
+                      placeholder="{}"
+                      sx={{ ...inputSx, '& .MuiOutlinedInput-root': { bgcolor: '#10101e' }, '& .MuiInputBase-input': { fontFamily: 'monospace', fontSize: 12.5 } }} />
+                  </Box>
+                </Box>
+              );
+            })()}
 
             {/* Auth Tab */}
             {externalTab === 1 && (
@@ -1675,7 +1814,9 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
               </Typography>
             )}
             
-            {(node.type === 'trigger-webhook' || component.type === 'trigger-webhook') ? (
+            {(node.type === 'loop' || component.type === 'loop') ? (
+              <LoopStartConfigPanel config={config} setConfig={setConfig} upstreamNodes={upstreamNodes} />
+            ) : (node.type === 'trigger-webhook' || component.type === 'trigger-webhook') ? (
               <WebhookTriggerConfigPanel
                 config={config}
                 setConfig={setConfig}
@@ -2593,17 +2734,7 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
               </Box>
                 );
               })}
-                  <JsonStructureBuilderDialog
-        open={Boolean(jsonBuilderField)}
-        initialJson={jsonBuilderField ? String(config[jsonBuilderField.name] ?? '') : '{}'}
-        title={jsonBuilderField ? `${jsonBuilderField.label} ? JSON Structure Builder` : 'JSON Structure Builder'}
-        onClose={() => setJsonBuilderField(null)}
-        onApply={(formatted) => {
-          if (jsonBuilderField) {
-            setConfig({ ...config, [jsonBuilderField.name]: formatted });
-          }
-        }}
-      />
+
     </>)}
           </Box>
         )}
@@ -2724,6 +2855,17 @@ const [config, setConfig] = useState<Record<string, any>>(() => {
           Cancel
         </Button>
       </Box>
+                  <JsonStructureBuilderDialog
+        open={Boolean(jsonBuilderField)}
+        initialJson={jsonBuilderField ? String(config[jsonBuilderField.name] ?? '') : '{}'}
+        title={jsonBuilderField ? `${jsonBuilderField.label} ? JSON Structure Builder` : 'JSON Structure Builder'}
+        onClose={() => setJsonBuilderField(null)}
+        onApply={(formatted) => {
+          if (jsonBuilderField) {
+            setConfig({ ...config, [jsonBuilderField.name]: formatted });
+          }
+        }}
+      />
       <FolderPickerDialog
         open={Boolean(folderPickerField)}
         initialPath={folderPickerField ? (config[folderPickerField] || '') : ''}

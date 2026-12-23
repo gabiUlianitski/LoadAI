@@ -6,6 +6,7 @@ import {
 import { Close, InsertDriveFile, Refresh, Check, Storage, Message } from '@mui/icons-material';
 import ConnectorSelect from './ConnectorSelect';
 import JsonPathBuilderModal from './JsonPathBuilderModal';
+import { SqlFilterBuilderPanel } from './SqlFilterBuilderPanel';
 import { Connector, ConnectorCategory, connectorsApi } from '../../lib/connectors';
 import { API_BASE_URL } from '../../config';
 
@@ -54,6 +55,33 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
   const [detectingFields, setDetectingFields] = useState(false);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [statusMsg, setStatusMsg] = useState<{ text: string; error?: boolean } | null>(null);
+  const [dbTables, setDbTables] = useState<any[]>([]);
+  const [loadingDbTables, setLoadingDbTables] = useState(false);
+  const [dbSourceMode, setDbSourceMode] = useState<'table' | 'sql'>((node.config || {}).sql_query ? 'sql' : 'table');
+  const [activeTab, setActiveTab] = useState<'basic' | 'advanced'>('basic');
+
+  const fetchDbTables = React.useCallback((conn: Connector | null) => {
+    if (!conn || !['rdb', 'db'].includes(String(conn.category || '').toLowerCase())) {
+      setDbTables([]);
+      return;
+    }
+    setLoadingDbTables(true);
+    connectorsApi.discover({
+      provider: conn.provider,
+      connector_id: conn.id,
+      config: conn.config || {},
+    }).then((res: any) => {
+      setDbTables(Array.isArray(res?.tables) ? res.tables : []);
+    }).catch(() => {
+      setDbTables([]);
+    }).finally(() => {
+      setLoadingDbTables(false);
+    });
+  }, []);
+
+  useEffect(() => {
+    fetchDbTables(connectorMeta);
+  }, [connectorMeta, fetchDbTables]);
 
   const allowedCategories: ConnectorCategory[] =
     node.type === 'rdb-source' ? ['rdb', 'db'] : node.type === 'file-source' ? ['file', 'storage'] : ['file', 'storage', 'rdb', 'db', 'integrations'];
@@ -228,7 +256,44 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
         <IconButton onClick={onClose} size="small" sx={{ color: '#94a3b8' }}><Close /></IconButton>
       </Box>
 
+      {isDatabase && (
+        <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderBottom: '1px solid #2d2d4a', bgcolor: '#17172b', flexShrink: 0 }}>
+          {(['basic', 'advanced'] as const).map((t) => {
+            const active = activeTab === t;
+            const hasFilter = Boolean(String(config.sql_filter || '').trim());
+            return (
+              <Box
+                key={t}
+                onClick={() => setActiveTab(t)}
+                sx={{
+                  py: 1.25, textAlign: 'center', cursor: 'pointer', fontSize: 13.5, fontWeight: 700,
+                  color: active ? '#a5b4fc' : '#94a3b8',
+                  borderBottom: active ? '2.5px solid #818cf8' : '2.5px solid transparent',
+                  bgcolor: active ? 'rgba(99, 102, 241, 0.08)' : 'transparent',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1,
+                }}
+              >
+                <span>{t === 'basic' ? 'Basic' : 'Advanced'}</span>
+                {t === 'advanced' && hasFilter && (
+                  <Chip size="small" label="Filter Active" sx={{ height: 18, fontSize: 10, bgcolor: 'rgba(16,185,129,0.18)', color: '#6ee7b7', fontWeight: 700 }} />
+                )}
+              </Box>
+            );
+          })}
+        </Box>
+      )}
+
       <Box sx={{ flex: 1, overflowY: 'auto', p: 2.5, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {isDatabase && activeTab === 'advanced' ? (
+          <SqlFilterBuilderPanel
+            connectorId={config.connector_id || ''}
+            tableName={config.table_name || ''}
+            sqlQuery={config.sql_query || ''}
+            sqlFilter={config.sql_filter || ''}
+            columns={parsedFields}
+            onChangeFilter={(val) => setConfig((prev) => ({ ...prev, sql_filter: val }))}
+          />
+        ) : (<>
         <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', p: 2, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #2d2d4a' }}>
           <Box sx={{ flex: 1, minWidth: 220 }}>
             <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 0.5, fontWeight: 500 }}>Node Name</Typography>
@@ -243,109 +308,46 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
         {loadingConnector && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: '#94a3b8', fontSize: 13 }}><CircularProgress size={16} /> Loading connector definitions...</Box>}
 
         {connectorMeta && (
-          <Box sx={{ p: 2, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #2d2d4a', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
-              <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: '#e2e8f0' }}>
-                Connector Properties
-              </Typography>
-              <Chip
-                size="small"
-                label={`${connectorMeta.name} (${connectorMeta.provider_label || connectorMeta.provider})`}
-                sx={{ bgcolor: 'rgba(99, 102, 241, 0.18)', color: '#a5b4fc', fontWeight: 500 }}
-              />
-            </Box>
-            <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 1.5 }}>
-              {(cc.directory || cc.file_path) && (
-                <Box sx={{ p: 1.25, bgcolor: '#252540', borderRadius: 1.5, border: '1px solid #323254', gridColumn: '1 / -1' }}>
-                  <Typography sx={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5, mb: 0.25 }}>
-                    {cc.directory ? 'Folder' : 'File Path'}
-                  </Typography>
-                  <Typography sx={{ fontSize: 13, color: '#f8fafc', fontFamily: 'monospace', wordBreak: 'break-all' }}>
-                    {cc.directory || cc.file_path}
-                  </Typography>
-                </Box>
-              )}
+          <Box sx={{ px: 2, py: 1.1, bgcolor: '#17172b', borderRadius: 2, border: '1px solid #2b2b46', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+              <Chip size="small" label={connectorMeta.provider_label || connectorMeta.provider} sx={{ height: 22, bgcolor: 'rgba(99, 102, 241, 0.18)', color: '#a5b4fc', fontWeight: 700, fontSize: 11 }} />
               {cc.host && (
-                <Box sx={{ p: 1.25, bgcolor: '#252540', borderRadius: 1.5, border: '1px solid #323254', gridColumn: '1 / -1' }}>
-                  <Typography sx={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5, mb: 0.25 }}>
-                    Database Host
-                  </Typography>
-                  <Typography sx={{ fontSize: 13, color: '#f8fafc', fontFamily: 'monospace' }}>
-                    {cc.host}{cc.database ? ` / ${cc.database}` : ''}
-                  </Typography>
-                </Box>
+                <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', fontFamily: 'monospace' }}>
+                  {cc.host}{cc.database ? ` / ${cc.database}` : ''}
+                </Typography>
+              )}
+              {(cc.directory || cc.file_path) && (
+                <Typography sx={{ fontSize: 12, color: '#cbd5e1', fontFamily: 'monospace', wordBreak: 'break-all' }}>
+                  {cc.directory || cc.file_path}
+                </Typography>
               )}
               {isFileOrStorage && (
                 <>
-                  <Box sx={{ p: 1.25, bgcolor: '#252540', borderRadius: 1.5, border: '1px solid #323254' }}>
-                    <Typography sx={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5, mb: 0.25 }}>
-                      Format
-                    </Typography>
-                    <Typography sx={{ fontSize: 13, color: '#a5b4fc', fontWeight: 600 }}>
-                      {fileFormat.toUpperCase()}
-                    </Typography>
-                  </Box>
-                  {!isPdfFormat ? (
-                    <Box sx={{ p: 1.25, bgcolor: '#252540', borderRadius: 1.5, border: '1px solid #323254' }}>
-                      <Typography sx={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5, mb: 0.25 }}>
-                        Encoding
-                      </Typography>
-                      <Typography sx={{ fontSize: 13, color: '#f8fafc', fontWeight: 500 }}>
-                        {cc.encoding || 'utf-8-sig'}
-                      </Typography>
-                    </Box>
-                  ) : (
-                    <Box sx={{ p: 1.25, bgcolor: '#252540', borderRadius: 1.5, border: '1px solid #323254' }}>
-                      <Typography sx={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5, mb: 0.25 }}>
-                        PDF Engine
-                      </Typography>
-                      <Typography sx={{ fontSize: 13, color: '#f472b6', fontWeight: 600 }}>
-                        pypdf (Structured Text &amp; Metadata)
-                      </Typography>
-                    </Box>
-                  )}
-                  {isJsonFormat && (
-                    <Box sx={{ p: 1.25, bgcolor: '#252540', borderRadius: 1.5, border: '1px solid #323254' }}>
-                      <Typography sx={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5, mb: 0.5 }}>
-                        Technology
-                      </Typography>
-                      <Select
-                        fullWidth
-                        size="small"
-                        value={jsonParser}
-                        onChange={(e) => setConfig({ ...config, json_parser: String(e.target.value) })}
-                        sx={{
-                          bgcolor: '#1a1a2e',
-                          color: '#c4b5fd',
-                          fontSize: 13,
-                          fontWeight: 600,
-                          '& .MuiOutlinedInput-notchedOutline': { borderColor: '#3a3a5a' },
-                          '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#6366f1' },
-                          '& .MuiSvgIcon-root': { color: '#c4b5fd' },
-                        }}
-                      >
-                        <MenuItem value="auto">Auto (5-Stage Cascading)</MenuItem>
-                        <MenuItem value="stdlib">json (stdlib + raw_decode)</MenuItem>
-                        <MenuItem value="orjson">orjson (High-speed RFC-8259)</MenuItem>
-                        <MenuItem value="json5">json5 / pyjson5 (Comments &amp; trailing commas)</MenuItem>
-                        <MenuItem value="ijson">ijson (Streaming large JSON)</MenuItem>
-                        <MenuItem value="jsonata">JSONata (Query &amp; projection)</MenuItem>
-                      </Select>
-                    </Box>
+                  <Chip size="small" label={fileFormat.toUpperCase()} sx={{ height: 21, bgcolor: '#23233d', color: '#a5b4fc', fontSize: 11, fontWeight: 700 }} />
+                  {!isPdfFormat && (
+                    <Chip size="small" label={cc.encoding || 'utf-8-sig'} sx={{ height: 21, bgcolor: '#23233d', color: '#94a3b8', fontSize: 11 }} />
                   )}
                   {fileFormat === 'csv' && (
-                    <Box sx={{ p: 1.25, bgcolor: '#252540', borderRadius: 1.5, border: '1px solid #323254' }}>
-                      <Typography sx={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5, mb: 0.25 }}>
-                        Technology / Delimiter
-                      </Typography>
-                      <Typography sx={{ fontSize: 13, color: '#6ee7b7', fontWeight: 600 }}>
-                        CSV ({cc.delimiter === '\t' ? 'Tab' : cc.delimiter || ','})
-                      </Typography>
-                    </Box>
+                    <Chip size="small" label={`Delim: ${cc.delimiter === '\t' ? 'Tab' : cc.delimiter || ','}`} sx={{ height: 21, bgcolor: '#23233d', color: '#6ee7b7', fontSize: 11 }} />
                   )}
                 </>
               )}
             </Box>
+            {isFileOrStorage && isJsonFormat && (
+              <Select
+                size="small"
+                value={jsonParser}
+                onChange={(e) => setConfig({ ...config, json_parser: String(e.target.value) })}
+                sx={{ height: 30, bgcolor: '#23233d', color: '#c4b5fd', fontSize: 12, fontWeight: 600, '& .MuiOutlinedInput-notchedOutline': { borderColor: '#3a3a5a' }, '& .MuiSvgIcon-root': { color: '#c4b5fd' } }}
+              >
+                <MenuItem value="auto">Auto (5-Stage Cascading)</MenuItem>
+                <MenuItem value="stdlib">json (stdlib + raw_decode)</MenuItem>
+                <MenuItem value="orjson">orjson (High-speed RFC-8259)</MenuItem>
+                <MenuItem value="json5">json5 / pyjson5</MenuItem>
+                <MenuItem value="ijson">ijson (Streaming)</MenuItem>
+                <MenuItem value="jsonata">JSONata (Query)</MenuItem>
+              </Select>
+            )}
           </Box>
         )}
 
@@ -517,22 +519,82 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
         )}
 
         {connectorMeta && isDatabase && (
-          <Box sx={{ p: 2, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #2d2d4a', display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: '#60a5fa' }}>Database Source Parameters</Typography>
-            <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-              <Box sx={{ flex: 1.5, minWidth: 220 }}>
-                <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 0.5, fontWeight: 500 }}>Table Name</Typography>
-                <TextField fullWidth size="small" placeholder="e.g. public.customers" value={config.table_name || ''} onChange={(e) => setConfig({ ...config, table_name: e.target.value })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
+          <Box sx={{ p: 2.25, bgcolor: '#17172b', borderRadius: 2.5, border: '1px solid rgba(96,165,250,0.32)', display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                <Typography sx={{ fontSize: 13.5, fontWeight: 700, color: '#93c5fd' }}>Database Source</Typography>
+                <Chip size="small" label={loadingDbTables ? 'Scanning tables...' : `${dbTables.length} table(s)`} sx={{ bgcolor: '#1e1e36', color: '#93c5fd', border: '1px solid #303052', fontSize: 11, fontWeight: 600 }} />
               </Box>
-              <Box sx={{ flex: 0.7, minWidth: 130 }}>
-                <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 0.5, fontWeight: 500 }}>Max Rows (0 = all)</Typography>
-                <TextField fullWidth size="small" type="number" value={config.max_records ?? 0} onChange={(e) => setConfig({ ...config, max_records: parseInt(e.target.value, 10) || 0 })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, bgcolor: '#111120', p: 0.4, borderRadius: 1.75, border: '1px solid #2d2d4a' }}>
+                {(['table', 'sql'] as const).map((m) => (
+                  <Box key={m} onClick={() => { setDbSourceMode(m); if (m === 'table') setConfig({ ...config, sql_query: '' }); }} sx={{ px: 1.5, py: 0.45, borderRadius: 1.25, cursor: 'pointer', fontSize: 12, fontWeight: 700, bgcolor: dbSourceMode === m ? '#3b82f6' : 'transparent', color: dbSourceMode === m ? '#fff' : '#94a3b8' }}>
+                    {m === 'table' ? 'Table' : 'Custom SQL'}
+                  </Box>
+                ))}
               </Box>
             </Box>
-            <Box>
-              <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 0.5, fontWeight: 500 }}>Custom SQL Query (optional override)</Typography>
-              <TextField fullWidth multiline minRows={3} size="small" placeholder="SELECT * FROM customers WHERE active = true" value={config.sql_query || ''} onChange={(e) => setConfig({ ...config, sql_query: e.target.value })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', fontFamily: 'monospace', '& fieldset': { borderColor: '#3a3a5a' } } }} />
+
+            <Box sx={{ display: 'grid', gridTemplateColumns: dbSourceMode === 'table' ? '2fr 1fr' : '1fr', gap: 1.5, alignItems: 'end' }}>
+              {dbSourceMode === 'table' && (
+                <Box>
+                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.6 }}>
+                    <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5 }}>Table <span style={{ color: '#ef4444' }}>*</span></Typography>
+                    <Button size="small" startIcon={<Refresh sx={{ fontSize: 14 }} />} disabled={loadingDbTables} onClick={() => fetchDbTables(connectorMeta)} sx={{ p: 0, minWidth: 0, fontSize: 11, color: '#60a5fa', textTransform: 'none' }}>Refresh</Button>
+                  </Box>
+                  <Select
+                    fullWidth
+                    size="small"
+                    displayEmpty
+                    value={config.table_name || ''}
+                    onChange={(e) => {
+                      const tblName = String(e.target.value);
+                      const tblObj = dbTables.find((t: any) => t.name === tblName);
+                      const cols: ParsedField[] = (tblObj?.columns || []).map((c: any) => ({
+                        name: String(c.name),
+                        type: String(c.type || 'string'),
+                        sample: (tblObj?.primary_key || []).includes(c.name) ? 'PRIMARY KEY' : '',
+                      }));
+                      const names = cols.map((c) => c.name);
+                      setConfig({
+                        ...config,
+                        table_name: tblName,
+                        sql_query: '',
+                        parsed_fields: cols,
+                        selected_fields: names,
+                        in_fields: names,
+                        output_fields: names,
+                      });
+                    }}
+                    sx={{ bgcolor: '#1d1d33', color: '#fff', borderRadius: 2, '& .MuiOutlinedInput-notchedOutline': { borderColor: '#30304d' }, '&:hover .MuiOutlinedInput-notchedOutline': { borderColor: '#60a5fa' }, '& .MuiSvgIcon-root': { color: '#94a3b8' } }}
+                    MenuProps={{ PaperProps: { sx: { bgcolor: '#1e1e36', color: '#f8fafc', border: '1px solid #3a3a5c', maxHeight: 300 } } }}
+                  >
+                    <MenuItem value="" disabled><em style={{ color: '#94a3b8' }}>{loadingDbTables ? 'Discovering tables...' : 'Select table...'}</em></MenuItem>
+                    {dbTables.map((t: any) => (
+                      <MenuItem key={t.name} value={t.name}>
+                        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 1 }}>
+                          <Typography sx={{ fontSize: 13, fontFamily: 'monospace', fontWeight: 600 }}>{t.name}</Typography>
+                          <Chip size="small" label={`${(t.columns || []).length} cols`} sx={{ height: 18, fontSize: 10, bgcolor: '#252545', color: '#93c5fd' }} />
+                        </Box>
+                      </MenuItem>
+                    ))}
+                    {config.table_name && !dbTables.some((t: any) => t.name === config.table_name) && (
+                      <MenuItem value={config.table_name}>{config.table_name}</MenuItem>
+                    )}
+                  </Select>
+                </Box>
+              )}
+              <Box>
+                <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5, mb: 0.6 }}>Max Rows (0 = All)</Typography>
+                <TextField fullWidth size="small" type="number" value={config.max_records ?? 0} onChange={(e) => setConfig({ ...config, max_records: parseInt(e.target.value, 10) || 0 })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#1d1d33', color: '#fff', borderRadius: 2, '& fieldset': { borderColor: '#30304d' } }, '& input': { fontFamily: 'monospace' } }} />
+              </Box>
             </Box>
+
+            {dbSourceMode === 'sql' && (
+              <Box>
+                <Typography sx={{ fontSize: 11.5, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5, mb: 0.6 }}>SQL Query</Typography>
+                <TextField fullWidth multiline minRows={3} size="small" value={config.sql_query || ''} onChange={(e) => setConfig({ ...config, sql_query: e.target.value })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#1d1d33', color: '#fff', borderRadius: 2, fontFamily: 'monospace', fontSize: 13, '& fieldset': { borderColor: '#30304d' } } }} />
+              </Box>
+            )}
           </Box>
         )}
 
@@ -577,6 +639,7 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
             )}
           </Box>
         )}
+        </>)}
       </Box>
 
       {connectorMeta && (

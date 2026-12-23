@@ -72,7 +72,7 @@ class ApiRequestComponent(BaseComponent):
             label="URL",
             type=FieldType.TEXT,
             placeholder="https://api.example.com/data",
-            required=True,
+            required=False,
             tab="basic",
         ),
         ConfigField(
@@ -146,6 +146,16 @@ class ApiRequestComponent(BaseComponent):
         ),
     ]
     
+    def validate_config(self, config: Dict[str, Any]) -> tuple[bool, str | None]:
+        mode = str(config.get("api_mode") or "Internal API")
+        if mode == "Internal API":
+            if not str(config.get("internal_api_key") or "").strip():
+                return False, "Select an Internal API first"
+            return True, None
+        if not str(config.get("url") or "").strip():
+            return False, "Field 'URL' is required for External API"
+        return True, None
+
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
         """Execute HTTP request - either Internal or External API"""
         import json
@@ -230,14 +240,36 @@ class ApiRequestComponent(BaseComponent):
                 else:
                     data = response.text
                 
+                records = []
+                if isinstance(data, list):
+                    records = [r if isinstance(r, dict) else {"value": r} for r in data]
+                elif isinstance(data, dict):
+                    for k in ("records", "items", "components", "apis", "models", "connectors", "results", "data"):
+                        if isinstance(data.get(k), list):
+                            records = [r if isinstance(r, dict) else {"value": r} for r in data[k]]
+                            break
+                    if not records:
+                        for v in data.values():
+                            if isinstance(v, list) and len(v) > 0 and isinstance(v[0], dict):
+                                records = v
+                                break
+                    if not records:
+                        records = [data]
+
+                keep_cols = [c for c in (config.get("selected_fields") or config.get("output_fields") or []) if isinstance(c, str) and c.strip()]
+                if keep_cols and records:
+                    records = [{k: v for k, v in r.items() if k in keep_cols} for r in records]
+
                 return ExecutionResult(
                     success=response.is_success,
                     data={
+                        "records": records,
+                        "records_count": len(records),
                         output_variable: data,
                         "status_code": response.status_code,
                         "api_key": api_key,
                     },
-                    logs=[f"Internal API {api_key}: {method} {url} -> {response.status_code}"]
+                    logs=[f"Internal API {api_key}: {method} {url} -> {response.status_code} ({len(records)} record(s))"]
                 )
         except Exception as e:
             return ExecutionResult(

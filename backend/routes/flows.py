@@ -36,26 +36,34 @@ async def _sync_event_trigger_registry(conn, ctx: ProjectContext, flow_id: int, 
         await conn.execute("DELETE FROM flw_event_triggers WHERE flow_id = $1 AND org_id = $2 AND project_id = $3", flow_id, ctx.org_id, ctx.project_id)
         return
     is_enabled = ev_cfg.get("is_enabled", True) is not False
+    del_after = bool(ev_cfg.get("delete_after_execution", False))
+    del_fail = bool(ev_cfg.get("delete_on_failure", False))
+    await conn.execute("ALTER TABLE flw_event_triggers ADD COLUMN IF NOT EXISTS next_poll_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP")
+    await conn.execute("ALTER TABLE flw_event_triggers ADD COLUMN IF NOT EXISTS delete_after_execution BOOLEAN DEFAULT FALSE")
+    await conn.execute("ALTER TABLE flw_event_triggers ADD COLUMN IF NOT EXISTS delete_on_failure BOOLEAN DEFAULT FALSE")
     await conn.execute("""
         INSERT INTO flw_event_triggers (
             org_id, project_id, flow_id, flow_name, platform, connector_id, watch_target,
-            cursor_field, event_filter, polling_interval, is_enabled, updated_at
+            cursor_field, event_filter, polling_interval, is_enabled, delete_after_execution, delete_on_failure, next_poll_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, CURRENT_TIMESTAMP)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
         ON CONFLICT (flow_id) DO UPDATE SET
             org_id = EXCLUDED.org_id, project_id = EXCLUDED.project_id,
             flow_name = EXCLUDED.flow_name, platform = EXCLUDED.platform,
             connector_id = EXCLUDED.connector_id, watch_target = EXCLUDED.watch_target,
             cursor_field = EXCLUDED.cursor_field, event_filter = EXCLUDED.event_filter,
             polling_interval = EXCLUDED.polling_interval, is_enabled = EXCLUDED.is_enabled,
+            delete_after_execution = EXCLUDED.delete_after_execution,
+            delete_on_failure = EXCLUDED.delete_on_failure,
+            next_poll_at = CURRENT_TIMESTAMP,
             updated_at = CURRENT_TIMESTAMP
     """,
         ctx.org_id, ctx.project_id, flow_id, flow_name or f"Flow {flow_id}",
         ev_cfg.get("platform", "Local Folder (New File)"), str(ev_cfg.get("connector_id") or ""),
         str(ev_cfg.get("watch_target") or ""), str(ev_cfg.get("cursor_field") or "id"),
-        str(ev_cfg.get("event_filter") or ""), str(ev_cfg.get("polling_interval") or "5 minutes"), is_enabled,
+        str(ev_cfg.get("event_filter") or ""), str(ev_cfg.get("polling_interval") or "5 minutes"),
+        is_enabled, del_after, del_fail,
     )
-
 
 async def _sync_scheduled_task(conn, ctx: ProjectContext, flow_id: int, flow_name: Optional[str], states_raw: Any):
     states = states_raw

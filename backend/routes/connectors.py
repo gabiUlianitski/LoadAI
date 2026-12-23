@@ -16,7 +16,7 @@ from vector_pipeline.io import ConnectorIOError
 from vector_pipeline.probe import probe_connector
 
 router = APIRouter()
-DISCOVER_PROVIDERS = ("pgvector", "postgresql")
+DISCOVER_PROVIDERS = ("pgvector", "postgresql", "mysql", "mariadb", "mssql", "oracle")
 
 
 class ConnectorCreate(BaseModel):
@@ -100,6 +100,31 @@ async def get_connectors(
     finally:
         await conn.close()
 
+
+@router.post("/validate-sql")
+async def validate_connector_sql(
+    payload: Dict[str, Any],
+    ctx: ProjectContext = Depends(require_permission("connectors:read")),
+):
+    from vector_pipeline.connectors import load_connector
+    from workflow_components.vector.document_embedder import _extract_rdb_records
+    connector = await load_connector(payload.get("connector_id"))
+    if not connector:
+        raise HTTPException(status_code=404, detail="Database connector not found")
+    sql_query = str(payload.get("sql_query") or "").strip().rstrip(";")
+    table_name = str(payload.get("table_name") or "").strip()
+    sql_filter = str(payload.get("sql_filter") or "").strip()
+    if not sql_query and not table_name:
+        return {"valid": False, "error": "Select a table or enter a SQL query first."}
+    if sql_query and not sql_query.lower().startswith("select"):
+        return {"valid": False, "error": "Only SELECT queries are permitted in Relational DB Source."}
+    try:
+        eff_q = f"SELECT * FROM ({sql_query}) _sub WHERE {sql_filter}" if (sql_query and sql_filter) else (f"SELECT * FROM {table_name} WHERE {sql_filter}" if (table_name and sql_filter) else (sql_query or table_name))
+        rows = await _extract_rdb_records(connector, eff_q, "", 1)
+        return {"valid": True, "message": f"SQL verified successfully ({len(rows)} sample row(s) matched)."}
+    except Exception as exc:
+        return {"valid": False, "error": str(exc)}
+
 @router.post("/discover")
 async def discover_tables(
     request: DiscoverRequest,
@@ -127,6 +152,14 @@ async def discover_tables(
     try:
         if supabase_rest.uses_https(target):
             return await supabase_rest.discover(target)
+        if request.provider == 'postgresql':
+            from vector_pipeline.probe_system import discover_rdb
+            schema_res = await pgconn.discover_schema(target)
+            rdb_res = await discover_rdb(target)
+            return {**schema_res, **rdb_res}
+        if request.provider != 'pgvector':
+            from vector_pipeline.probe_system import discover_rdb
+            return await discover_rdb(target)
         return await pgconn.discover_schema(target)
     except ConnectorIOError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
