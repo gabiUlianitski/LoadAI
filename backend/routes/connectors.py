@@ -16,7 +16,7 @@ from engine.io import ConnectorIOError
 from engine.probe import probe_connector
 
 router = APIRouter()
-DISCOVER_PROVIDERS = ("pgvector", "postgresql", "mysql", "mariadb", "mssql", "oracle")
+DISCOVER_PROVIDERS = ("pgvector", "postgresql", "mysql", "mariadb", "mssql", "oracle", "sqlite")
 
 
 class ConnectorCreate(BaseModel):
@@ -108,11 +108,11 @@ async def validate_connector_sql(
 ):
     from engine.connectors import load_connector
     from workflow_components.vector.document_embedder import _extract_rdb_records
-    connector = await load_connector(payload.get("connector_id"))
+    connector = await load_connector(payload.get("connector_id"), org_id=ctx.org_id, project_id=ctx.project_id)
     if not connector:
         raise HTTPException(status_code=404, detail="Database connector not found")
     sql_query = str(payload.get("sql_query") or "").strip().rstrip(";")
-    table_name = str(payload.get("table_name") or "").strip()
+    table_name = str(payload.get("table_name") or "").strip().lower().lower()
     sql_filter = str(payload.get("sql_filter") or "").strip()
     if not sql_query and not table_name:
         return {"valid": False, "error": "Select a table or enter a SQL query first."}
@@ -158,14 +158,28 @@ async def discover_tables(
             rdb_res = await discover_rdb(target)
             return {**schema_res, **rdb_res}
         if request.provider != 'pgvector':
-            from engine.probe_system import discover_rdb
-            return await discover_rdb(target)
+            from engine.rdb_multi import discover_rdb_tables
+            return await discover_rdb_tables(target)
         return await pgconn.discover_schema(target)
     except ConnectorIOError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Could not read the database catalog: {exc}")
 
+
+
+@router.post("/create-table")
+async def create_connector_table(payload: Dict[str, Any] = Body(default={}), ctx: ProjectContext = Depends(require_permission("connectors:write"))):
+    from engine.connectors import load_connector
+    from engine.rdb_multi import create_rdb_table, normalize_provider
+    cid, tname, cols = str(payload.get("connector_id") or "").strip(), str(payload.get("table_name") or "").strip(), payload.get("columns") or []
+    if not cid or not tname or not isinstance(cols, list) or not cols: raise HTTPException(status_code=400, detail="connector_id, table_name, and columns are required")
+    connector = await load_connector(cid, org_id=ctx.org_id, project_id=ctx.project_id)
+    if not connector: raise HTTPException(status_code=404, detail="Relational DB connector not found")
+    eff_t = tname.upper() if normalize_provider(connector) == "oracle" else tname.lower()
+    try: ddl = await create_rdb_table(connector, eff_t, cols)
+    except Exception as exc: raise HTTPException(status_code=400, detail=f"Failed to create table: {exc}")
+    return {"created": True, "table_name": eff_t, "ddl": ddl}
 
 @router.post("/google/oauth/start")
 async def google_oauth_start(
@@ -473,7 +487,7 @@ async def test_connector(connector_id: str, ctx: ProjectContext = Depends(requir
 
 
 @router.post("/port-check")
-async def check_connector_ports(payload: Optional[Dict[str, Any]] = Body(default=None)):
+async def check_connector_ports(payload: Optional[Dict[str, Any]] = Body(default=None), ctx: ProjectContext = Depends(require_permission("connectors:write"))):
     import asyncio, socket, time
     body = payload or {}
     provider = str(body.get("provider") or "gmail").strip().lower()

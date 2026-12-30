@@ -148,16 +148,14 @@ export default function JsonPathBuilderModal({ open, onClose, connectorId, fileN
 
   const handleSelectCandidate = (rawPath: string, isRawExpr = false, fallbackPath = '') => {
     let formatted = '';
-    if (isRawExpr && jsonParser === 'jsonata') {
+    if (isRawExpr) {
       formatted = rawPath;
+    } else if (jsonParser === 'ijson') {
+      formatted = rawPath ? `${rawPath}.item` : 'item';
     } else {
-      const base = isRawExpr ? fallbackPath : rawPath;
-      if (jsonParser === 'ijson') {
-        formatted = base ? `${base}.item` : 'item';
-      } else {
-        formatted = base || '$';
-      }
+      formatted = rawPath || '$';
     }
+    if (formatted === expr && records.length > 0) return;
     setExpr(formatted);
     fetchStructure(formatted);
   };

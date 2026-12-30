@@ -94,28 +94,15 @@ def _extract_file_records(file_path: Path, text_column: str, max_records: Option
             records.append({"id": file_path.stem, "text": txt, "file": file_path.name})
     return records
 async def _extract_rdb_records(connector: Dict[str, Any], table_or_query: str, text_column: str, max_records: Optional[int]) -> List[Dict[str, Any]]:
-    from engine.io import ConnectorIOError, quote_ident
-    from engine.pgconn import close_connection, connect as pg_connect
-    if connector.get("provider") != "postgresql":
-        raise ConnectorIOError(f"Relational provider '{connector.get('provider')}' embedding is not enabled yet")
+    from engine.io import ConnectorIOError
+    from engine.rdb_multi import read_rdb_records
     sql_input = (table_or_query or connector["config"].get("table") or connector["config"].get("collection") or "").strip()
-    if not sql_input:
-        raise ConnectorIOError("Specify a Table Name or SELECT query in Text Column / Table")
-    limit_clause = f" LIMIT {int(max_records)}" if max_records else ""
-    query = sql_input if sql_input.lower().startswith("select ") else f"SELECT * FROM {quote_ident(sql_input)}{limit_clause}"
-    conn = await pg_connect(connector)
-    try:
-        rows = await conn.fetch(query)
-    finally:
-        await close_connection(conn)
+    if not sql_input: raise ConnectorIOError("Specify a Table Name or SELECT query in Text Column / Table")
+    rows = await read_rdb_records(connector, sql_input, max_rec=max_records)
     records: List[Dict[str, Any]] = []
-    for idx, r in enumerate(rows, 1):
-        d = dict(r)
-        txt = str(d[text_column]) if (text_column and d.get(text_column)) else " | ".join(
-            f"{k}: {v}" for k, v in d.items() if v not in (None, "") and not isinstance(v, (bytes, memoryview))
-        )
-        if txt.strip():
-            records.append({"id": str(d.get("id") or f"row_{idx}"), "text": txt, "row": idx})
+    for idx, d in enumerate(rows, 1):
+        txt = str(d[text_column]) if (text_column and d.get(text_column)) else " | ".join(f"{k}: {v}" for k, v in d.items() if v not in (None, "") and not isinstance(v, (bytes, memoryview)))
+        if txt.strip(): records.append({"id": str(d.get("id") or d.get("ID") or f"row_{idx}"), "text": txt, "row": idx})
     return records
 
 _SENSITIVE_FIELDS = {"password", "secret", "token", "ssn", "api_key"}

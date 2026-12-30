@@ -36,6 +36,7 @@ pip install -r requirements.txt
   - `ijson>=3.3.0` — Low-memory streaming parser for large JSON files
   - `jsonata-python>=0.5.0` — Declarative JSONata query, filter, and projection engine
   - `pypdf>=4.0.0` — PDF text extraction for document pipelines
+- **Distributed Worker Telemetry & Server Manager**: `psutil>=5.9.0` ? Live CPU/RAM load monitoring and local worker process lifecycle control
 - **Relational & Vector Connectors**: `pymssql>=2.3` (SQL Server), `oracledb>=2.0` (Oracle), `pymysql>=1.1` (MySQL/MariaDB), `numpy>=2.1`, `sentence-transformers>=3.0.0`, `datasets>=2.18.0`, `accelerate>=1.1.0`
 
 ---
@@ -135,3 +136,17 @@ For production builds:
 ```powershell
 npm run build
 ```
+
+---
+
+## Multi-Server Worker Orchestration & Admin Server Instances
+
+LoadAI executes workflows 100% server-side using a PostgreSQL-backed distributed job queue (`flw_job_queue`), live worker registry (`flw_worker_nodes`), and load-aware dispatcher daemon (`backend/services/job_dispatcher.py`):
+
+- **Managing Server Instances from the UI**: Open **Admin Portal -> Server Instances** (`/admin`) to create, start, stop, or remove named worker instances (**Local Process** or **Docker Container**) with custom ports, worker groups, memory limits (`LOADAI_MEMORY_LIMIT_MB`), and concurrency caps (`LOADAI_MAX_CONCURRENT_JOBS`) without manually running `uvicorn` commands.
+- **Routing Workflows to Servers**: In **Workflow Builder**, select **`Server: Auto (Least Loaded)`** to let the dispatcher automatically route jobs to the healthiest server with the lowest CPU/RAM/active-job score, or pin a run to a specific server instance.
+- **Environment Variables for Standalone Worker Nodes**:
+  - `LOADAI_WORKER_ID` ? Unique worker instance name (defaults to `<hostname>-<pid>`)
+  - `LOADAI_WORKER_GROUP` ? Logical group tag (e.g., `default`, `etl`, `gpu`)
+  - `LOADAI_MAX_CONCURRENT_JOBS` ? Max simultaneous workflow executions per instance (default `4`)
+  - `LOADAI_MEMORY_LIMIT_MB` ? Memory cap in MB before pausing new local job claims (default `2048`)

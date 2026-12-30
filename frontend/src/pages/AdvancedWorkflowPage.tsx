@@ -1,7 +1,8 @@
 import { WorkflowSidebar } from '../components/workflow/panels/WorkflowSidebar';
 import { WorkflowToolbar } from '../components/workflow/panels/WorkflowToolbar';
 import { WorkflowModals } from '../components/workflow/dialogs/WorkflowModals';
-import { FirecrawlLogo, ChromeExtLogo, WebAgentLogo, SearchApiLogo, renderComponentIcon, VECTOR_NODE_TYPES, findLinkedVectorNode, VARIABLE_TYPES, type FlowData, type Template } from '../components/workflow/workflowHelpers';
+import { DraggableDockablePaper } from '../components/workflow/dialogs/DraggableDockablePaper';
+import { FirecrawlLogo, ChromeExtLogo, WebAgentLogo, SearchApiLogo, renderComponentIcon, VECTOR_NODE_TYPES, findLinkedVectorNode, FieldTypeChip, extractNodeFieldTypes, VARIABLE_TYPES, type FlowData, type Template } from '../components/workflow/workflowHelpers';
 import { DialogTitle, DialogContent, DialogActions } from '@mui/material';
 import { useNavigate } from 'react-router-dom';
 import { confirmDialog, promptDialog, showToast } from '../components/UiDialogProvider';
@@ -12,7 +13,7 @@ import { DocumentEmbedderFieldsTab } from '../components/workflow/panels/Documen
 import { DocumentEmbedderMappingTab } from '../components/workflow/panels/DocumentEmbedderMappingTab';
 import React, { useState, useRef, useCallback, useEffect } from 'react';
 import { Box, Typography, TextField, Button, Paper, IconButton, Dialog, Tabs, Tab, Select, MenuItem, FormControl, Chip, CircularProgress, Switch, Divider, Tooltip, InputLabel, Radio, RadioGroup, FormControlLabel } from '@mui/material';
-import { Delete, Edit, Save, Download, AccountTree, Star, Tune, ExpandMore, ExpandLess, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronLeft, ChevronRight, Functions, Input, Output, KeyboardArrowUp,
+import { Delete, Edit, Save, Download, AccountTree, Star, Tune, ExpandMore, ExpandLess, PlayArrow, Search, Settings, Close, Refresh, Add, DataObject, FolderOpen, Folder, CreateNewFolder, CheckCircle, Send, Code, ViewModule, Storage, Message, InsertDriveFile, ChevronLeft, ChevronRight, Functions, Input, Output, KeyboardArrowUp,
   KeyboardArrowDown,
 } from '@mui/icons-material';
 import { Home as HomeIcon, Language as LanguageIcon } from '@mui/icons-material';
@@ -20,11 +21,13 @@ import { componentRegistry, categories, getComponent } from '../components/workf
 import TransformDataDialog from '../components/workflow/dialogs/TransformDataDialog';
 import { getComponentValidation, isComponentValid } from '../components/workflow/componentValidation';
 import SourceNodeDialog from '../components/workflow/dialogs/SourceNodeDialog';
+import RdbTargetDialog from '../components/workflow/dialogs/RdbTargetDialog';
 import ConnectorSelect from '../components/workflow/panels/ConnectorSelect';
 import ConnectorsSidebarTab from '../components/workflow/panels/ConnectorsSidebarTab';
 import { API_BASE_URL } from '../config';
 import { subscribeWorkflowRunner, getTabRunState, getAllRunningTabKeys, startBackgroundWorkflowRun, stopWorkflowRun, clearTabChat } from '../lib/workflowRunner';
 import { useLabels } from '../contexts/LabelsContext';
+import { useAuth } from '../contexts/AuthContext';
 import { Connector, connectorsApi, providerInfo } from '../lib/connectors';
 import { EmbeddingModel, modelsApi } from '../lib/models';
 import ModelSelect from '../components/workflow/panels/ModelSelect';
@@ -72,9 +75,11 @@ interface WorkflowEdge {
   conditionType?: 'always' | 'if_true' | 'if_false' | 'equals' | 'not_equals' | 'greater' | 'less' | 'contains';
   conditionVariable?: string;
   conditionValue?: string;
+  fieldMappings?: Array<{ sourceField: string; targetField: string }>;
 }
 
 export default function AdvancedWorkflowPage() {
+  const { activeProjectId } = useAuth();
   const [nodes, setNodes] = useState<WorkflowNode[]>([]);
   const [edges, setEdges] = useState<WorkflowEdge[]>([]);
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
@@ -210,8 +215,9 @@ export default function AdvancedWorkflowPage() {
     lastSavedSnapshot: string;
   }
 
-  const TABS_STORAGE_KEY = 'loadai_wf_open_tabs_v1';
-  const ACTIVE_TAB_STORAGE_KEY = 'loadai_wf_active_tab_v1';
+  const projSuffix = activeProjectId || 'default';
+  const TABS_STORAGE_KEY = `loadai_wf_open_tabs_v2_${projSuffix}`;
+  const ACTIVE_TAB_STORAGE_KEY = `loadai_wf_active_tab_v2_${projSuffix}`;
 
   const [flows, setFlows] = useState<FlowData[]>([]);
   const [selectedFlow, setSelectedFlow] = useState<FlowData | null>(null);
@@ -248,17 +254,20 @@ export default function AdvancedWorkflowPage() {
   const [wfPropsTab, setWfPropsTab] = useState<'logging' | 'general'>('general');
   const [wfProperties, setWfProperties] = useState<{ logging: { storage_target: 'database' | 'file' | 'both' | 'none'; file_path: string; retention_days: number; override_mode: 'component' | 'override'; level: 'off' | 'error' | 'normal' | 'verbose' } }>({ logging: { storage_target: 'database', file_path: 'logs/workflow_executions.jsonl', retention_days: 30, override_mode: 'component', level: 'normal' } });
   const navigate = useNavigate();
-  const buildFlowSnapshot = useCallback((name: string, nList: WorkflowNode[], eList: WorkflowEdge[], vList: FlowVariable[], propsObj: any) =>
+  const [targetWorker, setTargetWorker] = useState<string>('auto');
+  const buildFlowSnapshot = useCallback((name: string, nList: WorkflowNode[], eList: WorkflowEdge[], vList: FlowVariable[], propsObj: any, workerVal: string = 'auto') =>
     JSON.stringify({
       name: (name || '').trim(),
       nodes: nList.map(n => ({ id: n.id, type: n.type, x: n.x, y: n.y, config: n.config })),
-      edges: eList.map(e => ({ id: e.id, source: e.source, target: e.target, label: e.label || '', condition: e.condition || '' })),
+      edges: eList.map(e => ({ id: e.id, source: e.source, target: e.target, label: e.label || '', condition: e.condition || '', fieldMappings: e.fieldMappings || [] })),
       variables: vList.map(v => ({ name: v.name, type: v.type, defaultValue: v.defaultValue })),
       properties: propsObj,
+      target_worker: workerVal || 'auto',
     }), []);
   const lastSavedSnapshotRef = useRef<string>(JSON.stringify({
     name: '', nodes: [], edges: [], variables: [],
     properties: { logging: { storage_target: 'database', file_path: 'logs/workflow_executions.jsonl', retention_days: 30, override_mode: 'component', level: 'normal' } },
+    target_worker: 'auto',
   }));
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [showLeaveDiff, setShowLeaveDiff] = useState(false);
@@ -271,13 +280,13 @@ export default function AdvancedWorkflowPage() {
     if (!selectedFlow && nodes.length === 0 && edges.length === 0 && !newFlowName.trim()) {
       return false;
     }
-    return buildFlowSnapshot(selectedFlow?.flow_name || newFlowName, nodes, edges, flowVariables, wfProperties) !== lastSavedSnapshotRef.current;
-  }, [buildFlowSnapshot, selectedFlow, newFlowName, nodes, edges, flowVariables, wfProperties]);
+    return buildFlowSnapshot(selectedFlow?.flow_name || newFlowName, nodes, edges, flowVariables, wfProperties, targetWorker) !== lastSavedSnapshotRef.current;
+  }, [buildFlowSnapshot, selectedFlow, newFlowName, nodes, edges, flowVariables, wfProperties, targetWorker]);
 
   const getUnsavedChangesList = useCallback((): string[] => {
     try {
       const prev = JSON.parse(lastSavedSnapshotRef.current || '{}');
-      const cur = JSON.parse(buildFlowSnapshot(selectedFlow?.flow_name || newFlowName, nodes, edges, flowVariables, wfProperties));
+      const cur = JSON.parse(buildFlowSnapshot(selectedFlow?.flow_name || newFlowName, nodes, edges, flowVariables, wfProperties, targetWorker));
       const diffs: string[] = [];
       if ((prev.name || '') !== (cur.name || '')) {
         diffs.push(`Flow name: "${prev.name || '(unnamed)'}" -> "${cur.name || '(unnamed)'}"`);
@@ -321,6 +330,9 @@ export default function AdvancedWorkflowPage() {
       }
       for (const name of prevVars.keys()) {
         if (!curVars.has(name)) diffs.push(`- Removed variable: ${name}`);
+      }
+      if ((prev.target_worker || 'auto') !== (cur.target_worker || 'auto')) {
+        diffs.push(`~ Server instance: "${prev.target_worker || 'auto'}" -> "${cur.target_worker || 'auto'}"`);
       }
       if (JSON.stringify(prev.properties || {}) !== JSON.stringify(cur.properties || {})) {
         diffs.push('~ Updated workflow properties');
@@ -374,7 +386,7 @@ export default function AdvancedWorkflowPage() {
 
   const applyTabToCanvas = useCallback((tab: WorkflowTab | null) => {
     if (!tab) {
-      setSelectedFlow(null); setNewFlowName(''); setNodes([]); setEdges([]); setFlowVariables([]);
+      setSelectedFlow(null); setNewFlowName(''); setSelectedFolder(''); setNodes([]); setEdges([]); setFlowVariables([]);
       setConnectingFrom(null); setSelectedNode(null); setSelectedEdge(null);
       lastSavedSnapshotRef.current = JSON.stringify({
         name: '', nodes: [], edges: [], variables: [],
@@ -384,13 +396,16 @@ export default function AdvancedWorkflowPage() {
     }
     setSelectedFlow(tab.flow);
     setNewFlowName(tab.newFlowName || '');
+    setSelectedFolder(String((tab.flow as any)?.folder_name || ''));
     setNodes(Array.isArray(tab.nodes) ? tab.nodes : []);
     setEdges(Array.isArray(tab.edges) ? tab.edges : []);
     setFlowVariables(Array.isArray(tab.flowVariables) ? tab.flowVariables : []);
+    const tabWorker = String((tab.flow as any)?.properties?.target_worker || (tab.wfProperties as any)?.target_worker || 'auto');
+    setTargetWorker(tabWorker);
     if (tab.wfProperties) setWfProperties(tab.wfProperties);
     setConnectingFrom(null); setSelectedNode(null); setSelectedEdge(null);
-    const freshSnap = buildFlowSnapshot(tab.flow?.flow_name || tab.newFlowName || '', tab.nodes || [], tab.edges || [], tab.flowVariables || [], tab.wfProperties || wfProperties);
-    lastSavedSnapshotRef.current = tab.flow ? freshSnap : (tab.lastSavedSnapshot || freshSnap);
+    const freshSnap = buildFlowSnapshot(tab.flow?.flow_name || tab.newFlowName || '', tab.nodes || [], tab.edges || [], tab.flowVariables || [], tab.wfProperties || wfProperties, tabWorker);
+    lastSavedSnapshotRef.current = tab.lastSavedSnapshot || freshSnap;
     const maxId = (tab.nodes || []).reduce((m, n) => Math.max(m, parseInt(String(n.id || '').replace('node-', '')) || 0), 0);
     nodeIdCounter.current = maxId + 1;
   }, [buildFlowSnapshot, wfProperties]);
@@ -464,17 +479,60 @@ export default function AdvancedWorkflowPage() {
     }
   };
 
+  const [flowsLoading, setFlowsLoading] = useState(true);
+  const [projectFolders, setProjectFolders] = useState<string[]>([]);
+  const [selectedFolder, setSelectedFolder] = useState<string>('');
+  const [saveFolderDialogOpen, setSaveFolderDialogOpen] = useState(false);
+  const [inlineNewFolder, setInlineNewFolder] = useState('');
+  const fetchProjectFolders = useCallback(async () => {
+    try {
+      const r = await fetch(`${API_BASE_URL}/state-flows/folders`);
+      if (r.ok) {
+        const d = await r.json();
+        setProjectFolders(Array.isArray(d.folders) ? d.folders : []);
+      }
+    } catch {}
+  }, []);
+  useEffect(() => { fetchProjectFolders(); }, [fetchProjectFolders, flows]);
+  useEffect(() => {
+    if (!selectedFlow?.id) return;
+    const fromFlow = String((selectedFlow as any)?.folder_name || '').trim();
+    const fromList = String((flows.find((f: any) => f.id === selectedFlow.id) as any)?.folder_name || '').trim();
+    const resolved = fromFlow || fromList;
+    if (resolved && selectedFolder !== resolved) {
+      setSelectedFolder(resolved);
+    }
+  }, [selectedFlow, flows]);
   const fetchFlows = async () => {
     try {
       const response = await fetch(`${API_BASE_URL}/state-flows`);
       if (response.ok) {
         const data = await response.json();
         // API returns { flows: [...] }
-        const flowsList = data.flows || data;
-        setFlows(Array.isArray(flowsList) ? flowsList : []);
+        const list: FlowData[] = Array.isArray(data.flows || data) ? (data.flows || data) : [];
+        setFlows(list);
+        const validIds = new Set(list.map((f) => Number(f.id)));
+        setOpenTabs((prev) => {
+          const filtered = prev.filter((t) => !t.flow?.id || validIds.has(Number(t.flow.id)));
+          if (filtered.length !== prev.length) {
+            const nextActive = filtered.find((t) => t.key === activeTabKey) || filtered[0] || null;
+            setActiveTabKey(nextActive ? nextActive.key : null);
+            if (nextActive) applyTabToCanvas(nextActive);
+            else {
+              setSelectedFlow(null);
+              setNewFlowName('');
+              setNodes([]);
+              setEdges([]);
+              setFlowVariables([]);
+            }
+          }
+          return filtered;
+        });
       }
     } catch (err) {
       console.error('Failed to fetch flows:', err);
+    } finally {
+      setFlowsLoading(false);
     }
   };
 
@@ -536,6 +594,10 @@ export default function AdvancedWorkflowPage() {
         source: edge.source || edge.sourceHandle || '',
         target: edge.target || edge.targetHandle || '',
         label: edge.label || '',
+        conditionType: edge.conditionType || 'always',
+        conditionVariable: edge.conditionVariable || '',
+        conditionValue: edge.conditionValue || '',
+        fieldMappings: Array.isArray(edge.fieldMappings) ? edge.fieldMappings : [],
       }));
       const normalizedVariables = variables.map((v: any) => ({
         name: v.name || '', type: v.type || 'string',
@@ -547,7 +609,8 @@ export default function AdvancedWorkflowPage() {
       }
       const p = (flow as any).properties || {};
       const nextProps = { logging: { storage_target: p.logging?.storage_target || 'database', file_path: p.logging?.file_path || 'logs/workflow_executions.jsonl', retention_days: p.logging?.retention_days ?? 30, override_mode: p.logging?.override_mode || 'component', level: p.logging?.level || 'normal' } };
-      const snap = buildFlowSnapshot(flow.flow_name, loadedNodes, loadedEdges, finalVars, nextProps);
+      const savedWorker = String(p.target_worker || 'auto');
+      const snap = buildFlowSnapshot(flow.flow_name, loadedNodes, loadedEdges, finalVars, nextProps, savedWorker);
       const newTab: WorkflowTab = { key: tabKey, flow, newFlowName: '', nodes: loadedNodes, edges: loadedEdges, flowVariables: finalVars, wfProperties: nextProps, lastSavedSnapshot: snap };
       setOpenTabs((prev) => [...prev.filter((t) => t.key !== tabKey), newTab]);
       setActiveTabKey(tabKey);
@@ -645,6 +708,13 @@ export default function AdvancedWorkflowPage() {
       showToast(`A flow named "${targetName}" already exists`, 'error');
       return false;
     }
+    const listFolder = selectedFlow?.id ? String((flows.find((f: any) => f.id === selectedFlow.id) as any)?.folder_name || '') : '';
+    const effectiveFolder = (selectedFolder || String((selectedFlow as any)?.folder_name || '') || listFolder).trim();
+    if (!effectiveFolder) {
+      setInlineNewFolder('');
+      setSaveFolderDialogOpen(true);
+      return false;
+    }
 
     if (selectedFlow && !skipOverwritePrompt) {
       if (!hasUnsavedChanges()) {
@@ -677,6 +747,7 @@ export default function AdvancedWorkflowPage() {
     
     const flowData = {
       flow_name: targetName,
+      folder_name: effectiveFolder,
       description: selectedFlow?.description || '',
       is_main: selectedFlow?.is_main || false,
       states: JSON.stringify(nodes.map(node => ({
@@ -687,7 +758,7 @@ export default function AdvancedWorkflowPage() {
       }))),
       edges: JSON.stringify(edges),
       variables: JSON.stringify(flowVariables),
-      properties: wfProperties,
+      properties: { ...wfProperties, target_worker: targetWorker || 'auto' },
     };
     
     try {
@@ -705,18 +776,20 @@ export default function AdvancedWorkflowPage() {
       if (response.ok) {
         const saved = await response.json().catch(() => null);
         const nextId = selectedFlow?.id || saved?.id;
-        const nextSnap = buildFlowSnapshot(saved?.flow_name || targetName, nodes, edges, flowVariables, wfProperties);
+        const nextSnap = buildFlowSnapshot(saved?.flow_name || targetName, nodes, edges, flowVariables, wfProperties, targetWorker);
         lastSavedSnapshotRef.current = nextSnap;
         if (nextId) {
           const nextFlowObj: FlowData = {
             id: nextId,
             flow_name: saved?.flow_name || targetName,
+            folder_name: effectiveFolder,
             description: flowData.description,
             is_main: flowData.is_main,
             states: flowData.states,
             edges: flowData.edges,
             variables: flowData.variables,
-          };
+            properties: flowData.properties,
+          } as any;
           const nextKey = `flow-${nextId}`;
           setSelectedFlow(nextFlowObj);
           setOpenTabs((prev) => {
@@ -771,6 +844,44 @@ export default function AdvancedWorkflowPage() {
     applyTabToCanvas(tab);
   };
 
+  const getNodeSchemaFields = useCallback((nd?: WorkflowNode | null): string[] => {
+    if (!nd) return [];
+    const c = nd.config || {};
+    const out: string[] = [];
+    const add = (v: any) => { const s = typeof v === 'string' ? v : v?.name || v?.field || v?.output || v?.target; if (s && !out.includes(String(s))) out.push(String(s)); };
+    (c.output_mappings || []).forEach(add);
+    (c.output_fields || []).forEach(add);
+    (c.parsed_fields || []).forEach(add);
+    (c.selected_fields || []).forEach(add);
+    (c.external_api_fields || []).forEach(add);
+    return out;
+  }, []);
+
+  const connectNodesWithMapping = useCallback((srcId: string, tgtId: string) => {
+    if (!srcId || !tgtId || srcId === tgtId) return;
+    if (edges.some(ed => ed.source === srcId && ed.target === tgtId)) return;
+    const srcNode = nodes.find(n => n.id === srcId);
+    const tgtNode = nodes.find(n => n.id === tgtId);
+    const srcFields = getNodeSchemaFields(srcNode);
+    const tgtFields = getNodeSchemaFields(tgtNode);
+    let initialMappings: Array<{ sourceField: string; targetField: string }> = [];
+    const rdbHasTable = tgtNode?.type === 'rdb-target' && Boolean(String(tgtNode?.config?.table_name || '').trim());
+    if (srcFields.length > 0 && tgtFields.length === 0 && !rdbHasTable && tgtNode && !['trigger-manual', 'loop', 'loop_end', 'delay', 'log'].includes(tgtNode.type)) {
+      initialMappings = srcFields.map((sf) => ({ sourceField: sf, targetField: sf }));
+      setNodes(prev => prev.map(n => n.id === tgtId ? { ...n, config: { ...n.config, output_fields: [...srcFields], selected_fields: [...srcFields], in_fields: [...srcFields] } } : n));
+    } else if (srcFields.length > 0 && tgtFields.length > 0) {
+      initialMappings = tgtFields
+        .map((tf) => {
+          const hit = srcFields.find((sf) => sf.toLowerCase() === tf.toLowerCase());
+          return hit ? { sourceField: hit, targetField: tf } : null;
+        })
+        .filter((x): x is { sourceField: string; targetField: string } => Boolean(x));
+      const matchedIn = initialMappings.map((m) => m.sourceField);
+      setNodes(prev => prev.map(n => n.id === tgtId ? { ...n, config: { ...n.config, in_fields: matchedIn } } : n));
+    }
+    setEdges(prev => [...prev, { id: `edge-${Date.now()}`, source: srcId, target: tgtId, conditionType: 'always', fieldMappings: initialMappings }]);
+  }, [edges, nodes, getNodeSchemaFields]);
+
   const cancelConnection = () => {
     setConnectingFrom(null);
     setIsDraggingConnection(false);
@@ -795,15 +906,7 @@ export default function AdvancedWorkflowPage() {
         }
       }
     } else if (connectingFrom !== nodeId) {
-      setEdges(prev => {
-        if (prev.some(ed => ed.source === connectingFrom && ed.target === nodeId)) return prev;
-        return [...prev, {
-          id: `edge-${Date.now()}`,
-          source: connectingFrom,
-          target: nodeId,
-          conditionType: 'always',
-        }];
-      });
+      connectNodesWithMapping(connectingFrom, nodeId);
       cancelConnection();
     } else {
       cancelConnection();
@@ -854,15 +957,7 @@ export default function AdvancedWorkflowPage() {
     justDraggedConnectionRef.current = true;
     setTimeout(() => { justDraggedConnectionRef.current = false; }, 120);
     if (connectingFrom && resolvedTarget && connectingFrom !== resolvedTarget) {
-      setEdges(prev => {
-        if (prev.some(e => e.source === connectingFrom && e.target === resolvedTarget)) return prev;
-        return [...prev, {
-          id: `edge-${Date.now()}`,
-          source: connectingFrom,
-          target: resolvedTarget,
-          conditionType: 'always',
-        }];
-      });
+      connectNodesWithMapping(connectingFrom, resolvedTarget);
       cancelConnection();
       return;
     }
@@ -887,6 +982,18 @@ export default function AdvancedWorkflowPage() {
   const saveEdgeConfig = () => {
     if (editingEdge) {
       setEdges(prev => prev.map(e => e.id === editingEdge.id ? editingEdge : e));
+      if (Array.isArray(editingEdge.fieldMappings)) {
+        const tgtNode = nodes.find(n => n.id === editingEdge.target);
+        const isLockedRdb = tgtNode?.type === 'rdb-target' && tgtNode?.config?.table_mode !== 'create' && Array.isArray(tgtNode?.config?.output_fields) && tgtNode.config.output_fields.length > 0;
+        const allowedOutSet = isLockedRdb ? new Set<string>(tgtNode!.config.output_fields) : null;
+        const validMaps = editingEdge.fieldMappings.filter(m => m.sourceField && m.targetField && (!allowedOutSet || allowedOutSet.has(m.targetField)));
+        if (allowedOutSet) {
+          setEdges(prev => prev.map(e => e.id === editingEdge.id ? { ...editingEdge, fieldMappings: validMaps } : e));
+        }
+        const mappedIn = validMaps.map(m => m.sourceField);
+        const mappedOut = validMaps.map(m => m.targetField);
+        setNodes(prev => prev.map(n => n.id === editingEdge.target ? { ...n, config: { ...n.config, in_fields: mappedIn, mapped_out_fields: mappedOut } } : n));
+      }
       setEdgeConfigDialogOpen(false);
       setEditingEdge(null);
     }
@@ -1184,6 +1291,28 @@ export default function AdvancedWorkflowPage() {
     setChatMessages([]);
   };
 
+  const [workerNodes, setWorkerNodes] = useState<any[]>([]);
+  useEffect(() => {
+    let alive = true;
+    const loadWorkers = async () => {
+      try {
+        const tok = (() => { try { return localStorage.getItem('loadai_token') || localStorage.getItem('token') || ''; } catch { return ''; } })();
+        const orgId = (() => { try { return localStorage.getItem('loadai_active_org_id') || ''; } catch { return ''; } })();
+        const res = await fetch(`${API_BASE_URL}/state-flows/workers`, {
+          credentials: 'include',
+          headers: { ...(tok ? { Authorization: `Bearer ${tok}` } : {}), ...(orgId ? { 'X-Org-Id': orgId } : {}) },
+        });
+        if (res.ok && alive) {
+          const d = await res.json();
+          setWorkerNodes(Array.isArray(d.workers) ? d.workers : []);
+        }
+      } catch {}
+    };
+    loadWorkers();
+    const iv = setInterval(loadWorkers, 5000);
+    return () => { alive = false; clearInterval(iv); };
+  }, []);
+
   const runFlow = async () => {
     if (nodes.length === 0) {
       showToast('There are no components in the flow to run');
@@ -1194,12 +1323,16 @@ export default function AdvancedWorkflowPage() {
       stopWorkflowRun(runTabKey);
       return;
     }
+    if (hasUnsavedChanges()) {
+      showToast('Please save your changes before running the workflow.');
+      return;
+    }
     setSidebarTab(4);
     startBackgroundWorkflowRun({
       tabKey: runTabKey,
       flowId: selectedFlow?.id,
       flowName: selectedFlow?.flow_name || newFlowName || 'Unnamed',
-      nodes, edges, flowVariables, wfProperties,
+      nodes, edges, flowVariables, wfProperties, targetWorker,
       onUpdateVariables: setFlowVariables,
     });
     return;
@@ -1279,7 +1412,14 @@ export default function AdvancedWorkflowPage() {
         switchToTab={switchToTab} closeTab={closeTab} setOpenTabs={setOpenTabs} setActiveTabKey={setActiveTabKey}
         closeCurrentFlow={closeCurrentFlow} clearCanvas={clearCanvas} deleteFlow={deleteFlow}
         setWfPropsOpen={setWfPropsOpen} arrangeFlow={arrangeFlow} saveCurrentFlow={saveCurrentFlow}
-        exportWorkflow={exportWorkflow} runFlow={runFlow}
+        exportWorkflow={exportWorkflow} runFlow={runFlow} workers={workerNodes} targetWorker={targetWorker} setTargetWorker={setTargetWorker}
+        folders={Array.from(new Set([...projectFolders, ...flows.map((f: any) => String(f.folder_name || '').trim()).filter(Boolean)])).sort()}
+        selectedFolder={selectedFolder}
+        onSelectFolder={(fn) => {
+          setSelectedFolder(fn);
+          if (selectedFlow) setSelectedFlow({ ...selectedFlow, folder_name: fn } as any);
+        }}
+        onOpenNewFolderPrompt={() => { setInlineNewFolder(''); setSaveFolderDialogOpen(true); }}
       />
 
       {/* Sidebar with Tabs */}
@@ -1291,7 +1431,7 @@ export default function AdvancedWorkflowPage() {
         collapsedCategories={collapsedCategories} setCollapsedCategories={setCollapsedCategories}
         saveCollapsed={saveCollapsed} toggleCategory={toggleCategory} handleDragStart={handleDragStart}
         templates={templates} getTemplateIcon={getTemplateIcon} setDraggedType={setDraggedType}
-        flows={flows} selectedFlow={selectedFlow} createNewFlow={createNewFlow} loadFlow={loadFlow} fetchFlows={fetchFlows}
+        flows={flows} flowsLoading={flowsLoading} selectedFlow={selectedFlow} createNewFlow={createNewFlow} loadFlow={loadFlow} fetchFlows={fetchFlows}
         flowVariables={flowVariables} setFlowVariables={setFlowVariables}
         globalVariables={globalVariables} setGlobalVariables={setGlobalVariables}
         variableScope={variableScope} setVariableScope={setVariableScope}
@@ -1633,7 +1773,14 @@ export default function AdvancedWorkflowPage() {
                 </Box>
                 <Box sx={{ flex: 1 }}>
                   <Typography sx={{ fontSize: 13, fontWeight: 600, color: '#e0e0e0' }}>{node.config?.node_name?.trim() || displayComponent?.name || 'Unknown'}</Typography>
-                  <Typography sx={{ fontSize: 10, color: '#707090' }}>{node.config?.node_name?.trim() ? `${displayComponent?.name} ? ${displayComponent?.category || 'unknown'}` : (displayComponent?.category || 'unknown')}</Typography>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, flexWrap: 'wrap', mt: 0.25 }}>
+                    <Typography sx={{ fontSize: 10, color: '#707090' }}>{node.config?.node_name?.trim() ? `${displayComponent?.name} ? ${displayComponent?.category || 'unknown'}` : (displayComponent?.category || 'unknown')}</Typography>
+                    {(node.type === 'file-source' || node.type === 'storage-source') && (
+                      <span style={{ fontSize: 9.5, fontWeight: 700, padding: '1px 6px', borderRadius: 999, background: (node.config?.multi_file_mode === 'one_by_one') ? 'rgba(56,189,248,0.16)' : 'rgba(148,163,184,0.14)', color: (node.config?.multi_file_mode === 'one_by_one') ? '#38bdf8' : '#94a3b8', border: `1px solid ${(node.config?.multi_file_mode === 'one_by_one') ? 'rgba(56,189,248,0.4)' : 'rgba(148,163,184,0.28)'}` }}>
+                        {node.config?.multi_file_mode === 'one_by_one' ? 'One by one' : 'All at once'}
+                      </span>
+                    )}
+                  </Box>
                 </Box>
                 <IconButton size="small" onClick={(e) => { e.stopPropagation(); deleteNode(node.id); }}
                   sx={{ color: '#707090', '&:hover': { color: '#ef4444', bgcolor: 'rgba(239,68,68,0.1)' } }}>
@@ -1658,8 +1805,12 @@ export default function AdvancedWorkflowPage() {
                       const incomingSrcId = edges.find((c: any) => (c.target ?? c.to) === node.id)?.source ?? (edges.find((c: any) => (c.target ?? c.to) === node.id) as any)?.from;
                       const incomingNode = incomingSrcId ? nodes.find((n) => n.id === incomingSrcId) : undefined;
                       const incomingSample = (incomingNode as any)?.data?.sample?.[0] || incomingNode?.config?.sample?.[0];
-                      const liveUpstreamFields = incomingSample && typeof incomingSample === 'object' ? Object.keys(incomingSample) : [];
-                      const compVal = getComponentValidation(node, liveUpstreamFields);
+                      const liveUpstreamFields = incomingSample && typeof incomingSample === 'object'
+                        ? Object.keys(incomingSample)
+                        : getNodeSchemaFields(incomingNode);
+                      const inEdgeObj = edges.find((c: any) => (c.target ?? c.to) === node.id);
+                      const edgeMaps = Array.isArray((inEdgeObj as any)?.fieldMappings) ? (inEdgeObj as any).fieldMappings.filter((m: any) => m?.sourceField && m?.targetField) : null;
+                      const compVal = getComponentValidation(node, liveUpstreamFields, edgeMaps);
                       if (!compVal.valid) {
                         return (
                           <Tooltip title={compVal.errors.join(' ? ')} arrow>
@@ -1833,7 +1984,10 @@ export default function AdvancedWorkflowPage() {
                   (cfg.external_output_mappings || []).forEach((m: any) => m?.field && outSet.add(String(m.field)));
                 }
 
-                const allFields = Array.from(new Set<string>([...Array.from(inSet), ...Array.from(outSet)]));
+                const isFixedTargetSchema = node.type === 'rdb-target' && outSet.size > 0;
+                const allFields = isFixedTargetSchema
+                  ? Array.from(outSet)
+                  : Array.from(new Set<string>([...Array.from(inSet), ...Array.from(outSet)]));
 
                 const isSourceNode = !hasUpstreamFields;
 
@@ -1893,15 +2047,33 @@ export default function AdvancedWorkflowPage() {
                             ? cfg.in_fields
                             : (node.type === 'data-transform' && Array.isArray(cfg.selected_fields) && cfg.selected_fields.length > 0 ? cfg.selected_fields : []);
                           const hasExplicitIn = explicitInList.length > 0;
+                          const incomingEdgeForCard = edges.find((ed) => ed.target === node.id);
+                          const hasIncomingEdge = Boolean(incomingEdgeForCard);
+                          const activeEdgeMaps = Array.isArray(incomingEdgeForCard?.fieldMappings)
+                            ? incomingEdgeForCard!.fieldMappings!.filter((m) => m.sourceField && m.targetField)
+                            : [];
                           const isIn = isEmbedder
                             ? (allFields.includes(fn) && (hasExplicitIn ? explicitInList.includes(fn) : inSet.has(fn)))
-                            : (isSourceNode
-                                ? ((hasExplicitIn ? explicitInList.includes(fn) : inSet.has(fn)) || outSet.has(fn))
-                                : (inSet.has(fn) && (!hasExplicitIn || explicitInList.includes(fn))));
-                          const isOut = isEmbedder ? isTargetOut : outSet.has(fn);
+                            : isSourceNode
+                            ? ((hasExplicitIn ? explicitInList.includes(fn) : inSet.has(fn)) || outSet.has(fn))
+                            : hasIncomingEdge
+                            ? activeEdgeMaps.some((m) => m.sourceField === fn)
+                            : (inSet.has(fn) && (!hasExplicitIn || explicitInList.includes(fn)));
+                          const isOut = isEmbedder
+                            ? isTargetOut
+                            : (hasIncomingEdge && !isSourceNode && ['rdb-target', 'vector-target', 'file-target'].includes(node.type))
+                            ? (outSet.has(fn) && activeEdgeMaps.some((m) => m.targetField === fn))
+                            : outSet.has(fn);
+                          const isTargetCard = ['rdb-target', 'vector-target', 'file-target', 'airtable-target'].includes(node.type);
+                          const nodeTypeMap = extractNodeFieldTypes(node);
+                          const upTypeMap = (!isTargetCard && incomingEdgeForCard) ? extractNodeFieldTypes(nodes.find((un) => un.id === incomingEdgeForCard.source)) : {};
+                          const fieldTypeBadge = isTargetCard ? nodeTypeMap[fn] : (nodeTypeMap[fn] || upTypeMap[fn]);
                           return (
                             <Box key={fn} sx={{ display: 'grid', gridTemplateColumns: '1fr 34px 38px', alignItems: 'center', px: 1, py: 0.4, borderBottom: '1px solid rgba(50,50,78,0.45)', '&:hover': { bgcolor: 'rgba(99,102,241,0.08)' } }}>
-                              <Typography title={fn} sx={{ fontSize: 10.5, color: '#e2e8f0', fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fn}</Typography>
+                              <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 0.5, minWidth: 0, pr: 0.5 }}>
+                                <Typography title={fn} sx={{ fontSize: 10.5, color: '#e2e8f0', fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fn}</Typography>
+                                <FieldTypeChip rawType={fieldTypeBadge} />
+                              </Box>
                               <Box sx={{ display: 'flex', justifyContent: 'center' }}><input type="checkbox" checked={isIn} disabled={isEmbedder && !allFields.includes(fn)} onChange={() => toggleInField(fn)} style={{ accentColor: '#22c55e', cursor: 'pointer', width: 13, height: 13 }} /></Box>
                               <Box sx={{ display: 'flex', justifyContent: 'center' }}><input type="checkbox" checked={isOut} disabled={isEmbedder} onChange={() => toggleOutField(fn)} style={{ accentColor: '#f59e0b', cursor: 'pointer', width: 13, height: 13 }} /></Box>
                             </Box>
@@ -2009,7 +2181,8 @@ export default function AdvancedWorkflowPage() {
       <Dialog 
         open={configDialogOpen} 
         onClose={closeConfigDialog}
-        maxWidth={isDialogMaximized ? false : (configNode?.type === "firecrawl" ? "xl" : "md")}
+        PaperComponent={DraggableDockablePaper}
+        maxWidth={isDialogMaximized ? false : (configNode?.type === "firecrawl" ? "xl" : configNode?.type === "rdb-target" ? "lg" : "md")}
         fullWidth
         fullScreen={isDialogMaximized}
         PaperProps={{
@@ -2032,6 +2205,40 @@ export default function AdvancedWorkflowPage() {
             <SourceNodeDialog
               node={configNode}
               component={configComponent}
+              onSave={(config) => {
+                const targetCols: string[] = Array.isArray(config.output_fields) ? config.output_fields : [];
+                setNodes(prev => prev.map(n =>
+                  n.id === configNodeId ? { ...n, config } : n
+                ));
+                if (configNodeId && targetCols.length > 0) {
+                  setEdges(prev => prev.map(ed => {
+                    if (ed.target !== configNodeId) return ed;
+                    const srcNode = nodes.find(n => n.id === ed.source);
+                    const srcFields = getNodeSchemaFields(srcNode);
+                    const prevMaps = Array.isArray(ed.fieldMappings) ? ed.fieldMappings : [];
+                    const syncedMaps = targetCols.map((tf) => {
+                      const existing = prevMaps.find((m) => m.targetField === tf && srcFields.includes(m.sourceField));
+                      if (existing) return existing;
+                      const autoHit = srcFields.find((sf) => sf.toLowerCase() === tf.toLowerCase());
+                      return autoHit ? { sourceField: autoHit, targetField: tf } : null;
+                    }).filter((x): x is { sourceField: string; targetField: string } => Boolean(x));
+                    return { ...ed, fieldMappings: syncedMaps };
+                  }));
+                }
+                closeConfigDialog();
+              }}
+              onClose={() => {
+                setIsDialogMaximized(false);
+                closeConfigDialog();
+              }}
+            />
+          ) : configNode.type === 'rdb-target' ? (
+            <RdbTargetDialog
+              node={configNode}
+              upstreamNodes={edges
+                .filter(e => e.target === configNode.id)
+                .map(e => nodes.find(n => n.id === e.source))
+                .filter((n): n is WorkflowNode => Boolean(n))}
               onSave={(config) => {
                 setNodes(prev => prev.map(n =>
                   n.id === configNodeId ? { ...n, config } : n
@@ -2254,6 +2461,95 @@ export default function AdvancedWorkflowPage() {
         saveConfirmOpen={saveConfirmOpen} setSaveConfirmOpen={setSaveConfirmOpen}
         showSaveDiff={showSaveDiff} setShowSaveDiff={setShowSaveDiff} getUnsavedChangesList={getUnsavedChangesList}
       />
+      <Dialog open={saveFolderDialogOpen} onClose={() => setSaveFolderDialogOpen(false)} maxWidth="sm" fullWidth
+        PaperProps={{ sx: { background: 'linear-gradient(180deg, #1b1b32 0%, #131326 100%)', color: '#f8fafc', border: '1px solid rgba(129, 140, 248, 0.35)', borderRadius: 3, boxShadow: '0 24px 60px rgba(0, 0, 0, 0.65)', overflow: 'hidden' } }}>
+        <Box sx={{ px: 3, pt: 2.5, pb: 2, display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(148, 163, 184, 0.14)', background: 'rgba(99, 102, 241, 0.06)' }}>
+          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5 }}>
+            <Box sx={{ width: 40, height: 40, borderRadius: 2, background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 6px 16px rgba(245, 158, 11, 0.3)' }}>
+              <FolderOpen sx={{ color: '#fff', fontSize: 22 }} />
+            </Box>
+            <Box>
+              <Typography sx={{ fontSize: 16.5, fontWeight: 800, color: '#f8fafc' }}>Choose Destination Folder</Typography>
+              <Typography sx={{ fontSize: 12, color: '#94a3b8' }}>
+                Organize <Box component="span" sx={{ color: '#c4b5fd', fontWeight: 600 }}>"{(selectedFlow?.flow_name || newFlowName || 'New Workflow').trim()}"</Box> inside a project folder
+              </Typography>
+            </Box>
+          </Box>
+          <IconButton size="small" onClick={() => setSaveFolderDialogOpen(false)} sx={{ color: '#94a3b8', bgcolor: 'rgba(255,255,255,0.04)' }}><Close fontSize="small" /></IconButton>
+        </Box>
+        <DialogContent sx={{ p: 3, display: 'flex', flexDirection: 'column', gap: 2.25 }}>
+          {(() => {
+            const allFolders = Array.from(new Set([...projectFolders, ...flows.map((f: any) => String(f.folder_name || '').trim()).filter(Boolean)])).sort((a, b) => a.localeCompare(b));
+            return (
+              <>
+                {allFolders.length > 0 && (
+                  <Box>
+                    <Typography sx={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.7, color: '#94a3b8', mb: 1 }}>
+                      Project Folders ({allFolders.length})
+                    </Typography>
+                    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1, maxHeight: 210, overflowY: 'auto', pr: 0.5 }}>
+                      {allFolders.map((fn) => {
+                        const count = flows.filter((f: any) => String(f.folder_name || '').trim() === fn).length;
+                        const active = !inlineNewFolder.trim() && selectedFolder === fn;
+                        return (
+                          <Box key={fn} onClick={() => { setSelectedFolder(fn); setInlineNewFolder(''); }}
+                            sx={{ p: 1.35, borderRadius: 2, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 1.25, transition: 'all 0.15s ease',
+                              bgcolor: active ? 'rgba(99, 102, 241, 0.22)' : 'rgba(255, 255, 255, 0.03)',
+                              border: active ? '1.5px solid #818cf8' : '1px solid rgba(148, 163, 184, 0.16)',
+                              '&:hover': { bgcolor: active ? 'rgba(99, 102, 241, 0.26)' : 'rgba(255, 255, 255, 0.06)', borderColor: '#818cf8' } }}>
+                            <Box sx={{ width: 32, height: 32, borderRadius: 1.5, bgcolor: 'rgba(245, 158, 11, 0.16)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                              {active ? <FolderOpen sx={{ fontSize: 18, color: '#fbbf24' }} /> : <Folder sx={{ fontSize: 18, color: '#f59e0b' }} />}
+                            </Box>
+                            <Box sx={{ flex: 1, minWidth: 0 }}>
+                              <Typography sx={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fn}</Typography>
+                              <Typography sx={{ fontSize: 11, color: '#94a3b8' }}>{count} {count === 1 ? 'workflow' : 'workflows'}</Typography>
+                            </Box>
+                            {active && <CheckCircle sx={{ fontSize: 18, color: '#818cf8', flexShrink: 0 }} />}
+                          </Box>
+                        );
+                      })}
+                    </Box>
+                  </Box>
+                )}
+                <Box sx={{ p: 1.75, borderRadius: 2, bgcolor: 'rgba(15, 23, 42, 0.55)', border: inlineNewFolder.trim() ? '1.5px solid #34d399' : '1px dashed rgba(148, 163, 184, 0.28)' }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.85, mb: 1 }}>
+                    <CreateNewFolder sx={{ fontSize: 17, color: '#34d399' }} />
+                    <Typography sx={{ fontSize: 12, fontWeight: 700, color: '#e2e8f0' }}>{allFolders.length > 0 ? 'Or Create a New Folder' : 'Create Your First Project Folder'}</Typography>
+                  </Box>
+                  <TextField size="small" fullWidth placeholder="Enter new folder name (e.g. ETL Pipelines, Production)..." value={inlineNewFolder}
+                    onChange={(e) => { setInlineNewFolder(e.target.value); if (e.target.value.trim()) setSelectedFolder(''); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && (inlineNewFolder.trim() || selectedFolder.trim())) { e.preventDefault(); document.getElementById('confirm-save-folder-btn')?.click(); } }}
+                    sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#0f0f1e', color: '#f8fafc', fontSize: 13, borderRadius: 1.5 } }} />
+                </Box>
+              </>
+            );
+          })()}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, py: 2, borderTop: '1px solid rgba(148, 163, 184, 0.14)', bgcolor: 'rgba(15, 15, 30, 0.6)', justifyContent: 'space-between' }}>
+          <Typography sx={{ fontSize: 11.5, color: '#94a3b8' }}>
+            {inlineNewFolder.trim() ? <>New folder: <strong style={{ color: '#34d399' }}>{inlineNewFolder.trim()}</strong></> : selectedFolder ? <>Selected: <strong style={{ color: '#a5b4fc' }}>{selectedFolder}</strong></> : 'Select or create a folder to continue'}
+          </Typography>
+          <Box sx={{ display: 'flex', gap: 1 }}>
+            <Button onClick={() => setSaveFolderDialogOpen(false)} sx={{ color: '#94a3b8', textTransform: 'none', fontWeight: 600 }}>Cancel</Button>
+            <Button id="confirm-save-folder-btn" variant="contained" startIcon={<Save sx={{ fontSize: 16 }} />} disabled={!inlineNewFolder.trim() && !selectedFolder.trim()}
+              onClick={async () => {
+                const chosen = (inlineNewFolder.trim() || selectedFolder.trim());
+                if (!chosen) return;
+                if (inlineNewFolder.trim()) {
+                  await fetch(`${API_BASE_URL}/state-flows/folders`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: chosen }) });
+                  await fetchProjectFolders();
+                }
+                setSelectedFolder(chosen);
+                if (selectedFlow) setSelectedFlow({ ...selectedFlow, folder_name: chosen } as any);
+                setSaveFolderDialogOpen(false);
+                if ((selectedFlow?.flow_name || newFlowName).trim()) setTimeout(() => saveCurrentFlow(true), 50);
+              }}
+              sx={{ background: 'linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%)', textTransform: 'none', fontWeight: 700, px: 2.5, borderRadius: 1.5 }}>
+              Save to Folder
+            </Button>
+          </Box>
+        </DialogActions>
+      </Dialog>
     </Box>
   );
 }

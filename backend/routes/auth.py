@@ -102,6 +102,7 @@ async def register(body: RegisterRequest) -> dict[str, Any]:
                 org_name,
                 org_slug,
             )
+            await conn.execute("UPDATE users SET managed_by_org_id = $1 WHERE id = $2", org_id, user_id)
             await conn.execute(
                 """
                 INSERT INTO organization_members (org_id, user_id, role, project_permissions)

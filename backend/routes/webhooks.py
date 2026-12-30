@@ -1,8 +1,10 @@
 import json, os
 from typing import Any, Optional
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
+from core.auth import ProjectContext, require_permission
 from core.database import get_connection
+from services.webhook_registry import ensure_webhook_address_free
 from services.flow_executor import _unwrap_json, _execute_flow_by_id
 
 router = APIRouter()
@@ -14,7 +16,7 @@ async def invoke_webhook_hook(hook_slug: str, request: Request):
     conn = await get_connection()
     try:
         api = await conn.fetchrow("""
-            SELECT api_key, name, method, params, is_active
+            SELECT api_key, name, method, params, is_active, org_id, project_id
             FROM flw_api_registry
             WHERE endpoint = $1 AND is_active = true
         """, endpoint_path)
@@ -59,11 +61,12 @@ async def invoke_webhook_hook(hook_slug: str, request: Request):
             if isinstance(raw_ps, (dict, list)) and raw_ps:
                 payload = raw_ps
 
-        target_flow_ids = []
-        if params.get("flow_id"):
-            target_flow_ids.append(int(params["flow_id"]))
-
-        all_flows = await conn.fetch("SELECT id, states FROM flw_state_machine ORDER BY id ASC")
+        # Only workflows of the project that owns this webhook may run.
+        all_flows = await conn.fetch(
+            "SELECT id, states FROM flw_state_machine WHERE org_id = $1 AND project_id = $2 ORDER BY id ASC",
+            api["org_id"], api["project_id"],
+        )
+        target_flow_ids = [int(f["id"]) for f in all_flows if str(f["id"]) == str(params.get("flow_id"))]
         for frow in all_flows:
             fid = int(frow["id"])
             if fid in target_flow_ids:
@@ -118,11 +121,16 @@ class WebhookRegisterRequest(BaseModel):
 
 
 @router.post("/register-webhook")
-async def register_webhook_api(req: WebhookRegisterRequest):
+async def register_webhook_api(req: WebhookRegisterRequest, ctx: ProjectContext = Depends(require_permission("custom_apis:write"))):
     """Create or update a Webhook API in flw_api_registry and return all populated config fields."""
     import re, secrets
     conn = await get_connection()
     try:
+        if req.flow_id and not await conn.fetchval(
+            "SELECT 1 FROM flw_state_machine WHERE id = $1 AND org_id = $2 AND project_id = $3",
+            req.flow_id, ctx.org_id, ctx.project_id,
+        ):
+            raise HTTPException(status_code=404, detail="Flow not found")
         flow_id = req.flow_id
         flow_name = req.flow_name
 
@@ -157,30 +165,19 @@ async def register_webhook_api(req: WebhookRegisterRequest):
         }
         response_example = json.dumps({"success": True, "flow_id": flow_id, "steps_executed": 1}, indent=2)
 
-        dup_ep = await conn.fetchrow(
-            "SELECT api_key, name FROM flw_api_registry WHERE endpoint = $1 AND api_key <> $2 AND is_active = true",
-            endpoint, api_key
-        )
-        if dup_ep:
-            raise HTTPException(
-                status_code=409,
-                detail=f"Slug '{slug}' is already in use by '{dup_ep['name']}' ({dup_ep['api_key']}). Choose a unique slug or select it from Existing Registry."
-            )
+        await ensure_webhook_address_free(conn, ctx, endpoint, api_key)
 
-        existing = await conn.fetchrow("SELECT id FROM flw_api_registry WHERE api_key = $1", api_key)
+        existing = await conn.fetchrow("SELECT id FROM flw_api_registry WHERE api_key = $1 AND org_id = $2 AND project_id = $3", api_key, ctx.org_id, ctx.project_id)
         if existing:
             await conn.execute("""
                 UPDATE flw_api_registry
                 SET name = $1, method = $2, endpoint = $3, description = $4,
                     api_group = 'webhooks', params = $5, response_example = $6,
                     is_active = true, updated_at = CURRENT_TIMESTAMP
-                WHERE api_key = $7
+                WHERE id = $7
             """, display_name, method, endpoint, f"Webhook trigger endpoint for {flow_name or slug}",
-                 json.dumps(params_payload), response_example, api_key)
+                 json.dumps(params_payload), response_example, existing["id"])
         else:
-            row_ctx = await conn.fetchrow("SELECT org_id, project_id FROM flw_state_machine WHERE id = $1", flow_id) if flow_id else None
-            org_id = row_ctx["org_id"] if row_ctx and row_ctx["org_id"] else await conn.fetchval("SELECT id FROM organizations ORDER BY id LIMIT 1")
-            project_id = row_ctx["project_id"] if row_ctx and row_ctx["project_id"] else await conn.fetchval("SELECT id FROM projects WHERE org_id = $1 ORDER BY id LIMIT 1", org_id)
             await conn.execute("""
                 INSERT INTO flw_api_registry (
                     api_key, name, method, endpoint, description,
@@ -188,7 +185,7 @@ async def register_webhook_api(req: WebhookRegisterRequest):
                 )
                 VALUES ($1, $2, $3, $4, $5, 'webhooks', $6, $7, true, 'webhook', $8, $9)
             """, api_key, display_name, method, endpoint, f"Webhook trigger endpoint for {flow_name or slug}",
-                 json.dumps(params_payload), response_example, org_id, project_id)
+                 json.dumps(params_payload), response_example, ctx.org_id, ctx.project_id)
 
         return {
             "success": True,

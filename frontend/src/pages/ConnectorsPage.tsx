@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../config';
 import { confirmDialog, promptDialog, showToast } from '../components/UiDialogProvider';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
@@ -124,6 +125,7 @@ const FORMAT_OPTIONS = [
   { value: 'jsonl', label: 'JSONL / NDJSON (Line-delimited)' },
   { value: 'csv', label: 'CSV / Delimited Text' },
   { value: 'pdf', label: 'PDF Document (.pdf)' },
+  { value: 'txt', label: 'Plain Text / Markdown (.txt, .md, .log)' },
 ];
 
 const PDF_MODE_OPTIONS = [
@@ -760,6 +762,20 @@ export default function ConnectorsPage() {
 
   const handleDetectSampleFile = async (file: File | undefined) => {
     if (!file) return;
+    if (!String(form.config?.directory || '').trim()) {
+      fetch(`${API_BASE_URL}/api/filesystem/locate-sample?file_name=${encodeURIComponent(file.name)}&file_size=${file.size}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const foundDir = String(data?.directory || '').trim();
+          if (foundDir) {
+            setForm((prev) => ({
+              ...prev,
+              config: { ...prev.config, directory: prev.config?.directory || foundDir },
+            }));
+          }
+        })
+        .catch(() => {});
+    }
     const lowerName = file.name.toLowerCase();
     const buf = new Uint8Array(await file.arrayBuffer());
     const isPdfHeader = buf.length >= 4 && buf[0] === 0x25 && buf[1] === 0x50 && buf[2] === 0x44 && buf[3] === 0x46;
@@ -788,7 +804,7 @@ export default function ConnectorsPage() {
       }
     }
     const textPreview = new TextDecoder(detectedEncoding === 'utf-8-sig' ? 'utf-8' : detectedEncoding).decode(buf.slice(0, 4096)).trim();
-    let detectedFormat = lowerName.endsWith('.csv') ? 'csv' : lowerName.endsWith('.jsonl') ? 'jsonl' : lowerName.endsWith('.json') ? 'json' : 'auto';
+    let detectedFormat = lowerName.endsWith('.csv') || lowerName.endsWith('.tsv') ? 'csv' : (lowerName.endsWith('.jsonl') || lowerName.endsWith('.ndjson')) ? 'jsonl' : (lowerName.endsWith('.json') || lowerName.endsWith('.json5')) ? 'json' : (lowerName.endsWith('.txt') || lowerName.endsWith('.md') || lowerName.endsWith('.log')) ? 'txt' : 'auto';
     if (detectedFormat === 'auto') {
       if (textPreview.startsWith('{') || textPreview.startsWith('[')) detectedFormat = 'json';
       else if (textPreview.includes(',') || textPreview.includes(';') || textPreview.includes('\t')) detectedFormat = 'csv';

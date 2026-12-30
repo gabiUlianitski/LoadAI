@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from core.config import APP_CONFIG
 from core.database import init_pool, close_pool, get_connection
 from core.scheduler import scheduler_loop
+from services.job_dispatcher import dispatcher_loop
 from workers.event_watcher import event_watcher_loop
 
 from routes.flows import router as flows_router
@@ -40,6 +41,7 @@ STARTUP_SQL_FILES = (
     "005_connectors_more_categories.sql",
     "006_embedding_models_schema.sql",
     "007_multitenant_schema.sql", "008_custom_roles_schema.sql", "009_scheduled_tasks_schema.sql",
+    "011_tenant_unique_keys.sql", "012_account_owner.sql",
 )
 
 
@@ -48,6 +50,13 @@ async def apply_startup_schema() -> None:
     try:
         for name in STARTUP_SQL_FILES:
             await conn.execute((SQL_DIR / name).read_text(encoding="utf-8-sig"))
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_flw_exec_logs_flow_created ON flw_execution_logs (flow_id, created_at DESC, id DESC)")
+        await conn.execute("""
+            UPDATE flw_execution_logs
+            SET status = 'killed',
+                payload = COALESCE(payload, '{}'::jsonb) || '{"error": "Execution killed due to backend restart"}'::jsonb
+            WHERE status = 'running'
+        """)
     finally:
         await conn.close()
     await import_legacy_model_connectors()
@@ -55,16 +64,20 @@ async def apply_startup_schema() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    import os as _os
+    node_role = _os.getenv("LOADAI_NODE_ROLE", "controller").strip().lower()
+    if node_role == "controller" and not _os.getenv("LOADAI_WORKER_GROUP"):
+        _os.environ["LOADAI_WORKER_GROUP"] = "controller"
     await init_pool()
-    await apply_startup_schema()
     stop_event = asyncio.Event()
-    sched_task = asyncio.create_task(scheduler_loop(stop_event, poll_seconds=5))
-    event_task = asyncio.create_task(event_watcher_loop(stop_event, poll_seconds=5))
+    tasks = [asyncio.create_task(dispatcher_loop(stop_event))]
+    if node_role in ("controller", "hybrid"):
+        await apply_startup_schema()
     try:
         yield
     finally:
         stop_event.set()
-        for _t in (sched_task, event_task):
+        for _t in tasks:
             try:
                 await _t
             except Exception:

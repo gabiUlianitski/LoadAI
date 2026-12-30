@@ -62,7 +62,6 @@ class MergeComponent(BaseComponent):
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
         """Merge data from multiple sources"""
         strategy = config.get("strategy", "Shallow Merge")
-        merge_key = config.get("merge_key", "id")
         conflict = config.get("conflict_resolution", "Keep Last")
 
         def as_dict(val: Any) -> Dict[str, Any]:
@@ -85,70 +84,89 @@ class MergeComponent(BaseComponent):
                     out[k] = v
             return out
 
+        def as_rows(val: Any) -> list:
+            if isinstance(val, dict) and isinstance(val.get("records"), list):
+                val = val["records"]
+            if isinstance(val, list):
+                return val
+            return [val]
+
         source_keys = sorted(
-            [k for k in inputs.keys() if k.startswith("source") and k[6:].isdigit()],
-            key=lambda k: int(k[6:])
-        ) or ["source1", "source2"]
-        raw_sources = [inputs.get(k) for k in source_keys]
-        sources = [s for s in raw_sources if s is not None and s != ""]
+            (k for k in inputs if k.startswith("source") and k[6:].isdigit() and inputs[k] is not None and inputs[k] != ""),
+            key=lambda k: int(k[6:]),
+        )
+        if not source_keys:
+            return ExecutionResult(success=False, error="Merge Data received no inputs. Connect at least two steps to it.")
+        sources = [as_rows(inputs[k]) for k in source_keys]
+
+        if strategy not in ("Array Concat", "Custom Key"):
+            for key, rows in zip(source_keys, sources):
+                if len(rows) > 1:
+                    return ExecutionResult(success=False, error=(
+                        f"'{strategy}' combines single records, but Source {key[6:]} has {len(rows)} rows. "
+                        "Use 'Array Concat' to append rows or 'Custom Key' to join them."
+                    ))
 
         try:
             if strategy == "Array Concat":
-                result = []
-                for s in sources:
-                    if isinstance(s, list):
-                        result.extend(s)
-                    elif s is not None:
-                        result.append(s)
-            elif strategy == "Deep Merge":
-                result: Dict[str, Any] = {}
-                for s in sources:
-                    result = deep_merge(result, as_dict(s))
+                records = [r for rows in sources for r in rows]
             elif strategy == "Custom Key":
-                join_type = config.get("join_type", "Inner Join")
-                parsed = []
-                for i, k_name in enumerate(source_keys, start=1):
-                    val = inputs.get(k_name)
-                    if val is None or val == "": continue
-                    jk = (config.get(f"merge_key_{i}") or merge_key or "id").strip()
-                    raw_f = (config.get(f"merge_fields_{i}") or "").strip()
-                    keep = [x.strip() for x in raw_f.split(",") if x.strip()] if raw_f else None
-                    rows = val if isinstance(val, list) else (val['records'] if isinstance(val, dict) and isinstance(val.get('records'), list) else ([val] if isinstance(val, dict) else []))
-                    by_k = {}
-                    for r in rows:
-                        if isinstance(r, dict) and jk in r:
-                            f_row = {k: v for k, v in r.items() if keep is None or k in keep}
-                            by_k[r[jk]] = f_row
-                    parsed.append(by_k)
-                if not parsed:
-                    result = []
-                else:
-                    keys = set(parsed[0].keys())
-                    for b in parsed[1:]:
-                        keys = (keys & set(b.keys())) if join_type == "Inner Join" else (keys | set(b.keys()) if join_type == "Full Outer Join" else keys)
-                    result = []
-                    for k in [x for x in parsed[0].keys() if x in keys] + [x for b in parsed[1:] for x in b.keys() if x in keys and x not in parsed[0]]:
-                        row = {}
-                        for b in parsed:
-                            if k in b: row = deep_merge(row, b[k])
-                        result.append(row)
+                records = self._join(source_keys, sources, config, deep_merge)
             else:
-                # Shallow Merge / Object Assign
-                result = {}
-                for s in sources:
-                    d = as_dict(s)
+                result: Dict[str, Any] = {}
+                for rows in sources:
+                    d = as_dict(rows) if rows else {}
+                    if strategy == "Deep Merge":
+                        result = deep_merge(result, d)
+                        continue
                     for k, v in d.items():
                         if k in result and conflict == "Keep First":
                             continue
                         result[k] = v
+                records = [result] if result else []
 
             return ExecutionResult(
                 success=True,
-                data=result,
-                logs=[f"Merged {len(sources)} source(s) using '{strategy}' strategy"]
+                data={"records": records},
+                logs=[f"Merged {len(sources)} source(s) using '{strategy}' strategy: {len(records)} record(s)"]
             )
         except Exception as e:
             return ExecutionResult(
                 success=False,
                 error=str(e),
             )
+
+    @staticmethod
+    def _join(source_keys, sources, config: Dict[str, Any], deep_merge) -> list:
+        """Join rows on each source's key. Repeated keys give one output row per match, as in SQL."""
+        join_type = config.get("join_type", "Inner Join")
+        joined: list = []
+        for pos, (name, rows) in enumerate(zip(source_keys, sources)):
+            num = name[6:]
+            key_field = str(config.get(f"merge_key_{num}") or config.get("merge_key") or "id").strip()
+            keep = {f.strip() for f in str(config.get(f"merge_fields_{num}") or "").split(",") if f.strip()}
+            # (key, row) pairs; a missing key is None and never matches another row
+            pairs = [
+                (r.get(key_field), {k: v for k, v in r.items() if not keep or k in keep})
+                for r in rows if isinstance(r, dict)
+            ]
+            if pos == 0:
+                joined = pairs
+                continue
+            by_key: Dict[Any, list] = {}
+            for key, row in pairs:
+                if key is not None:
+                    by_key.setdefault(key, []).append(row)
+            matched = set()
+            result: list = []
+            for key, left in joined:
+                hits = by_key.get(key) if key is not None else None
+                if hits:
+                    matched.add(key)
+                    result.extend((key, deep_merge(left, right)) for right in hits)
+                elif join_type != "Inner Join":
+                    result.append((key, left))
+            if join_type == "Full Outer Join":
+                result.extend((key, row) for key, row in pairs if key is None or key not in matched)
+            joined = result
+        return [row for _, row in joined]

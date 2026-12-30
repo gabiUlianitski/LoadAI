@@ -1,4 +1,4 @@
-﻿import { useCallback, useEffect, useState } from 'react';
+﻿import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
   Divider, FormControlLabel, IconButton, MenuItem, Paper, Select, Stack, Switch, Tab,
@@ -6,9 +6,10 @@ import {
   Tooltip, Typography,
 } from '@mui/material';
 import {
-  Add, AdminPanelSettings, Business, ContentCopy, Delete, Edit, FolderSpecial, Group, Memory, PersonAdd, PlayArrow, Refresh, Save, Security,
+  Add, AdminPanelSettings, Article, Build, Business, CheckCircle, ContentCopy, Delete, Dns, Edit, ErrorOutline, FolderSpecial, Group, Memory, PersonAdd, PlayArrow, Refresh, Save, Security, Stop,
 } from '@mui/icons-material';
 import { API_BASE_URL } from '../config';
+import FolderPickerDialog from '../components/workflow/dialogs/FolderPickerDialog';
 import { useAuth } from '../contexts/AuthContext';
 
 interface RoleItem {
@@ -43,7 +44,7 @@ export default function OrganizationPage() {
   const activeOrg = orgs.find(o => o.id === activeOrgId) || orgs[0];
   const isAdmin = activeOrg?.role === 'admin';
 
-  const [tab, setTab] = useState<'members' | 'roles' | 'projects' | 'daemons'>('members');
+  const [tab, setTab] = useState<'members' | 'roles' | 'projects' | 'daemons' | 'servers'>('members');
   const [members, setMembers] = useState<MemberItem[]>([]);
   const [roles, setRoles] = useState<RoleItem[]>([]);
   const [catalog, setCatalog] = useState<CatalogGroup[]>([]);
@@ -225,7 +226,7 @@ export default function OrganizationPage() {
       window.clearTimeout(tid);
       setLoading(false);
     }
-  }, [activeOrgId]);
+  }, [activeOrgId, activeOrg?.id]);
 
   useEffect(() => { loadAll(); }, [loadAll]);
 
@@ -352,18 +353,210 @@ export default function OrganizationPage() {
   const [evLastTick, setEvLastTick] = useState(null as string | null);
   const [daemonLogs, setDaemonLogs] = useState({ scheduler: [] as any[], events: [] as any[] });
   const [runningDaemon, setRunningDaemon] = useState(null as string | null);
+  const [serverInstances, setServerInstances] = useState<any[]>([]);
+  const [currentWorkerId, setCurrentWorkerId] = useState('');
+  const [srvLoading, setSrvLoading] = useState(false);
+  const [srvDialogOpen, setSrvDialogOpen] = useState(false);
+  const [srvProjectFilter, setSrvProjectFilter] = useState<string>('all');
+  const [srvProjectId, setSrvProjectId] = useState<string>('');
+  const [srvName, setSrvName] = useState('');
+  const [srvRuntime, setSrvRuntime] = useState<'local' | 'docker'>('local');
+  const [srvHost, setSrvHost] = useState('127.0.0.1');
+  const [srvPort, setSrvPort] = useState(8001);
+  const [srvGroup, setSrvGroup] = useState('default');
+  const [srvMemMb, setSrvMemMb] = useState(2048);
+  const [srvMaxJobs, setSrvMaxJobs] = useState(4);
+  const [srvDockerImg, setSrvDockerImg] = useState('loadai-backend:latest');
+  const [srvLogPath, setSrvLogPath] = useState('');
+  const [srvLogMaxMb, setSrvLogMaxMb] = useState(10);
+  const [logFolderPickerOpen, setLogFolderPickerOpen] = useState<'create' | 'edit' | null>(null);
+  const [srvActionKey, setSrvActionKey] = useState<string | null>(null);
+  const [srvRowMsg, setSrvRowMsg] = useState<Record<number, { ok: boolean; text: string }>>({});
+  const [inspectSrv, setInspectSrv] = useState<any | null>(null);
+  const [inspectTab, setInspectTab] = useState<'config' | 'logs' | 'verify' | 'daemons'>('config');
+  const [editSrvForm, setEditSrvForm] = useState<any>({});
+  const [srvLogsText, setSrvLogsText] = useState('');
+  const [srvResolvedLogPath, setSrvResolvedLogPath] = useState('');
+  const [srvLogsLoading, setSrvLogsLoading] = useState(false);
+  const [srvTelemetry, setSrvTelemetry] = useState<any | null>(null);
+  const [cancellingJobId, setCancellingJobId] = useState<number | null>(null);
+  const portCheckRef = useRef<HTMLSpanElement | null>(null);
+  const srvLogsPreRef = useRef<HTMLPreElement | null>(null);
+  useEffect(() => {
+    if (inspectTab === 'logs' && srvLogsPreRef.current) {
+      srvLogsPreRef.current.scrollTop = srvLogsPreRef.current.scrollHeight;
+    }
+  }, [inspectTab, srvLogsText, srvLogsLoading]);
+  const handleCheckPort = async (hostVal: string, portVal: number) => {
+    const oid = activeOrgId || activeOrg?.id;
+    if (!oid) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${oid}/server-instances/check-port?host=${encodeURIComponent(hostVal || '127.0.0.1')}&port=${Number(portVal) || 8001}`);
+      const d = await res.json();
+      if (portCheckRef.current) {
+        portCheckRef.current.textContent = d.message || (d.available ? 'Available' : 'In use');
+        portCheckRef.current.style.color = d.available ? '#16a34a' : '#dc2626';
+      }
+    } catch (e: any) {
+      if (portCheckRef.current) {
+        portCheckRef.current.textContent = e.message || 'Check failed';
+        portCheckRef.current.style.color = '#dc2626';
+      }
+    }
+  };
+
+  const loadSrvLogs = async (instId: number) => {
+    const oid = activeOrgId || activeOrg?.id;
+    if (!oid) return;
+    setSrvLogsLoading(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${oid}/server-instances/${instId}/logs`);
+      if (res.ok) {
+        const d = await res.json();
+        setSrvLogsText(d.content || '');
+        setSrvResolvedLogPath(d.log_path || '');
+      }
+    } catch {} finally { setSrvLogsLoading(false); }
+  };
+
+  useEffect(() => {
+    if (!srvDialogOpen) return;
+    const t = window.setTimeout(() => { handleCheckPort(srvHost, srvPort); }, 350);
+    return () => window.clearTimeout(t);
+  }, [srvDialogOpen, srvHost, srvPort]);
+
+  useEffect(() => {
+    if (!inspectSrv?.id || editSrvForm.runtime_type === 'docker') return;
+    const t = window.setTimeout(() => { handleCheckPort(editSrvForm.host || '127.0.0.1', Number(editSrvForm.port) || 8001); }, 350);
+    return () => window.clearTimeout(t);
+  }, [inspectSrv?.id, editSrvForm.host, editSrvForm.port, editSrvForm.runtime_type]);
+
+  useEffect(() => {
+    if (!inspectSrv) return;
+    const updated = serverInstances.find((x) => x.id === inspectSrv.id);
+    if (updated) setInspectSrv(updated);
+  }, [serverInstances]);
+
+  const openInspectServer = (s: any, initialTab: 'config' | 'logs' | 'verify' = 'config') => {
+    setInspectSrv(s);
+    setInspectTab(initialTab);
+    if (s.project_id) setDaemonProjectId(s.project_id);
+    setEditSrvForm({
+      project_id: s.project_id || projects[0]?.id || '', name: s.name || '', runtime_type: s.runtime_type || 'local', host: s.host || '127.0.0.1',
+      port: s.port || 8001, worker_group: s.worker_group || 'default',
+      memory_limit_mb: s.memory_limit_mb || 2048, max_concurrent_jobs: s.max_concurrent_jobs || 4,
+      docker_image: s.docker_image || 'loadai-backend:latest', log_file_path: s.log_file_path || '',
+    });
+    if (initialTab === 'logs') loadSrvLogs(s.id);
+  };
+
+  const handleSaveServerEdit = async () => {
+    const oid = activeOrgId || activeOrg?.id;
+    if (!oid || !inspectSrv) return;
+    setError('');
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${oid}/server-instances/${inspectSrv.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editSrvForm),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Failed to save server instance');
+      setSrvRowMsg((prev) => ({ ...prev, [inspectSrv.id]: { ok: true, text: 'Configuration saved' } }));
+      setInspectSrv(null);
+      await loadServerInstances(false);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const loadServerInstances = useCallback(async (silent = false) => {
+    const oid = activeOrgId || activeOrg?.id;
+    if (!oid) return;
+    if (!silent) setSrvLoading(true);
+    try {
+      const q = srvProjectFilter && srvProjectFilter !== 'all' ? `?project_id=${encodeURIComponent(srvProjectFilter)}` : '';
+      const res = await fetch(`${API_BASE_URL}/orgs/${oid}/server-instances${q}`);
+      if (res.ok) {
+        const d = await res.json();
+        setServerInstances(Array.isArray(d.instances) ? d.instances : []);
+        setCurrentWorkerId(d.current_worker_id || '');
+      }
+    } catch {} finally { if (!silent) setSrvLoading(false); }
+  }, [activeOrgId, activeOrg?.id, srvProjectFilter]);
+
+  useEffect(() => {
+    loadServerInstances(false);
+  }, [loadServerInstances]);
+
+  useEffect(() => {
+    if (tab !== 'servers' || inspectSrv || srvDialogOpen) return;
+    const iv = window.setInterval(() => loadServerInstances(true), 4000);
+    return () => window.clearInterval(iv);
+  }, [tab, inspectSrv, srvDialogOpen, loadServerInstances]);
+
+  const handleCreateServerInstance = async () => {
+    const oid = activeOrgId || activeOrg?.id;
+    if (!oid || !srvName.trim()) return;
+    setError('');
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${oid}/server-instances`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          project_id: srvProjectId || projects[0]?.id || null, name: srvName.trim(), runtime_type: srvRuntime, host: srvHost.trim() || '127.0.0.1',
+          port: Number(srvPort) || 8001, worker_group: srvGroup.trim() || 'default',
+          memory_limit_mb: Number(srvMemMb) || 2048, max_concurrent_jobs: Number(srvMaxJobs) || 4,
+          docker_image: srvDockerImg.trim() || 'loadai-backend:latest',
+          log_file_path: srvLogPath.trim(),
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Failed to create server instance');
+      setSrvDialogOpen(false);
+      setSrvName('');
+      setSrvPort((p) => p + 1);
+      setSuccess(`Created server instance "${d.name}"`);
+      await loadServerInstances(false);
+    } catch (e: any) { setError(e.message); }
+  };
+
+  const handleServerAction = async (instId: number, action: 'start' | 'stop' | 'delete' | 'provision') => {
+    const oid = activeOrgId || activeOrg?.id;
+    if (!oid) { setError('No active organization selected'); return; }
+    setSrvActionKey(`${instId}:${action}`);
+    setError('');
+    setSuccess('');
+    try {
+      const tok = (() => { try { return localStorage.getItem('loadai_token') || localStorage.getItem('token') || ''; } catch { return ''; } })();
+      const url = action === 'delete'
+        ? `${API_BASE_URL}/orgs/${oid}/server-instances/${instId}`
+        : `${API_BASE_URL}/orgs/${oid}/server-instances/${instId}/${action}`;
+      const res = await fetch(url, {
+        method: action === 'delete' ? 'DELETE' : 'POST',
+        credentials: 'include',
+        headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || `Failed to ${action} server`);
+      const msg = d.message || `Server ${action === 'start' ? 'started' : action === 'stop' ? 'stopped' : action === 'provision' ? 'environment verified' : 'deleted'}`;
+      if (action !== 'delete') setSrvRowMsg((prev) => ({ ...prev, [instId]: { ok: true, text: msg } }));
+      await loadServerInstances(false);
+    } catch (e: any) {
+      setSrvRowMsg((prev) => ({ ...prev, [instId]: { ok: false, text: e.message } }));
+    } finally { setSrvActionKey(null); }
+  };
 
   useEffect(() => {
     if (!daemonProjectId && projects.length > 0) setDaemonProjectId(projects[0].id);
-  }, [projects, daemonProjectId]);
+    if (!srvProjectId && projects.length > 0) setSrvProjectId(projects[0].id);
+  }, [projects, daemonProjectId, srvProjectId]);
 
   const loadProjectDaemons = useCallback(async (pid: string, silent = false) => {
-    if (!activeOrgId || !pid) return;
+    if (!activeOrgId || !pid || !inspectSrv?.name) return;
     if (!silent) setDaemonLoading(true);
     const ctrl = new AbortController();
     const tid = window.setTimeout(() => ctrl.abort(), 8000);
     try {
-      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${pid}/daemons`, { signal: ctrl.signal });
+      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${pid}/daemons?worker_id=${encodeURIComponent(inspectSrv.name)}`, { signal: ctrl.signal });
       if (res.ok) {
         const data = await res.json();
         const s = data.daemons?.scheduler || {};
@@ -384,22 +577,46 @@ export default function OrganizationPage() {
       window.clearTimeout(tid);
       setDaemonLoading(false);
     }
-  }, [activeOrgId]);
+  }, [activeOrgId, inspectSrv?.name]);
+
+  const loadSrvTelemetry = useCallback(async (instId: number) => {
+    const oid = activeOrgId || activeOrg?.id;
+    if (!oid) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${oid}/server-instances/${instId}/telemetry`);
+      if (res.ok) setSrvTelemetry(await res.json());
+    } catch {}
+  }, [activeOrgId, activeOrg?.id]);
+
+  const handleCancelInstanceJob = async (jobId: number) => {
+    const oid = activeOrgId || activeOrg?.id;
+    if (!oid || !inspectSrv) return;
+    setCancellingJobId(jobId);
+    try {
+      const res = await fetch(`${API_BASE_URL}/orgs/${oid}/server-instances/${inspectSrv.id}/jobs/${jobId}/cancel`, { method: 'POST' });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.detail || 'Failed to cancel job');
+      setSuccess(`Cancelled job #${jobId}`);
+      await loadSrvTelemetry(inspectSrv.id);
+    } catch (e: any) { setError(e.message); } finally { setCancellingJobId(null); }
+  };
 
   useEffect(() => {
-    if (tab !== 'daemons' || !daemonProjectId) return;
-    loadProjectDaemons(daemonProjectId, false);
+    if (!inspectSrv || inspectTab !== 'daemons') return;
+    loadSrvTelemetry(inspectSrv.id);
+    if (daemonProjectId) loadProjectDaemons(daemonProjectId, false);
     const timer = window.setInterval(() => {
-      loadProjectDaemons(daemonProjectId, true);
-    }, 5000);
+      loadSrvTelemetry(inspectSrv.id);
+      if (daemonProjectId) loadProjectDaemons(daemonProjectId, true);
+    }, 3000);
     return () => window.clearInterval(timer);
-  }, [tab, daemonProjectId, loadProjectDaemons]);
+  }, [inspectSrv, inspectTab, daemonProjectId, loadProjectDaemons, loadSrvTelemetry]);
 
   const handleSaveDaemon = async (daemonName: 'scheduler' | 'events', enabledVal: boolean, secVal: number) => {
     if (!activeOrgId || !daemonProjectId) return;
     setError('');
     try {
-      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${daemonProjectId}/daemons/${daemonName}`, {
+      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${daemonProjectId}/daemons/${daemonName}?worker_id=${encodeURIComponent(inspectSrv?.name || '')}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: enabledVal, poll_seconds: Math.max(1, Number(secVal) || 5) }),
@@ -418,7 +635,7 @@ export default function OrganizationPage() {
     setRunningDaemon(daemonName);
     setError('');
     try {
-      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${daemonProjectId}/daemons/${daemonName}/run-now`, { method: 'POST' });
+      const res = await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${daemonProjectId}/daemons/${daemonName}/run-now?worker_id=${encodeURIComponent(inspectSrv?.name || '')}`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'Daemon tick failed');
       setSuccess(`${daemonName === 'scheduler' ? 'Scheduler' : 'Event Watcher'}: ${data.details || 'Tick executed'}`);
@@ -432,7 +649,7 @@ export default function OrganizationPage() {
 
   const handleClearDaemonLogs = async (daemonName: 'scheduler' | 'events') => {
     if (!activeOrgId || !daemonProjectId) return;
-    await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${daemonProjectId}/daemons/${daemonName}/logs`, { method: 'DELETE' });
+    await fetch(`${API_BASE_URL}/orgs/${activeOrgId}/projects/${daemonProjectId}/daemons/${daemonName}/logs?worker_id=${encodeURIComponent(inspectSrv?.name || '')}`, { method: 'DELETE' });
     await loadProjectDaemons(daemonProjectId);
   };
 
@@ -472,7 +689,7 @@ export default function OrganizationPage() {
           <Tab value="members" icon={<Group fontSize="small" />} iconPosition="start" label={`Users & Members (${members.length})`} />
           <Tab value="roles" icon={<Security fontSize="small" />} iconPosition="start" label={`Roles & Component Permissions (${roles.length})`} />
           <Tab value="projects" icon={<FolderSpecial fontSize="small" />} iconPosition="start" label={`Projects (${projects.length})`} />
-          <Tab value="daemons" icon={<Memory fontSize="small" />} iconPosition="start" label="Daemons Maintenance" />
+          <Tab value="servers" icon={<Dns fontSize="small" />} iconPosition="start" label={`Server Instances (${serverInstances.length})`} />
         </Tabs>
 
         {tab === 'members' && (
@@ -691,70 +908,94 @@ export default function OrganizationPage() {
             </Stack>
           </Box>
         )}
-        {tab === 'daemons' && (
+        {tab === 'servers' && (
           <Box sx={{ p: 3 }}>
             <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5, flexWrap: 'wrap', gap: 1.5 }}>
               <Box>
-                <Typography variant="subtitle1" fontWeight={700}>Project Background Daemons Maintenance</Typography>
-                <Typography variant="caption" color="text.secondary">Configure heartbeat interval, toggle On/Off, and inspect execution logs for Scheduler and Event Watcher daemons per project</Typography>
+                <Typography variant="subtitle1" fontWeight={700}>Worker Server Instances (Multi-Server & Docker Orchestration)</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  Define, start, and stop LoadAI worker servers with custom ports, memory caps, and concurrency limits. Active controller: <strong>{currentWorkerId || 'Primary'}</strong>
+                </Typography>
               </Box>
               <Stack direction="row" spacing={1} alignItems="center">
-                <Select size="small" value={daemonProjectId} onChange={e => setDaemonProjectId(e.target.value)} sx={{ minWidth: 220 }}>
-                  {projects.map(p => (<MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>))}
+                <Select size="small" value={srvProjectFilter} onChange={(e) => setSrvProjectFilter(e.target.value)} sx={{ minWidth: 180 }}>
+                  <MenuItem value="all">All Projects</MenuItem>
+                  {projects.map((pr) => (<MenuItem key={pr.id} value={pr.id}>{pr.name}</MenuItem>))}
                 </Select>
-                <Tooltip title="Refresh status & logs"><IconButton size="small" onClick={() => loadProjectDaemons(daemonProjectId)}><Refresh fontSize="small" /></IconButton></Tooltip>
+                <IconButton size="small" onClick={() => loadServerInstances(false)}><Refresh fontSize="small" /></IconButton>
+                {isAdmin && (
+                  <Button variant="contained" startIcon={<Add />} onClick={() => setSrvDialogOpen(true)} sx={{ bgcolor: '#6366f1' }}>
+                    New Server Instance
+                  </Button>
+                )}
               </Stack>
             </Box>
-            {daemonLoading ? (<Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={24} /></Box>) : (
-              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
-                {[
-                  { key: 'scheduler' as const, title: 'Scheduler Daemon', sub: 'Checks flw_scheduled_tasks and launches due cron / scheduled workflows', enabled: schedEnabled, setEnabled: setSchedEnabled, interval: schedInterval, setInterval: setSchedInterval, lastTick: schedLastTick, logs: daemonLogs.scheduler || [] },
-                  { key: 'events' as const, title: 'Event Watcher Daemon', sub: 'Polls flw_event_triggers (local folders & DB tables) and triggers workflows on new events', enabled: evEnabled, setEnabled: setEvEnabled, interval: evInterval, setInterval: setEvInterval, lastTick: evLastTick, logs: daemonLogs.events || [] },
-                ].map(d => (
-                  <Paper key={d.key} variant="outlined" sx={{ p: 2.25, borderRadius: 2, display: 'flex', flexDirection: 'column', gap: 1.75 }}>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
-                      <Box>
-                        <Stack direction="row" spacing={1} alignItems="center">
-                          <Typography variant="subtitle1" fontWeight={700}>{d.title}</Typography>
-                          <Chip label={d.enabled ? 'RUNNING' : 'STOPPED'} size="small" color={d.enabled ? 'success' : 'default'} />
-                        </Stack>
-                        <Typography variant="caption" color="text.secondary">{d.sub}</Typography>
-                      </Box>
-                      <Switch checked={d.enabled} disabled={!isAdmin} onChange={e => { const next = e.target.checked; d.setEnabled(next); handleSaveDaemon(d.key, next, d.interval); }} />
-                    </Box>
-                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-                      <TextField label="Heartbeat Interval (sec)" type="number" size="small" disabled={!isAdmin} value={d.interval} onChange={e => d.setInterval(Math.max(1, Number(e.target.value) || 5))} sx={{ width: 170 }} />
-                      {isAdmin && (
-                        <>
-                          <Button size="small" variant="contained" startIcon={<Save />} onClick={() => handleSaveDaemon(d.key, d.enabled, d.interval)} sx={{ bgcolor: '#6366f1' }}>Save</Button>
-                          <Button size="small" variant="outlined" startIcon={<PlayArrow />} disabled={runningDaemon === d.key} onClick={() => handleRunDaemonNow(d.key)}>{runningDaemon === d.key ? 'Running...' : 'Run Tick'}</Button>
-                        </>
-                      )}
-                    </Stack>
-                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <Typography variant="caption" color="text.secondary">Last heartbeat: <strong>{d.lastTick ? new Date(d.lastTick).toLocaleString() : 'Never'}</strong></Typography>
-                      {isAdmin && d.logs.length > 0 && (<Button size="small" color="inherit" onClick={() => handleClearDaemonLogs(d.key)} sx={{ fontSize: 11, textTransform: 'none' }}>Clear Logs</Button>)}
-                    </Box>
-                    <TableContainer sx={{ maxHeight: 240, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
-                      <Table size="small" stickyHeader>
-                        <TableHead><TableRow><TableCell>Time</TableCell><TableCell>Status</TableCell><TableCell>Triggered</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
-                        <TableBody>
-                          {d.logs.length === 0 ? (
-                            <TableRow><TableCell colSpan={4} align="center" sx={{ color: 'text.secondary', py: 2 }}>No execution logs recorded yet</TableCell></TableRow>
-                          ) : d.logs.map((lg: any) => (
-                            <TableRow key={lg.id}>
-                              <TableCell sx={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>{lg.executed_at ? new Date(lg.executed_at).toLocaleTimeString() : '-'}</TableCell>
-                              <TableCell><Chip label={lg.status} size="small" color={lg.status === 'failed' ? 'error' : 'success'} sx={{ height: 20, fontSize: 10.5 }} /></TableCell>
-                              <TableCell sx={{ fontSize: 11.5 }}>{lg.items_triggered}/{lg.items_checked}</TableCell>
-                              <TableCell sx={{ fontSize: 11.5 }}>{lg.details} ({lg.duration_ms}ms)</TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
-                  </Paper>
-                ))}
-              </Box>
+            {srvLoading && serverInstances.length === 0 ? (
+              <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={24} /></Box>
+            ) : (
+              <TableContainer component={Paper} variant="outlined">
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell>Instance Name</TableCell>
+                      <TableCell>Project</TableCell>
+                      <TableCell>Runtime & Location</TableCell>
+                      <TableCell>Group</TableCell>
+                      <TableCell>Memory Limit</TableCell>
+                      <TableCell>Load (CPU / Jobs)</TableCell>
+                      <TableCell>Status</TableCell>
+                      {isAdmin && <TableCell align="right">Actions</TableCell>}
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {serverInstances.length === 0 ? (
+                      <TableRow><TableCell colSpan={8} align="center" sx={{ py: 3, color: 'text.secondary' }}>No custom worker server instances configured yet. Click "New Server Instance" to add one.</TableCell></TableRow>
+                    ) : serverInstances.map((s) => (
+                      <TableRow key={s.id} hover sx={{ cursor: 'pointer' }} onClick={() => openInspectServer(s, 'config')}>
+                        <TableCell>
+                          <Typography fontWeight={700} color="primary.main">{s.name}</Typography>
+                          {srvRowMsg[s.id] ? (
+                            <Typography variant="caption" sx={{ display: 'block', color: srvRowMsg[s.id].ok ? 'success.main' : 'error.main', fontWeight: 600 }}>
+                              {srvRowMsg[s.id].text}
+                            </Typography>
+                          ) : s.last_error ? (
+                            <Typography variant="caption" color="error.main" sx={{ display: 'block' }}>{s.last_error.slice(0, 80)}</Typography>
+                          ) : null}
+                        </TableCell>
+                        <TableCell><Chip label={s.project_name || projects.find((pr) => pr.id === s.project_id)?.name || 'Default Project'} size="small" color="primary" variant="outlined" /></TableCell>
+                        <TableCell sx={{ fontFamily: 'monospace', fontSize: 12 }}>
+                          <Chip label={(s.runtime_type || 'local').toUpperCase()} size="small" sx={{ mr: 0.75, height: 20, fontSize: 10.5 }} />
+                          {s.runtime_type === 'docker' ? s.docker_image : `${s.host}:${s.port}`}
+                          {s.pid ? ` (PID ${s.pid})` : s.container_id ? ` (${s.container_id.slice(0, 10)})` : ''}
+                        </TableCell>
+                        <TableCell><Chip label={s.worker_group || 'default'} size="small" variant="outlined" /></TableCell>
+                        <TableCell>{s.memory_limit_mb} MB</TableCell>
+                        <TableCell>{s.is_alive ? `CPU ${Math.round(s.cpu_percent || 0)}% ? Jobs ${s.active_jobs || 0}/${s.max_concurrent_jobs}` : `0/${s.max_concurrent_jobs} jobs`}</TableCell>
+                        <TableCell>
+                          <Stack direction="row" spacing={0.5} alignItems="center">
+                            <Chip label={s.is_alive ? 'RUNNING' : 'STOPPED'} size="small" color={s.is_alive ? 'success' : 'default'} />
+                            <Chip icon={s.env_verified ? <CheckCircle /> : <ErrorOutline />} label={s.env_verified ? 'Verified' : 'Unverified'} size="small" color={s.env_verified ? 'info' : 'warning'} variant="outlined" onClick={(e) => { e.stopPropagation(); openInspectServer(s, 'verify'); }} />
+                          </Stack>
+                        </TableCell>
+                        {isAdmin && (
+                          <TableCell align="right" onClick={(e) => e.stopPropagation()}>
+                            <Stack direction="row" spacing={0.5} justifyContent="flex-end">
+                              <Button size="small" variant="outlined" startIcon={<Article fontSize="small" />} onClick={() => openInspectServer(s, 'logs')}>Logs</Button>
+                              <IconButton size="small" color="primary" title="Configure Instance" onClick={() => openInspectServer(s, 'config')}><Edit fontSize="small" /></IconButton>
+                              {!s.is_alive ? (
+                                <Button size="small" variant="contained" color="success" startIcon={<PlayArrow />} disabled={Boolean(srvActionKey?.startsWith(`${s.id}:`))} onClick={() => handleServerAction(s.id, 'start')}>Start</Button>
+                              ) : (
+                                <Button size="small" variant="outlined" color="warning" startIcon={<Stop />} disabled={Boolean(srvActionKey?.startsWith(`${s.id}:`))} onClick={() => handleServerAction(s.id, 'stop')}>Stop</Button>
+                              )}
+                              <IconButton size="small" color="error" disabled={Boolean(srvActionKey?.startsWith(`${s.id}:`))} onClick={() => handleServerAction(s.id, 'delete')}><Delete fontSize="small" /></IconButton>
+                            </Stack>
+                          </TableCell>
+                        )}
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </TableContainer>
             )}
           </Box>
         )}
@@ -799,6 +1040,9 @@ export default function OrganizationPage() {
               })}
             </Stack>
           </Box>
+
+
+  
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setMemberOpen(false)}>Cancel</Button>
@@ -1037,7 +1281,338 @@ export default function OrganizationPage() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <Dialog open={srvDialogOpen} onClose={() => setSrvDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle fontWeight={700}>Create Worker Server Instance</DialogTitle>
+        <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '12px !important' }}>
+          <Box>
+            <Typography variant="caption" color="text.secondary">Assigned Project</Typography>
+            <Select fullWidth size="small" value={srvProjectId || projects[0]?.id || ''} onChange={(e) => setSrvProjectId(e.target.value)}>
+              {projects.map((pr) => (<MenuItem key={pr.id} value={pr.id}>{pr.name}</MenuItem>))}
+            </Select>
+          </Box>
+          <TextField label="Server Instance Name (Worker ID)" placeholder="e.g. etl-worker-01" size="small" fullWidth value={srvName} onChange={(e) => setSrvName(e.target.value)} />
+          <Stack direction="row" spacing={2}>
+            <Box sx={{ flex: 1 }}>
+              <Typography variant="caption" color="text.secondary">Runtime Environment</Typography>
+              <Select fullWidth size="small" value={srvRuntime} onChange={(e) => setSrvRuntime(e.target.value as 'local' | 'docker')}>
+                <MenuItem value="local">Local Server Process</MenuItem>
+                <MenuItem value="docker">Docker Container</MenuItem>
+              </Select>
+            </Box>
+            <TextField label="Worker Group" placeholder="default / etl / gpu" size="small" sx={{ flex: 1 }} value={srvGroup} onChange={(e) => setSrvGroup(e.target.value)} />
+          </Stack>
+          {srvRuntime === 'local' ? (
+            <Box>
+              <Stack direction="row" spacing={1.5} alignItems="center">
+                <TextField label="Bind Host / Location" size="small" fullWidth value={srvHost} onChange={(e) => { setSrvHost(e.target.value); }} />
+                <TextField label="Port" type="number" size="small" sx={{ width: 130 }} value={srvPort} onChange={(e) => { setSrvPort(Number(e.target.value) || 8001); }} />
+              </Stack>
+              <Typography component="span" ref={portCheckRef} variant="caption" noWrap sx={{ display: 'block', height: 22, lineHeight: '22px', mt: 0.5, fontWeight: 600 }}>
+                {'\u00A0'}
+              </Typography>
+            </Box>
+          ) : (
+            <Stack direction="row" spacing={2}>
+              <TextField label="Docker Image" size="small" fullWidth value={srvDockerImg} onChange={(e) => setSrvDockerImg(e.target.value)} />
+              <TextField label="Host Port" type="number" size="small" sx={{ width: 140 }} value={srvPort} onChange={(e) => setSrvPort(Number(e.target.value) || 8001)} />
+            </Stack>
+          )}
+          <Stack direction="row" spacing={2}>
+            <TextField label="Memory Limit (MB)" type="number" size="small" fullWidth value={srvMemMb} onChange={(e) => setSrvMemMb(Number(e.target.value) || 2048)} />
+            <TextField label="Max Concurrent Jobs" type="number" size="small" fullWidth value={srvMaxJobs} onChange={(e) => setSrvMaxJobs(Number(e.target.value) || 4)} />
+          </Stack>
+          <Stack direction="row" spacing={2}>
+            <TextField label="Log File Location (optional)" placeholder="Default: logs/worker_<name>.log" size="small" fullWidth value={srvLogPath} onChange={(e) => setSrvLogPath(e.target.value)} />
+            <TextField label="Max Log Size (MB)" type="number" size="small" sx={{ width: 170 }} inputProps={{ min: 1 }} value={srvLogMaxMb} onChange={(e) => setSrvLogMaxMb(Math.max(1, Number(e.target.value) || 10))} />
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setSrvDialogOpen(false)}>Cancel</Button>
+          <Button variant="contained" onClick={handleCreateServerInstance} disabled={!srvName.trim()} sx={{ bgcolor: '#6366f1' }}>Create Server Instance</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={Boolean(inspectSrv)} onClose={() => setInspectSrv(null)} maxWidth="md" fullWidth>
+        <DialogTitle fontWeight={700} sx={{ pb: 1 }}>
+          Server Instance: {inspectSrv?.name}
+          <Tabs value={inspectTab} onChange={(_, v) => { setInspectTab(v); if (v === 'logs' && inspectSrv) loadSrvLogs(inspectSrv.id); }} sx={{ mt: 1, borderBottom: 1, borderColor: 'divider' }}>
+            <Tab value="config" label="Configuration & Log Path" />
+            <Tab value="logs" label="Worker Logs" />
+            <Tab value="verify" label="Environment Verification" />
+            <Tab value="daemons" label="Daemons" />
+          </Tabs>
+        </DialogTitle>
+        <DialogContent sx={{ pt: '16px !important', height: 390, overflowY: 'auto' }}>
+          {inspectTab === 'config' && (
+            <Stack spacing={2}>
+              <Stack direction="row" spacing={2}>
+                <Select size="small" sx={{ minWidth: 200 }} value={editSrvForm.project_id || projects[0]?.id || ''} onChange={(e) => setEditSrvForm({ ...editSrvForm, project_id: e.target.value })}>
+                  {projects.map((pr) => (<MenuItem key={pr.id} value={pr.id}>{pr.name}</MenuItem>))}
+                </Select>
+                <TextField label="Server Instance Name" size="small" fullWidth value={editSrvForm.name || ''} onChange={(e) => setEditSrvForm({ ...editSrvForm, name: e.target.value })} />
+              </Stack>
+              <Stack direction="row" spacing={2}>
+                <Select size="small" fullWidth value={editSrvForm.runtime_type || 'local'} onChange={(e) => setEditSrvForm({ ...editSrvForm, runtime_type: e.target.value })}>
+                  <MenuItem value="local">Local Server Process</MenuItem>
+                  <MenuItem value="docker">Docker Container</MenuItem>
+                </Select>
+                <TextField label="Worker Group" size="small" fullWidth value={editSrvForm.worker_group || ''} onChange={(e) => setEditSrvForm({ ...editSrvForm, worker_group: e.target.value })} />
+              </Stack>
+              {editSrvForm.runtime_type === 'docker' ? (
+                <TextField label="Docker Image" size="small" fullWidth value={editSrvForm.docker_image || ''} onChange={(e) => setEditSrvForm({ ...editSrvForm, docker_image: e.target.value })} />
+              ) : (
+                <Box>
+                  <Stack direction="row" spacing={1.5} alignItems="center">
+                    <TextField label="Bind Host" size="small" fullWidth value={editSrvForm.host || ''} onChange={(e) => { setEditSrvForm({ ...editSrvForm, host: e.target.value }); }} />
+                    <TextField label="Port" type="number" size="small" sx={{ width: 130 }} value={editSrvForm.port || 8001} onChange={(e) => { setEditSrvForm({ ...editSrvForm, port: Number(e.target.value) || 8001 }); }} />
+                  </Stack>
+                  <Typography component="span" ref={portCheckRef} variant="caption" noWrap sx={{ display: 'block', height: 22, lineHeight: '22px', mt: 0.5, fontWeight: 600 }}>
+                    {'\u00A0'}
+                  </Typography>
+                </Box>
+              )}
+              <Stack direction="row" spacing={2}>
+                <TextField label="Memory Limit (MB)" type="number" size="small" fullWidth value={editSrvForm.memory_limit_mb || 2048} onChange={(e) => setEditSrvForm({ ...editSrvForm, memory_limit_mb: Number(e.target.value) || 2048 })} />
+                <TextField label="Max Concurrent Jobs" type="number" size="small" fullWidth value={editSrvForm.max_concurrent_jobs || 4} onChange={(e) => setEditSrvForm({ ...editSrvForm, max_concurrent_jobs: Number(e.target.value) || 4 })} />
+              </Stack>
+              <Stack direction="row" spacing={2} alignItems="flex-start">
+                <Stack direction="row" spacing={1} sx={{ flex: 1 }}>
+                  <TextField
+                    label="Log File Location"
+                    placeholder="Default: logs/worker_<name>.log"
+                    helperText={`Active path: ${inspectSrv?.resolved_log_path || ''}`}
+                    size="small"
+                    fullWidth
+                    value={editSrvForm.log_file_path || ''}
+                    onChange={(e) => setEditSrvForm({ ...editSrvForm, log_file_path: e.target.value })}
+                  />
+                  <Button size="small" variant="outlined" onClick={() => setLogFolderPickerOpen('edit')} sx={{ height: 40, whiteSpace: 'nowrap' }}>
+                    Browse
+                  </Button>
+                </Stack>
+                <TextField
+                  label="Max Size (MB)"
+                  type="number"
+                  helperText="Rotates when exceeded"
+                  size="small"
+                  sx={{ width: 170 }}
+                  inputProps={{ min: 1 }}
+                  value={editSrvForm.log_max_size_mb || 10}
+                  onChange={(e) => setEditSrvForm({ ...editSrvForm, log_max_size_mb: Math.max(1, Number(e.target.value) || 10) })}
+                />
+              </Stack>
+            </Stack>
+          )}
+          {inspectTab === 'logs' && (
+            <Stack spacing={1.5}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center">
+                <Box>
+                  <Typography variant="caption" sx={{ fontFamily: 'monospace', display: 'block' }}>{srvResolvedLogPath || inspectSrv?.resolved_log_path}</Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    Rotation limit: <strong>{inspectSrv?.log_max_size_mb || 10} MB</strong> ? <Box component="span" onClick={() => setInspectTab('config')} sx={{ color: 'primary.main', cursor: 'pointer', textDecoration: 'underline' }}>Change location or size limit</Box>
+                  </Typography>
+                </Box>
+                <Button size="small" startIcon={<Refresh />} onClick={() => inspectSrv && loadSrvLogs(inspectSrv.id)}>Refresh Logs</Button>
+              </Stack>
+              {srvLogsLoading ? <CircularProgress size={22} /> : (
+                <Box component="pre" ref={srvLogsPreRef} sx={{ p: 1.5, bgcolor: '#0f172a', color: '#e2e8f0', borderRadius: 1.5, fontSize: 12, maxHeight: 320, overflow: 'auto', m: 0 }}>
+                  {srvLogsText}
+                </Box>
+              )}
+            </Stack>
+          )}
+          {inspectTab === 'verify' && (
+            <Stack spacing={1.5}>
+              <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
+                <Chip
+                  icon={inspectSrv?.env_verified ? <CheckCircle /> : <ErrorOutline />}
+                  label={inspectSrv?.env_verified ? `Verified at ${inspectSrv?.env_report?.verified_at || ''}` : 'Not Verified Yet'}
+                  color={inspectSrv?.env_verified ? 'success' : 'warning'}
+                />
+                <Stack direction="row" spacing={1}>
+                  <Button
+                    size="small"
+                    variant="contained"
+                    startIcon={srvActionKey === `${inspectSrv?.id}:provision` ? <CircularProgress size={14} color="inherit" /> : <Build />}
+                    disabled={Boolean(srvActionKey?.startsWith(`${inspectSrv?.id}:`))}
+                    onClick={() => inspectSrv && handleServerAction(inspectSrv.id, 'provision')}
+                    sx={{ bgcolor: '#6366f1' }}
+                  >
+                    {srvActionKey === `${inspectSrv?.id}:provision`
+                      ? (inspectSrv?.runtime_type === 'docker' ? 'Building Image...' : 'Installing Env...')
+                      : (inspectSrv?.runtime_type === 'docker' ? 'Build Image' : 'Install Env')}
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    startIcon={<Refresh />}
+                    disabled={Boolean(srvActionKey?.startsWith(`${inspectSrv?.id}:`))}
+                    onClick={() => inspectSrv && handleServerAction(inspectSrv.id, 'provision')}
+                  >
+                    Run Verification Now
+                  </Button>
+                </Stack>
+              </Stack>
+              {inspectSrv?.env_report?.python_executable && (
+                <Typography variant="caption" sx={{ fontFamily: 'monospace' }}>
+                  Python {inspectSrv.env_report.python_version}: {inspectSrv.env_report.python_executable}
+                </Typography>
+              )}
+              {inspectSrv?.env_report?.packages && (
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.75 }}>
+                  {Object.entries(inspectSrv.env_report.packages).map(([pkg, ver]) => (
+                    <Chip key={pkg} size="small" label={`${pkg}: ${ver}`} color={ver === 'missing' ? 'error' : 'default'} variant="outlined" />
+                  ))}
+                </Box>
+              )}
+              <Box component="pre" sx={{ p: 1.5, bgcolor: '#0f172a', color: '#e2e8f0', borderRadius: 1.5, fontSize: 11.5, maxHeight: 220, overflow: 'auto', m: 0 }}>
+                {inspectSrv?.env_report?.output || 'Click "Run Verification Now" or "Install Env" to verify packages & build environment.'}
+              </Box>
+            </Stack>
+          )}
+      {inspectTab === 'daemons' && (
+          <Box sx={{ p: 0.5 }}>
+            <Paper variant="outlined" sx={{ p: 2, mb: 2.5, borderRadius: 2, bgcolor: 'rgba(99,102,241,0.03)' }}>
+              <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5, flexWrap: 'wrap', gap: 1 }}>
+                <Stack direction="row" spacing={1} alignItems="center">
+                  <Typography variant="subtitle1" fontWeight={700}>Worker Process & Active Workflows</Typography>
+                  <Chip size="small" label={srvTelemetry?.process?.alive ? `ONLINE (PID ${srvTelemetry.process.pid ?? 'N/A'})` : 'OFFLINE'} color={srvTelemetry?.process?.alive ? 'success' : 'default'} />
+                </Stack>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                  <Chip size="small" variant="outlined" label={`Threads: ${srvTelemetry?.process?.threads ?? 0}`} />
+                  <Chip size="small" variant="outlined" label={`CPU: ${srvTelemetry?.process?.cpu_percent ?? 0}%`} />
+                  <Chip size="small" variant="outlined" label={`Memory: ${srvTelemetry?.process?.memory_rss_mb ?? 0} / ${srvTelemetry?.process?.memory_limit_mb ?? 2048} MB (${srvTelemetry?.process?.memory_percent ?? 0}%)`} />
+                  <Chip size="small" variant="outlined" label={`Active Jobs: ${(srvTelemetry?.active_jobs || []).length} / ${srvTelemetry?.max_concurrent_jobs ?? 4}`} />
+                </Stack>
+              </Box>
+              <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1 }}>
+                {isAdmin && (
+                  <Button size="small" variant="outlined" color="warning" sx={{ fontSize: 11, py: 0.2 }}
+                    onClick={async () => {
+                      const oid = activeOrgId || activeOrg?.id;
+                      if (!oid || !inspectSrv) return;
+                      const res = await fetch(`${API_BASE_URL}/orgs/${oid}/server-instances/${inspectSrv.id}/purge-stuck`, { method: 'POST' });
+                      if (res.ok) { const d = await res.json(); setSuccess(`Cleaned ${d.purged ?? 0} stuck job(s)`); await loadSrvTelemetry(inspectSrv.id); }
+                    }}>
+                    Clean Stuck Queue Jobs
+                  </Button>
+                )}
+              </Box>
+              <TableContainer sx={{ maxHeight: 220, border: '1px solid', borderColor: 'divider', borderRadius: 1.5, bgcolor: 'background.paper' }}>
+                <Table size="small" stickyHeader>
+                  <TableHead><TableRow><TableCell>Thread / Slot</TableCell><TableCell>State</TableCell><TableCell>Job #</TableCell><TableCell>Workflow</TableCell><TableCell>Execution Time</TableCell><TableCell align="right">Action</TableCell></TableRow></TableHead>
+                  <TableBody>
+                    {(srvTelemetry?.slots || Array.from({ length: srvTelemetry?.max_concurrent_jobs ?? 4 }, (_, i) => ({ slot: i + 1, state: 'idle', job: null }))).map((s: any) => {
+                      const j = s.job;
+                      const refTs = j?.started_at || j?.assigned_at || j?.created_at;
+                      const elapsedSec = refTs ? Math.max(0, Math.floor((Date.now() - new Date(refTs).getTime()) / 1000)) : 0;
+                      const execTimeLabel = !j ? '-' : elapsedSec < 60 ? `${elapsedSec}s` : elapsedSec < 3600 ? `${Math.floor(elapsedSec / 60)}m ${elapsedSec % 60}s` : `${Math.floor(elapsedSec / 3600)}h ${Math.floor((elapsedSec % 3600) / 60)}m`;
+                      return (
+                        <TableRow key={s.slot}>
+                          <TableCell sx={{ fontSize: 12, fontWeight: 600 }}>Slot #{s.slot}</TableCell>
+                          <TableCell><Chip size="small" label={s.state === 'active' ? 'ACTIVE' : s.state === 'idle' ? 'IDLE / READY' : 'OFFLINE'} color={s.state === 'active' ? 'info' : s.state === 'idle' ? 'success' : 'default'} sx={{ height: 20, fontSize: 10.5 }} /></TableCell>
+                          <TableCell sx={{ fontSize: 12 }}>{j ? `#${j.id}` : '-'}</TableCell>
+                          <TableCell sx={{ fontSize: 12, fontWeight: j ? 600 : 400, color: j ? 'text.primary' : 'text.secondary' }}>{j ? `${j.flow_name} (#${j.flow_id})` : 'Waiting for next workflow...'}</TableCell>
+                          <TableCell sx={{ fontSize: 12, fontFamily: 'monospace', color: j ? 'info.main' : 'text.secondary', fontWeight: j ? 600 : 400 }}>{execTimeLabel}</TableCell>
+                          <TableCell align="right">{j && isAdmin ? <Button size="small" color="error" disabled={cancellingJobId === j.id} onClick={() => handleCancelInstanceJob(j.id)} sx={{ fontSize: 11, py: 0 }}>Abort</Button> : '-'}</TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Paper>
+            <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 2.5, flexWrap: 'wrap', gap: 1.5 }}>
+              <Box>
+                <Typography variant="subtitle1" fontWeight={700}>Project Background Daemons Maintenance</Typography>
+                <Typography variant="caption" color="text.secondary">Configure heartbeat interval, toggle On/Off, and inspect execution logs for Scheduler and Event Watcher daemons per project</Typography>
+              </Box>
+              <Stack direction="row" spacing={1} alignItems="center">
+                <Select size="small" value={daemonProjectId} onChange={e => setDaemonProjectId(e.target.value)} sx={{ minWidth: 220 }}>
+                  {projects.map(p => (<MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>))}
+                </Select>
+                <Tooltip title="Refresh status & logs"><IconButton size="small" onClick={() => loadProjectDaemons(daemonProjectId)}><Refresh fontSize="small" /></IconButton></Tooltip>
+              </Stack>
+            </Box>
+            {daemonLoading ? (<Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}><CircularProgress size={24} /></Box>) : (
+              <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 2.5 }}>
+                {[
+                  { key: 'scheduler' as const, title: 'Scheduler Daemon', sub: 'Checks flw_scheduled_tasks and launches due cron / scheduled workflows', enabled: schedEnabled, setEnabled: setSchedEnabled, interval: schedInterval, setInterval: setSchedInterval, lastTick: schedLastTick, logs: daemonLogs.scheduler || [] },
+                  { key: 'events' as const, title: 'Event Watcher Daemon', sub: 'Polls flw_event_triggers (local folders & DB tables) and triggers workflows on new events', enabled: evEnabled, setEnabled: setEvEnabled, interval: evInterval, setInterval: setEvInterval, lastTick: evLastTick, logs: daemonLogs.events || [] },
+                ].map(d => (
+                  <Paper key={d.key} variant="outlined" sx={{ p: 2.25, borderRadius: 2, display: 'flex', flexDirection: 'column', gap: 1.75 }}>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 1 }}>
+                      <Box>
+                        <Stack direction="row" spacing={1} alignItems="center">
+                          <Typography variant="subtitle1" fontWeight={700}>{d.title}</Typography>
+                          <Chip label={d.enabled ? 'RUNNING' : 'STOPPED'} size="small" color={d.enabled ? 'success' : 'default'} />
+                        </Stack>
+                        <Typography variant="caption" color="text.secondary">{d.sub}</Typography>
+                      </Box>
+                      <Switch checked={d.enabled} disabled={!isAdmin} onChange={e => { const next = e.target.checked; d.setEnabled(next); handleSaveDaemon(d.key, next, d.interval); }} />
+                    </Box>
+                    <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                      <TextField label="Heartbeat Interval (sec)" type="number" size="small" disabled={!isAdmin} value={d.interval} onChange={e => d.setInterval(Math.max(1, Number(e.target.value) || 5))} sx={{ width: 170 }} />
+                      {isAdmin && (
+                        <>
+                          <Button size="small" variant="contained" startIcon={<Save />} onClick={() => handleSaveDaemon(d.key, d.enabled, d.interval)} sx={{ bgcolor: '#6366f1' }}>Save</Button>
+                          <Button size="small" variant="outlined" startIcon={<PlayArrow />} disabled={runningDaemon === d.key} onClick={() => handleRunDaemonNow(d.key)}>{runningDaemon === d.key ? 'Running...' : 'Run Tick'}</Button>
+                        </>
+                      )}
+                    </Stack>
+                    <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <Typography variant="caption" color="text.secondary">Last heartbeat: <strong>{d.lastTick ? new Date(d.lastTick).toLocaleString() : 'Never'}</strong></Typography>
+                      {isAdmin && d.logs.length > 0 && (<Button size="small" color="inherit" onClick={() => handleClearDaemonLogs(d.key)} sx={{ fontSize: 11, textTransform: 'none' }}>Clear Logs</Button>)}
+                    </Box>
+                    <TableContainer sx={{ maxHeight: 240, border: '1px solid', borderColor: 'divider', borderRadius: 1.5 }}>
+                      <Table size="small" stickyHeader>
+                        <TableHead><TableRow><TableCell>Time</TableCell><TableCell>Status</TableCell><TableCell>Triggered</TableCell><TableCell>Details</TableCell></TableRow></TableHead>
+                        <TableBody>
+                          {d.logs.length === 0 ? (
+                            <TableRow><TableCell colSpan={4} align="center" sx={{ color: 'text.secondary', py: 2 }}>No execution logs recorded yet</TableCell></TableRow>
+                          ) : d.logs.map((lg: any) => (
+                            <TableRow key={lg.id}>
+                              <TableCell sx={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>{lg.executed_at ? new Date(lg.executed_at).toLocaleTimeString() : '-'}</TableCell>
+                              <TableCell><Chip label={lg.status} size="small" color={lg.status === 'failed' ? 'error' : 'success'} sx={{ height: 20, fontSize: 10.5 }} /></TableCell>
+                              <TableCell sx={{ fontSize: 11.5 }}>{lg.items_triggered}/{lg.items_checked}</TableCell>
+                              <TableCell sx={{ fontSize: 11.5 }}>{lg.details} ({lg.duration_ms}ms)</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                  </Paper>
+                ))}
+              </Box>
+            )}
+          </Box>
+        )}
+        </DialogContent>
+        <DialogActions sx={{ px: 3, pb: 2 }}>
+          <Button onClick={() => setInspectSrv(null)}>Close</Button>
+          {inspectTab === 'config' && (
+            <Button variant="contained" startIcon={<Save />} onClick={handleSaveServerEdit} sx={{ bgcolor: '#6366f1' }}>Save Configuration</Button>
+          )}
+        </DialogActions>
+      </Dialog>
+
+      <FolderPickerDialog
+        open={Boolean(logFolderPickerOpen)}
+        onClose={() => setLogFolderPickerOpen(null)}
+        initialPath=""
+        onSelect={(folderPath) => {
+          const fname = `worker_${(logFolderPickerOpen === 'edit' ? editSrvForm.name : srvName) || 'instance'}.log`.replace(/[^a-zA-Z0-9_.-]/g, '_');
+          const sep = folderPath.includes('\\') ? '\\' : '/';
+          const full = `${folderPath.replace(/[\\/]+$/, '')}${sep}${fname}`;
+          if (logFolderPickerOpen === 'edit') {
+            setEditSrvForm((prev: any) => ({ ...prev, log_file_path: full }));
+          } else {
+            setSrvLogPath(full);
+          }
+          setLogFolderPickerOpen(null);
+        }}
+      />
     </Box>
   );
 }
-

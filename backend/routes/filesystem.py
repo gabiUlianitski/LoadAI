@@ -1,4 +1,5 @@
 ﻿import json
+import re
 import sys
 from pathlib import Path as _Path
 _BACKEND_DIR = str(_Path(__file__).resolve().parents[1])
@@ -181,11 +182,12 @@ async def create_folder(
     return {"name": new_dir.name, "path": out_path}
 
 
-@router.get("/connector-preview/{connector_id}")
+@router.api_route("/connector-preview/{connector_id}", methods=["GET", "POST"])
 async def preview_connector_schema(
     connector_id: str,
     limit: int = Query(default=5, ge=1, le=20),
     file_name: Optional[str] = Query(default=None),
+    payload: dict | None = Body(default=None),
     ctx: ProjectContext = Depends(require_permission("files:read")),
 ):
     import csv
@@ -198,7 +200,7 @@ async def preview_connector_schema(
 
     cfg = connector.get("config") or {}
     base_root = Path(__file__).resolve().parents[2]
-    supported_exts = {".csv", ".json", ".jsonl", ".pdf"}
+    supported_exts = {".csv", ".tsv", ".json", ".jsonl", ".json5", ".ndjson", ".pdf", ".txt", ".md", ".log"}
 
     folder_str = (
         cfg.get("folder_path")
@@ -208,8 +210,14 @@ async def preview_connector_schema(
         or cfg.get("folder")
         or ""
     )
+    req_payload = payload or {}
+    if isinstance(req_payload.get("limit"), int) and 1 <= req_payload["limit"] <= 100:
+        limit = req_payload["limit"]
+    offset = max(0, int(req_payload.get("offset") or 0))
+    req_file = str(req_payload.get("file_name") or file_name or "").strip()
     pattern_str = (
-        cfg.get("file_pattern")
+        req_file
+        or cfg.get("file_pattern")
         or cfg.get("pattern")
         or cfg.get("glob")
         or cfg.get("filename")
@@ -279,47 +287,63 @@ async def preview_connector_schema(
 
     suffix = file_path.suffix.lower()
     rows = []
-    if suffix == ".jsonl":
-        with open(file_path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    rows.append(json.loads(line))
-                if len(rows) >= limit:
-                    break
-    elif suffix == ".json":
-        raw_txt = file_path.read_text(encoding="utf-8").strip()
-        try:
-            payload = json.loads(raw_txt)
-            if isinstance(payload, dict):
-                payload = payload.get("data") or payload.get("rows") or payload.get("items") or []
-            rows = list(payload)[:limit]
-        except json.JSONDecodeError:
-            for line in raw_txt.splitlines():
-                line = line.strip()
-                if line:
-                    rows.append(json.loads(line))
-                if len(rows) >= limit:
-                    break
-    elif suffix == ".csv":
-        with open(file_path, "r", encoding="utf-8-sig", newline="") as f:
-            for row in csv.DictReader(f):
-                rows.append(dict(row))
-                if len(rows) >= limit:
-                    break
+    csv_stats = None
+    if suffix in (".json", ".jsonl", ".json5", ".ndjson"):
+        from workflow_components.vector.data_io import _load_structured_file_records
+        eng = "ijson" if file_path.stat().st_size > 2 * 1024 * 1024 else "auto"
+        rows = _load_structured_file_records(file_path, max_rec=limit, json_parser=eng)
+    elif suffix in (".csv", ".tsv"):
+        from engine.csv_reader import load_csv_file_records
+        body = payload or {}
+        if body.get("file_name"):
+            file_name = str(body["file_name"]).strip()
+        if body.get("limit"):
+            limit = max(1, min(100, int(body["limit"])))
+        ov = body.get("csv_options") if isinstance(body.get("csv_options"), dict) else {}
+        use_ov = bool(ov.get("override_connector"))
+        merged_csv = {
+            "delimiter": ov.get("delimiter") if use_ov and ov.get("delimiter") is not None else ("	" if suffix == ".tsv" else cfg.get("delimiter", ",")),
+            "has_header": ov.get("has_header") if use_ov and ov.get("has_header") is not None else cfg.get("has_header", True),
+            "custom_headers": ov.get("custom_headers") if use_ov else cfg.get("custom_headers"),
+            "quotechar": ov.get("quotechar") if use_ov else cfg.get("quotechar", '"'),
+            "escapechar": ov.get("escapechar") if use_ov else cfg.get("escapechar"),
+            "skip_rows": ov.get("skip_rows") if use_ov else cfg.get("skip_rows", 0),
+            "skip_empty_lines": ov.get("skip_empty_lines") if use_ov else cfg.get("skip_empty_lines", True),
+            "trim_whitespace": ov.get("trim_whitespace") if use_ov else cfg.get("trim_whitespace", False),
+            "comment_char": ov.get("comment_char") if use_ov else cfg.get("comment_char", ""),
+            "bad_line_mode": ov.get("bad_line_mode") if use_ov else cfg.get("bad_line_mode", "lenient"),
+            "decimal_separator": ov.get("decimal_separator") if use_ov else cfg.get("decimal_separator", "."),
+            "null_tokens": ov.get("null_tokens") if use_ov else cfg.get("null_tokens"),
+        }
+        eff_enc = str((ov.get("encoding") if use_ov and ov.get("encoding") else cfg.get("encoding")) or "utf-8-sig")
+        rows, csv_stats = load_csv_file_records(file_path, encoding=eff_enc, max_rec=limit, csv_opts=merged_csv, collect_stats=True)
     elif suffix == ".pdf":
-        from pypdf import PdfReader
-        reader = PdfReader(str(file_path))
-        for pno, page in enumerate(reader.pages, 1):
-            txt = " ".join((page.extract_text() or "").split())
-            for s in range(0, len(txt), 450):
-                ch = txt[s:s + 520].strip()
-                if len(ch) > 25:
-                    rows.append({"text": ch, "page": pno})
-                if len(rows) >= limit:
-                    break
-            if len(rows) >= limit:
-                break
+        from workflow_components.vector.data_io import _extract_pdf_records
+        popts = req_payload.get("pdf_options") if isinstance(req_payload.get("pdf_options"), dict) else {}
+        import asyncio
+        all_pdf_rows = await asyncio.to_thread(
+            _extract_pdf_records,
+            file_path,
+            pdf_mode=str(popts.get("pdf_mode") or cfg.get("pdf_mode") or "per_page"),
+            page_range=str(popts.get("page_range") or "all"),
+            skip_empty_pages=bool(popts.get("skip_empty_pages", True)),
+            include_metadata=bool(popts.get("include_metadata", True)),
+            strip_headers_footers=bool(popts.get("strip_headers_footers", True)),
+            extract_sections=bool(popts.get("extract_sections", True)),
+            skip_toc_pages=bool(popts.get("skip_toc_pages", False)),
+            max_rec=offset + limit + 1,
+        )
+        has_more_pdf = len(all_pdf_rows) > (offset + limit)
+        rows = all_pdf_rows[offset:offset + limit]
+    elif suffix in (".txt", ".md", ".log"):
+        from workflow_components.vector.data_io import _read_text_with_fallback
+        from engine.text_reader import extract_text_records
+        topts = req_payload.get("text_options") if isinstance(req_payload.get("text_options"), dict) else {}
+        eff_enc = str(topts.get("encoding") or cfg.get("encoding") or "utf-8-sig")
+        txt_content = _read_text_with_fallback(file_path, eff_enc)
+        all_txt_rows = extract_text_records(txt_content, source_name=file_path.name, opts={**cfg, **topts}, max_rec=offset + limit + 1)
+        has_more_pdf = len(all_txt_rows) > (offset + limit)
+        rows = all_txt_rows[offset:offset + limit]
     else:
         raise HTTPException(status_code=400, detail=f"Unsupported file format: {suffix}")
 
@@ -337,6 +361,9 @@ async def preview_connector_schema(
 
     return {
         "connector_name": connector.get("name"),
+        "sample_rows": rows[:limit],
+        "has_more": locals().get("has_more_pdf", False),
+        "csv_stats": csv_stats,
         "folder_path": str(search_folder) if search_folder else str(file_path.parent),
         "matched_files": [f.name for f in matched_files],
         "file_name": file_path.name,
@@ -377,6 +404,8 @@ async def inspect_json_structure(
     json_parser: str = "auto",
     root_path: str = "",
     limit: int = 10,
+    preview_mode: str = "sample",
+    sample_rows: int = 50,
     payload: dict | None = Body(default=None),
     ctx: ProjectContext = Depends(require_permission("files:read")),
 ):
@@ -391,6 +420,10 @@ async def inspect_json_structure(
         json_parser = str(body["json_parser"]).strip()
     if "root_path" in body and body["root_path"] is not None:
         root_path = str(body["root_path"])
+    if body.get("preview_mode"):
+        preview_mode = str(body["preview_mode"]).strip().lower()
+    if body.get("sample_rows"):
+        sample_rows = max(5, min(5000, int(body["sample_rows"])))
 
     available_files: list[str] = []
     conn = await load_connector(connector_id, org_id=ctx.org_id, project_id=ctx.project_id)
@@ -410,43 +443,75 @@ async def inspect_json_structure(
         all_json = sorted(f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in (".json", ".jsonl", ".json5", ".ndjson"))
         available_files = [f.name for f in all_json]
         if not pasted_text:
+            if not file_name:
+                raise HTTPException(status_code=400, detail="Enter a File Name, Glob Mask (e.g. *.json), or Regex (re:...) first.")
             if file_name and not any(ch in file_name for ch in "*?[]") and not file_name.startswith("re:"):
                 cand = folder / file_name
                 if cand.is_file():
                     target = cand
             if target is None:
-                glob_pat = file_name if (file_name and any(ch in file_name for ch in "*?[]")) else "*"
-                matches = sorted(f for f in folder.glob(glob_pat) if f.is_file() and f.suffix.lower() in (".json", ".jsonl", ".json5", ".ndjson"))
+                if file_name.startswith("re:"):
+                    rx = re.compile(file_name[3:], re.IGNORECASE)
+                    matches = [f for f in all_json if rx.search(f.name)]
+                else:
+                    glob_pat = file_name if (file_name and any(ch in file_name for ch in "*?[]")) else "*"
+                    matches = sorted(f for f in folder.glob(glob_pat) if f.is_file() and f.suffix.lower() in (".json", ".jsonl", ".json5", ".ndjson"))
                 if matches:
                     target = matches[0]
+                    available_files = [f.name for f in matches]
 
+    sampled_preview = False
+    file_size_bytes = 0
     if pasted_text:
         raw_txt = pasted_text
         resolved_name = "Pasted Sample JSON"
+        file_size_bytes = len(pasted_text.encode("utf-8"))
     else:
         if target is None or not target.is_file():
             raise HTTPException(status_code=404, detail="No matching JSON sample file found in connector folder")
         enc = str(cc.get("encoding") or "utf-8-sig")
-        raw_txt = target.read_text(encoding=enc).strip()
         resolved_name = target.name
+        file_size_bytes = target.stat().st_size
+        if preview_mode != "full" and file_size_bytes > 512 * 1024:
+            sampled_preview = True
+            streamed_items = []
+            try:
+                from workflow_components.vector.data_io import _stream_json_file_with_ijson
+                streamed_items = _stream_json_file_with_ijson(target, root_path=root_path, max_rec=sample_rows)
+            except Exception:
+                streamed_items = []
+            if streamed_items:
+                raw_txt = json.dumps(streamed_items, default=str)
+            else:
+                with target.open("r", encoding=enc, errors="replace") as ft:
+                    raw_txt = ft.read(512 * 1024)
+        else:
+            raw_txt = target.read_text(encoding=enc).strip()
 
     cleaned = _strip_json_comments_and_trailing_commas(raw_txt)
     raw_sample: Any = None
     try:
         raw_sample = json.loads(cleaned)
     except Exception:
-        dec = json.JSONDecoder()
-        idx_pos, n, objs = 0, len(cleaned), []
-        while idx_pos < n:
-            while idx_pos < n and cleaned[idx_pos] in " \t\r\n,":
-                idx_pos += 1
-            if idx_pos >= n:
-                break
-            obj, idx_pos = dec.raw_decode(cleaned, idx_pos)
-            objs.append(obj)
-            if len(objs) >= 5:
-                break
-        raw_sample = objs if len(objs) != 1 else objs[0]
+        try:
+            import pyjson5  # type: ignore
+            raw_sample = pyjson5.loads(raw_txt)
+        except Exception:
+            try:
+                dec = json.JSONDecoder()
+                idx_pos, n, objs = 0, len(cleaned), []
+                while idx_pos < n:
+                    while idx_pos < n and cleaned[idx_pos] in " \t\r\n,":
+                        idx_pos += 1
+                    if idx_pos >= n:
+                        break
+                    obj, idx_pos = dec.raw_decode(cleaned, idx_pos)
+                    objs.append(obj)
+                    if len(objs) >= 5:
+                        break
+                raw_sample = objs if len(objs) != 1 else objs[0]
+            except Exception as e2:
+                raise HTTPException(status_code=400, detail=f"Invalid JSON / JSON5 sample: {e2}")
 
     candidates = _discover_json_candidates(raw_sample)
     try:
@@ -459,7 +524,66 @@ async def inspect_json_structure(
         "raw_sample": raw_sample,
         "candidates": candidates,
         "records": records,
+        "sampled": sampled_preview,
+        "file_size_mb": round(file_size_bytes / (1024 * 1024), 2),
     }
 
 
 
+
+
+@router.get("/connector-files/{connector_id}")
+async def list_connector_directory_files(
+    connector_id: str,
+    ctx: ProjectContext = Depends(require_permission("files:read")),
+):
+    from engine.connectors import load_connector
+    conn = await load_connector(connector_id, org_id=ctx.org_id, project_id=ctx.project_id)
+    if not conn:
+        raise HTTPException(status_code=404, detail="Connector not found")
+    cc = conn.get("config") or {}
+    folder_str = str(cc.get("directory") or cc.get("folder_path") or cc.get("base_path") or cc.get("dir") or "").strip()
+    direct_str = str(cc.get("file_path") or cc.get("path") or "").strip()
+    target_dir = None
+    if folder_str and Path(folder_str).is_dir():
+        target_dir = Path(folder_str)
+    elif direct_str:
+        p_direct = Path(direct_str)
+        if p_direct.is_dir():
+            target_dir = p_direct
+        elif p_direct.parent.is_dir():
+            target_dir = p_direct.parent
+    if not target_dir or not target_dir.is_dir():
+        return {"files": []}
+    files = sorted(f.name for f in target_dir.iterdir() if f.is_file() and not f.name.startswith("."))
+    return {"files": files}
+
+
+@router.get("/locate-sample")
+async def locate_sample_directory(
+    file_name: str,
+    file_size: int = -1,
+    ctx: ProjectContext = Depends(require_permission("files:read")),
+):
+    target_name = Path(file_name).name
+    if not target_name:
+        return {"directory": ""}
+    roots: list[Path] = []
+    for base in [Path.cwd(), Path.cwd().parent, Path(r"C:\python\LoadAI")]:
+        for sub in ("Samples", "samples", "data", "uploads"):
+            cand = (base / sub).resolve()
+            if cand.is_dir() and cand not in roots:
+                roots.append(cand)
+    matches: list[Path] = []
+    for r in roots:
+        try:
+            for p in r.rglob(target_name):
+                if p.is_file() and (file_size < 0 or p.stat().st_size == file_size):
+                    matches.append(p.parent)
+                    if len(matches) >= 5:
+                        break
+        except Exception:
+            continue
+        if matches:
+            break
+    return {"directory": str(matches[0]) if matches else "", "candidates": [str(m) for m in matches]}

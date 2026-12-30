@@ -20,6 +20,9 @@ export interface TabRunState {
   runningNodeIds: string[];
   chatMessages: RunnerChatMessage[];
   cancelRequested: boolean;
+  executionLogId?: number | null;
+  activeProjId?: string;
+  abortController?: AbortController | null;
 }
 
 type Listener = () => void;
@@ -56,9 +59,17 @@ export function stopWorkflowRun(tabKey: string) {
   st.cancelRequested = true;
   st.isRunning = false;
   st.runningNodeIds = [];
+  try { st.abortController?.abort(); } catch {}
+  if (st.executionLogId) {
+    fetch(`${API_BASE_URL}/state-flows/executions/${st.executionLogId}/kill`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { ...(st.activeProjId ? { 'X-Project-Id': st.activeProjId } : {}) },
+    }).catch(() => {});
+  }
   st.chatMessages = [
     ...st.chatMessages,
-    { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, sender: 'system', text: 'Run stopped.', timestamp: new Date() },
+    { id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, sender: 'system', text: 'Run stopped (Killed).', timestamp: new Date() },
   ];
   emit();
 }
@@ -84,8 +95,63 @@ function buildExecHeaders(): Record<string, string> {
 const EXTRA_EXEC_TYPES = new Set([
   'api-request', 'slack', 'slack-source', 'slack-target', 'airtable', 'airtable-source',
   'airtable-target', 'google-sheets', 'google-sheets-source', 'google-sheets-target',
-  'gmail', 'gmail-source', 'pipedream', 'mcp-source',
+  'gmail', 'gmail-source', 'pipedream', 'mcp-source', 'merge',
 ]);
+
+/** Rows carried by a step output, or null when it has no row list. */
+function outputRecords(out: any): any[] | null {
+  if (Array.isArray(out)) return out;
+  for (const key of ['records', 'items', 'data']) {
+    if (Array.isArray(out?.[key])) return out[key];
+  }
+  return null;
+}
+
+/**
+ * Inputs of a step: the rows of all connected steps, in connection order.
+ * Keep in line with _combine_outputs / _merge_sources in backend/services/flow_executor.py.
+ */
+function buildNodeInputs(node: any, edges: any[], outputs: Record<string, any>, fallback: Record<string, any> | null): Record<string, any> {
+  const srcIds: string[] = Array.from(new Set<string>(edges.filter((e) => e.target === node.id).map((e) => e.source)))
+    .filter((id) => outputs[id] !== undefined);
+  if (srcIds.length === 0) return fallback || {};
+
+  if (node.type === 'merge') {
+    const chosen = new Map<number, string>();
+    for (const [key, val] of Object.entries(node.config || {})) {
+      const num = /^source(\d+)$/.exec(key);
+      const ref = /^\{\{([^.}]+)\.output\}\}$/.exec(String(val ?? '').trim());
+      if (num && ref && outputs[ref[1]] !== undefined) chosen.set(Number(num[1]), ref[1]);
+    }
+    for (const id of srcIds) {
+      if (Array.from(chosen.values()).includes(id)) continue;
+      let free = 1;
+      while (chosen.has(free)) free += 1;
+      chosen.set(free, id);
+    }
+    const sources: Record<string, any> = { records: srcIds.flatMap((id) => outputRecords(outputs[id]) || []) };
+    chosen.forEach((id, num) => { sources[`source${num}`] = outputRecords(outputs[id]) ?? outputs[id]; });
+    return sources;
+  }
+
+  if (srcIds.length === 1) {
+    const out = outputs[srcIds[0]];
+    return Array.isArray(out) ? { records: out, items: out } : (out || {});
+  }
+  const merged: Record<string, any> = {};
+  const rowLists: any[][] = [];
+  for (const id of srcIds) {
+    const out = outputs[id];
+    if (out && !Array.isArray(out)) Object.assign(merged, out);
+    const rows = outputRecords(out);
+    if (rows) rowLists.push(rows);
+  }
+  if (rowLists.length > 0) {
+    merged.records = rowLists.flat();
+    merged.items = merged.records;
+  }
+  return merged;
+}
 
 export async function startBackgroundWorkflowRun(params: {
   tabKey: string;
@@ -95,6 +161,7 @@ export async function startBackgroundWorkflowRun(params: {
   edges: any[];
   flowVariables: any[];
   wfProperties: any;
+  targetWorker?: string;
   onUpdateVariables?: (updater: (prev: any[]) => any[]) => void;
 }) {
   const { tabKey, flowId, flowName, nodes, edges, wfProperties, onUpdateVariables } = params;
@@ -128,6 +195,66 @@ export async function startBackgroundWorkflowRun(params: {
     st.isRunning = false; emit(); return;
   }
 
+  if (flowId) {
+    const activeProjId = (() => { try { return localStorage.getItem('loadai_active_project_id') || ''; } catch { return ''; } })();
+    const hdrs: Record<string, string> = { 'Content-Type': 'application/json', ...(activeProjId ? { 'X-Project-Id': activeProjId } : {}) };
+    st.activeProjId = activeProjId;
+    try {
+      const enqRes = await fetch(`${API_BASE_URL}/state-flows/${flowId}/enqueue`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: hdrs,
+        body: JSON.stringify({
+          target_worker: params.targetWorker || 'auto',
+          input_payload: { _flow_variables: Object.fromEntries(varsCopy.map((v) => [v.name, v.currentValue !== '' ? v.currentValue : v.defaultValue])) },
+        }),
+      });
+      if (!enqRes.ok) throw new Error(await enqRes.text());
+      const enq = await enqRes.json();
+      pushMsg('system', `Queued on server (Job #${enq.queue_id} | target: ${enq.target_worker || 'auto'})...`);
+
+      const seenLogs = new Set<string>();
+      const startTs = Date.now();
+      while (!st.cancelRequested && Date.now() - startTs < 3600000) {
+        await new Promise((r) => setTimeout(r, 1200));
+        if (st.cancelRequested) break;
+        const listRes = await fetch(`${API_BASE_URL}/state-flows/executions?flow_id=${flowId}&limit=5`, { credentials: 'include', headers: hdrs });
+        if (!listRes.ok) continue;
+        const listData = await listRes.json();
+        const latest = (listData.executions || [])[0];
+        if (!latest || (latest.created_at && new Date(latest.created_at).getTime() < startTs - 5000)) continue;
+        st.executionLogId = latest.id;
+        const detRes = await fetch(`${API_BASE_URL}/state-flows/executions/${latest.id}`, { credentials: 'include', headers: hdrs });
+        if (detRes.ok) {
+          const det = await detRes.json();
+          const steps: any[] = Array.isArray(det.payload?.steps) ? det.payload.steps : [];
+          st.runningNodeIds = steps.filter((s) => s.status === 'running').map((s) => s.node_id);
+          for (const s of steps) {
+            const line = Array.isArray(s.logs) && s.logs.length ? s.logs[s.logs.length - 1] : '';
+            const key = `${s.node_id}:${s.status}:${line}`;
+            if (line && !seenLogs.has(key)) {
+              seenLogs.add(key);
+              pushMsg('bot', line);
+            }
+          }
+          emit();
+        }
+        const curSt = String(latest.status || '').toLowerCase();
+        if (['completed', 'success', 'failed', 'error', 'killed'].includes(curSt)) {
+          st.isRunning = false;
+          st.runningNodeIds = [];
+          pushMsg('system', curSt === 'killed' ? `Run #${latest.id} killed.` : curSt === 'failed' || curSt === 'error' ? `Run #${latest.id} failed: ${latest.error || 'Error'}` : `Workflow completed on server (Run #${latest.id}, ${latest.duration_ms ?? 0}ms).`);
+          emit();
+          return;
+        }
+      }
+      st.isRunning = false; st.runningNodeIds = []; emit(); return;
+    } catch (err: any) {
+      pushMsg('system', `Server enqueue error: ${err?.message || String(err)}`);
+      st.isRunning = false; st.runningNodeIds = []; emit(); return;
+    }
+  }
+
   const tStart = Date.now();
   const trace: any[] = [];
   let executionLogId: number | null = null;
@@ -147,10 +274,30 @@ export async function startBackgroundWorkflowRun(params: {
       });
       if (initRes.ok) {
         const initData = await initRes.json();
-        if (typeof initData?.id === 'number') executionLogId = initData.id;
+        if (typeof initData?.id === 'number') { executionLogId = initData.id; st.executionLogId = executionLogId; st.activeProjId = activeProjId; }
       }
     } catch {}
   }
+
+  const syncLiveTrace = async (liveSteps: any[]) => {
+    if (!shouldLogDb || !executionLogId) return;
+    try {
+      await fetch(`${API_BASE_URL}/state-flows/${flowId}/logs/${executionLogId}`, {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', ...(activeProjId ? { 'X-Project-Id': activeProjId } : {}) },
+        body: JSON.stringify({
+          status: 'running',
+          payload: {
+            trigger_source: 'manual',
+            total_duration_ms: Date.now() - tStart,
+            steps_executed: liveSteps.length,
+            steps: liveSteps,
+          },
+        }),
+      });
+    } catch {}
+  };
   const nodeOutputs: Record<string, any> = {};
   let lastOutput: Record<string, any> | null = null;
 
@@ -165,52 +312,86 @@ export async function startBackgroundWorkflowRun(params: {
   visit(manualTrigger.id);
   order.reverse();
 
-  const runNode = async (nodeId: string) => {
+  const runNode = async (nodeId: string, overrideConfig?: Record<string, any>, fileBanner?: string) => {
     if (st.cancelRequested) return;
     const node = nodes.find((n) => n.id === nodeId);
     if (!node) return;
     st.runningNodeIds = Array.from(new Set([...st.runningNodeIds, nodeId]));
     emit();
 
-    const compName = node.config?.node_name?.trim() || node.config?.template_name || node.type;
+    const effConfig = overrideConfig ? { ...(node.config || {}), ...overrideConfig } : (node.config || {});
+    const baseName = effConfig?.node_name?.trim() || effConfig?.template_name || node.type;
+    const compName = fileBanner ? `${baseName} ${fileBanner}` : baseName;
     pushMsg('bot', `Running: ${compName}`);
     const t0 = Date.now();
+    const inputsPayload = buildNodeInputs(node, edges, nodeOutputs, lastOutput);
+    const inCount = Array.isArray(inputsPayload?.records) ? inputsPayload.records.length : (Array.isArray(inputsPayload?.items) ? inputsPayload.items.length : 0);
+    let outCount: number | null = null;
+    let stepLogs: string[] = [`Running: ${compName}${inCount > 0 ? ` (${inCount.toLocaleString()} input records)` : ''}`];
+    let stepErr = '';
+
+    const runningStep = {
+      node_id: node.id,
+      node_type: node.type,
+      name: compName,
+      status: 'running',
+      records_in: inCount,
+      logs: stepLogs,
+    };
+    await syncLiveTrace([...trace, runningStep]);
 
     if (VECTOR_NODE_TYPES.has(node.type) || EXTRA_EXEC_TYPES.has(node.type)) {
-      const inSrcs = edges.filter((e) => e.target === node.id).map((e) => e.source).filter((sid) => nodeOutputs[sid] !== undefined);
-      const inputsPayload = inSrcs.length === 1
-        ? (Array.isArray(nodeOutputs[inSrcs[0]]) ? { records: nodeOutputs[inSrcs[0]], items: nodeOutputs[inSrcs[0]] } : (nodeOutputs[inSrcs[0]] || {}))
-        : (lastOutput || {});
       try {
+        const ac = new AbortController(); st.abortController = ac;
         const res = await fetch(`${API_BASE_URL}/workflow-components/${node.type}/execute`, {
+          signal: ac.signal,
           method: 'POST',
           headers: buildExecHeaders(),
           body: JSON.stringify({
             component_type: node.type,
             inputs: { ...inputsPayload, _flow_variables: Object.fromEntries(varsCopy.map((v) => [v.name, v.currentValue !== '' ? v.currentValue : v.defaultValue])) },
-            config: node.config || {},
+            config: { ...effConfig, _execution_log_id: executionLogId, _step_index: trace.length },
           }),
         });
         const data = await res.json();
         if (!res.ok || !data.success) {
-          pushMsg('system', `Error in ${compName}: ${data.error || res.statusText}`);
+          stepErr = data.error || res.statusText || 'Execution failed';
+          stepLogs = Array.isArray(data.logs) && data.logs.length > 0 ? data.logs : [stepErr];
+          pushMsg('system', `Error in ${compName}: ${stepErr}`);
           st.cancelRequested = true;
         } else {
           lastOutput = Array.isArray(data.data) ? { records: data.data, items: data.data } : (data.data || {});
           nodeOutputs[node.id] = data.data || {};
-          const logs = Array.isArray(data.logs) ? data.logs.join('\n') : '';
+          const outRecs = Array.isArray(data.data) ? data.data : (Array.isArray(data.data?.records) ? data.data.records : []);
+          outCount = typeof data.data?.rows_written === 'number' ? data.data.rows_written : outRecs.length;
+          stepLogs = (Array.isArray(data.logs) ? data.logs : []).map((lg: string) => (fileBanner ? `${fileBanner} ${lg}` : lg));
+          const logs = stepLogs.join('\n');
           pushMsg('bot', `Completed: ${compName}${logs ? '\n' + logs : ''}`);
         }
       } catch (err: any) {
-        pushMsg('system', `Error in ${compName}: ${err?.message || String(err)}`);
+        stepErr = err?.message || String(err);
+        stepLogs = [stepErr];
+        pushMsg('system', `Error in ${compName}: ${stepErr}`);
         st.cancelRequested = true;
       }
     } else {
       await new Promise((r) => setTimeout(r, 200));
+      stepLogs = [`Triggered ${compName}`];
     }
 
     const elapsed = Date.now() - t0;
-    trace.push({ node_id: node.id, node_type: node.type, name: compName, status: st.cancelRequested ? 'error' : 'completed', duration_ms: elapsed });
+    trace.push({
+      node_id: node.id,
+      node_type: node.type,
+      name: compName,
+      status: st.cancelRequested ? 'error' : 'completed',
+      records_in: inCount,
+      ...(outCount !== null ? { records_out: outCount } : {}),
+      logs: stepLogs,
+      ...(stepErr ? { error: stepErr } : {}),
+      duration_ms: elapsed,
+    });
+    await syncLiveTrace(trace);
     if (elapsed < 400 && !st.cancelRequested) await new Promise((r) => setTimeout(r, 400 - elapsed));
     st.runningNodeIds = st.runningNodeIds.filter((id) => id !== nodeId);
     emit();
@@ -221,6 +402,52 @@ export async function startBackgroundWorkflowRun(params: {
     if (st.cancelRequested) break;
     const nid = order[i];
     if (consumedByLoop.has(nid)) continue;
+    const curNode = nodes.find((n) => n.id === nid);
+    if (curNode && (curNode.type === 'file-source' || curNode.type === 'storage-source') && curNode.config?.multi_file_mode === 'one_by_one') {
+      const cId = String(curNode.config?.connector_id || curNode.config?.connectorId || '').trim();
+      const pat = String(curNode.config?.source_file || curNode.config?.filename || curNode.config?.file_name || '').trim();
+      if (cId && pat) {
+        try {
+          const fRes = await fetch(`${API_BASE_URL}/filesystem/connector-files/${encodeURIComponent(cId)}`, { headers: buildExecHeaders(), credentials: 'include' });
+          const fData = fRes.ok ? await fRes.json() : null;
+          const rawList: string[] = Array.isArray(fData?.files) ? fData.files : [];
+          let matchedFiles = rawList;
+          if (/^re:/i.test(pat)) {
+            const rx = new RegExp(pat.slice(3), 'i');
+            matchedFiles = rawList.filter((fn) => rx.test(fn));
+          } else if (/[*?[\]]/.test(pat)) {
+            const globRx = new RegExp('^' + pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i');
+            matchedFiles = rawList.filter((fn) => globRx.test(fn));
+          } else {
+            matchedFiles = rawList.filter((fn) => fn.toLowerCase() === pat.toLowerCase());
+          }
+          if (matchedFiles.length > 0) {
+            const reach = new Set<string>();
+            const bfs = edges.filter((e) => e.source === nid).map((e) => e.target);
+            while (bfs.length > 0) {
+              const dId = bfs.shift()!;
+              if (!reach.has(dId)) {
+                reach.add(dId);
+                edges.filter((e) => e.source === dId).forEach((e) => bfs.push(e.target));
+              }
+            }
+            const downIds = order.filter((id) => reach.has(id));
+            downIds.forEach((id) => consumedByLoop.add(id));
+            for (let fIdx = 0; fIdx < matchedFiles.length; fIdx++) {
+              if (st.cancelRequested) break;
+              const fname = matchedFiles[fIdx];
+              const banner = `[File ${fIdx + 1}/${matchedFiles.length}: ${fname}]`;
+              await runNode(nid, { source_file: fname, multi_file_mode: 'merged' }, banner);
+              for (const dId of downIds) {
+                if (st.cancelRequested) break;
+                await runNode(dId, undefined, banner);
+              }
+            }
+            continue;
+          }
+        } catch {}
+      }
+    }
     const node = nodes.find((n) => n.id === nid);
     if (node?.type === 'loop') {
       const endIdx = order.findIndex((candId, idx) => {
@@ -240,15 +467,7 @@ export async function startBackgroundWorkflowRun(params: {
         const maxIter = Math.max(1, Number(cfg.max_iterations ?? 1000) || 1000);
         const loopLabel = cfg.node_name?.trim() || cfg.loop_name?.trim() || 'Loop Start';
 
-        const inSrcs = edges.filter((e) => e.target === nid).map((e) => e.source).filter((sid) => nodeOutputs[sid] !== undefined);
-        const srcData = inSrcs.length === 1 ? nodeOutputs[inSrcs[0]] : lastOutput;
-        const rawList = Array.isArray(srcData)
-          ? srcData
-          : Array.isArray(srcData?.records)
-            ? srcData.records
-            : Array.isArray(srcData?.items)
-              ? srcData.items
-              : [];
+        const rawList = outputRecords(buildNodeInputs(node, edges, nodeOutputs, lastOutput)) || [];
 
         let iterItems: any[] = [];
         if (isForEach) {
@@ -290,10 +509,7 @@ export async function startBackgroundWorkflowRun(params: {
             pushMsg('bot', `${labelPrefix} Running: ${bName}`);
             const bt0 = Date.now();
             if (VECTOR_NODE_TYPES.has(bNode.type) || EXTRA_EXEC_TYPES.has(bNode.type)) {
-              const bInSrcs = edges.filter((e) => e.target === bNode.id).map((e) => e.source).filter((sid) => localOutputs[sid] !== undefined);
-              const bInputsPayload = bInSrcs.length === 1
-                ? (Array.isArray(localOutputs[bInSrcs[0]]) ? { records: localOutputs[bInSrcs[0]], items: localOutputs[bInSrcs[0]] } : (localOutputs[bInSrcs[0]] || {}))
-                : localLast;
+              const bInputsPayload = buildNodeInputs(bNode, edges, localOutputs, localLast);
               try {
                 const res = await fetch(`${API_BASE_URL}/workflow-components/${bNode.type}/execute`, {
                   method: 'POST',
@@ -373,7 +589,7 @@ export async function startBackgroundWorkflowRun(params: {
     await runNode(nid);
   }
 
-  const finalStatus = st.cancelRequested ? 'failed' : 'completed';
+  const finalStatus = st.cancelRequested ? 'killed' : 'completed';
   if (!st.cancelRequested) {
     pushMsg('system', 'Workflow finished successfully!', Date.now() - tStart);
   }

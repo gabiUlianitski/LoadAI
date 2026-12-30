@@ -9,9 +9,10 @@ import bcrypt
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
-from core.auth import OrgContext, get_current_org
+from core.auth import OrgContext, get_current_org, open_project
 from core.database import get_connection
 from core.permissions import Permission
+from routes.auth import _slugify
 
 router = APIRouter(prefix="/orgs/{org_id}", tags=["Organization Roles & Members"])
 
@@ -119,6 +120,40 @@ async def ensure_org_roles(conn: Any, org_id: uuid.UUID) -> None:
 def _require_admin(ctx: OrgContext) -> None:
     if not ctx.has_permission(Permission.ORG_USERS_MANAGE):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin permission required")
+
+
+def _uuid(raw: Any, label: str) -> uuid.UUID:
+    try:
+        return uuid.UUID(str(raw))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid {label}") from exc
+
+
+async def _server_admin(ctx: OrgContext = Depends(get_current_org)) -> OrgContext:
+    _require_admin(ctx)
+    return ctx
+
+
+async def _own_server(instance_id: int, ctx: OrgContext = Depends(_server_admin)) -> OrgContext:
+    """Admin of the organization that owns this server instance; 404 for anyone else's."""
+    from services.server_manager import ensure_server_instances_table
+    conn = await get_connection()
+    try:
+        await ensure_server_instances_table(conn)
+        if not await conn.fetchval("SELECT 1 FROM flw_server_instances WHERE id = $1 AND org_id = $2", instance_id, str(ctx.org_id)):
+            raise HTTPException(status_code=404, detail="Server instance not found")
+    finally:
+        await conn.close()
+    return ctx
+
+
+async def _check_server_settings(payload: dict[str, Any], ctx: OrgContext, current_name: str = "") -> None:
+    """The name becomes a file and container name; the project decides whose events the server handles."""
+    name = str(payload.get("name") or "").strip()
+    if name and name != current_name and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_. -]{0,119}", name):
+        raise HTTPException(status_code=400, detail="Use only letters, numbers, spaces, dots, dashes and underscores in the server name")
+    if str(payload.get("project_id") or "").strip():
+        await open_project(ctx, _uuid(payload["project_id"], "project ID"))
 
 
 def _slugify_role(name: str) -> str:
@@ -299,8 +334,8 @@ async def add_or_create_member(body: MemberCreateRequest, ctx: OrgContext = Depe
             hashed = bcrypt.hashpw(body.password.strip().encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
             full_name = body.full_name.strip() or email.split("@")[0]
             user = await conn.fetchrow(
-                "INSERT INTO users (email, password_hash, hashed_password, full_name, is_active) VALUES ($1, $2, $2, $3, TRUE) RETURNING id, email, full_name, is_active",
-                email, hashed, full_name,
+                "INSERT INTO users (email, password_hash, hashed_password, full_name, is_active, managed_by_org_id) VALUES ($1, $2, $2, $3, TRUE, $4) RETURNING id, email, full_name, is_active",
+                email, hashed, full_name, ctx.org_id,
             )
         if await conn.fetchval("SELECT 1 FROM organization_members WHERE org_id = $1 AND user_id = $2", ctx.org_id, user["id"]):
             raise HTTPException(status_code=409, detail="User is already a member of this organization")
@@ -342,24 +377,34 @@ async def update_member(member_id: uuid.UUID, body: MemberUpdateRequest, ctx: Or
                 pp.pop("allowed_project_ids", None)
             else:
                 pp["allowed_project_ids"] = body.allowed_project_ids
-        await conn.execute("UPDATE organization_members SET role = $1, project_permissions = $2::jsonb WHERE id = $3 AND org_id = $4", new_role, json.dumps(pp), member_id, ctx.org_id)
-        if body.full_name is not None:
-            await conn.execute("UPDATE users SET full_name = $1 WHERE id = $2", body.full_name.strip(), row["user_id"])
-        if body.email is not None and body.email.strip():
-            new_email = body.email.strip().lower()
-            taken = await conn.fetchval("SELECT 1 FROM users WHERE LOWER(email) = $1 AND id <> $2", new_email, row["user_id"])
-            if taken:
-                raise HTTPException(status_code=409, detail="Email is already used by another account")
-            await conn.execute("UPDATE users SET email = $1 WHERE id = $2", new_email, row["user_id"])
+        account = await conn.fetchrow("SELECT email, full_name, is_active, managed_by_org_id FROM users WHERE id = $1", row["user_id"])
+        changes: dict[str, Any] = {}
+        if body.full_name is not None and body.full_name.strip() != (account["full_name"] or ""):
+            changes["full_name"] = body.full_name.strip()
+        if body.email is not None and body.email.strip() and body.email.strip().lower() != account["email"].lower():
+            changes["email"] = body.email.strip().lower()
         if body.password is not None and body.password.strip():
             if len(body.password.strip()) < 6:
                 raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
-            hashed = bcrypt.hashpw(body.password.strip().encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
-            await conn.execute("UPDATE users SET password_hash = $1, hashed_password = $1 WHERE id = $2", hashed, row["user_id"])
-        if body.is_active is not None:
-            if row["user_id"] == ctx.user_id and not body.is_active:
+            changes["password_hash"] = changes["hashed_password"] = bcrypt.hashpw(body.password.strip().encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        if body.is_active is not None and body.is_active != account["is_active"]:
+            if row["user_id"] == ctx.user_id:
                 raise HTTPException(status_code=400, detail="You cannot deactivate your own account")
-            await conn.execute("UPDATE users SET is_active = $1 WHERE id = $2", body.is_active, row["user_id"])
+            changes["is_active"] = body.is_active
+        # An account works in every organization its user belongs to, so an admin may change it
+        # only if this organization created it and it is used nowhere else.
+        if changes and row["user_id"] != ctx.user_id and (
+            account["managed_by_org_id"] != ctx.org_id
+            or await conn.fetchval("SELECT 1 FROM organization_members WHERE user_id = $1 AND org_id <> $2 LIMIT 1", row["user_id"], ctx.org_id)
+        ):
+            raise HTTPException(status_code=403, detail="This account is also used outside your organization, so you cannot change its name, email, password or status. You can change the role or remove the member.")
+        if "email" in changes and await conn.fetchval("SELECT 1 FROM users WHERE LOWER(email) = $1 AND id <> $2", changes["email"], row["user_id"]):
+            raise HTTPException(status_code=409, detail="Email is already used by another account")
+        async with conn.transaction():
+            await conn.execute("UPDATE organization_members SET role = $1, project_permissions = $2::jsonb WHERE id = $3 AND org_id = $4", new_role, json.dumps(pp), member_id, ctx.org_id)
+            if changes:
+                assignments = ", ".join(f"{col} = ${i + 2}" for i, col in enumerate(changes))
+                await conn.execute(f"UPDATE users SET {assignments} WHERE id = $1", row["user_id"], *changes.values())
     finally:
         await conn.close()
     return {"status": "updated", "member_id": str(member_id)}
@@ -496,7 +541,9 @@ async def duplicate_project(project_id: str, body: ProjectDuplicateRequest, ctx:
 
             # 4. Clone Templates, API Registry & Global Variables
             for tbl in ("flw_state_templates", "flw_api_registry", "flw_global_variables"):
-                rows = await conn.fetch(f"SELECT * FROM {tbl} WHERE org_id = $1 AND project_id = $2", ctx.org_id, src_pid)
+                # A webhook address can exist only once, so the copy needs a new address and gets no entry here.
+                skip = " AND file_path <> 'webhook'" if tbl == "flw_api_registry" else ""
+                rows = await conn.fetch(f"SELECT * FROM {tbl} WHERE org_id = $1 AND project_id = $2{skip}", ctx.org_id, src_pid)
                 for r in rows:
                     cols = [k for k in r.keys() if k not in ("id", "project_id", "created_at", "updated_at")]
                     vals = [r[k] for k in cols]
@@ -530,14 +577,20 @@ class MoveFlowRequest(BaseModel):
 
 @router.post("/flows/{flow_id}/move")
 async def move_flow_to_project(flow_id: int, body: MoveFlowRequest, ctx: OrgContext = Depends(get_current_org)):
-    target_pid = uuid.UUID(body.target_project_id)
+    target = await open_project(ctx, _uuid(body.target_project_id, "project ID"))
+    target_pid = target.project_id
     conn = await get_connection()
     try:
+        source_pid = await conn.fetchval("SELECT project_id FROM flw_state_machine WHERE id = $1 AND org_id = $2", flow_id, ctx.org_id)
+        if not source_pid:
+            raise HTTPException(status_code=404, detail="Workflow not found")
+        source = await open_project(ctx, source_pid)
+        # The copy brings its connectors, with their saved credentials, into the target project.
+        if not source.has_permission(Permission.FLOWS_READ) or not all(
+            target.has_permission(p) for p in (Permission.FLOWS_WRITE, Permission.CONNECTORS_WRITE)
+        ):
+            raise HTTPException(status_code=403, detail="You need permission to edit workflows and connectors in the target project")
         async with conn.transaction():
-            proj_ok = await conn.fetchval("SELECT 1 FROM projects WHERE id = $1 AND org_id = $2", target_pid, ctx.org_id)
-            if not proj_ok:
-                raise HTTPException(status_code=404, detail="Target project not found")
-
             flow = await conn.fetchrow("SELECT * FROM flw_state_machine WHERE id = $1 AND org_id = $2", flow_id, ctx.org_id)
             if not flow:
                 raise HTTPException(status_code=404, detail="Workflow not found")
@@ -550,6 +603,7 @@ async def move_flow_to_project(flow_id: int, body: MoveFlowRequest, ctx: OrgCont
 
             # Clone any connectors referenced by this workflow into the target project and remap IDs
             conn_refs = set(re.findall(r"conn_[a-f0-9]{12}", states_str))
+            conn_id_map: dict[str, str] = {}
             for old_cid in conn_refs:
                 src_conn = await conn.fetchrow("SELECT * FROM connectors WHERE id = $1 AND org_id = $2", old_cid, ctx.org_id)
                 if src_conn and src_conn["project_id"] != target_pid:
@@ -560,6 +614,7 @@ async def move_flow_to_project(flow_id: int, body: MoveFlowRequest, ctx: OrgCont
                     col_sql = ", ".join(["id", "project_id"] + cols)
                     await conn.execute(f"INSERT INTO connectors ({col_sql}) VALUES ($1, $2, {placeholders})", new_cid, target_pid, *vals)
                     states_str = states_str.replace(old_cid, new_cid)
+                    conn_id_map[old_cid] = new_cid
 
             updated_states = states_str if isinstance(raw_states, str) else json.loads(states_str)
             flow_cols = [k for k in flow.keys() if k not in ("id", "project_id", "created_at", "updated_at")]
@@ -571,22 +626,155 @@ async def move_flow_to_project(flow_id: int, body: MoveFlowRequest, ctx: OrgCont
                 target_pid, *flow_vals,
             )
 
-            # Also clone any event trigger or webhook API entry linked to this workflow
+            # Also clone the event trigger. A webhook address can exist only once, so the copy needs a new one.
             ev_row = await conn.fetchrow("SELECT * FROM flw_event_triggers WHERE flow_id = $1 AND org_id = $2", flow_id, ctx.org_id)
             if ev_row:
                 ev_cols = [k for k in ev_row.keys() if k not in ("id", "flow_id", "project_id", "created_at", "updated_at")]
-                ev_vals = [ev_row[k] for k in ev_cols]
+                ev_vals = [conn_id_map.get(ev_row[k], ev_row[k]) if k == "connector_id" else ev_row[k] for k in ev_cols]
                 ev_ph = ", ".join(f"${i+3}" for i in range(len(ev_cols)))
                 ev_sql = ", ".join(["flow_id", "project_id"] + ev_cols)
                 await conn.execute(f"INSERT INTO flw_event_triggers ({ev_sql}) VALUES ($1, $2, {ev_ph})", new_flow_id, target_pid, *ev_vals)
 
-            api_row = await conn.fetchrow("SELECT * FROM flw_api_registry WHERE api_key = $1 AND org_id = $2", f"webhook_flow_{flow_id}", ctx.org_id)
-            if api_row:
-                api_cols = [k for k in api_row.keys() if k not in ("id", "api_key", "project_id", "created_at", "updated_at")]
-                api_vals = [api_row[k] for k in api_cols]
-                api_ph = ", ".join(f"${i+3}" for i in range(len(api_cols)))
-                api_sql = ", ".join(["api_key", "project_id"] + api_cols)
-                await conn.execute(f"INSERT INTO flw_api_registry ({api_sql}) VALUES ($1, $2, {api_ph})", f"webhook_flow_{new_flow_id}", target_pid, *api_vals)
     finally:
         await conn.close()
     return {"copied": True, "flow_id": new_flow_id, "flow_name": flow["flow_name"], "target_project_id": str(target_pid)}
+
+
+
+@router.get("/server-instances/check-port")
+async def api_check_server_port(org_id: str, host: str = "127.0.0.1", port: int = 8001, ctx: OrgContext = Depends(_server_admin)):
+    import socket
+    bind_host = "127.0.0.1" if host.strip() in ("", "localhost", "127.0.0.1", "0.0.0.0") else host.strip()
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.settimeout(1.0)
+            s.bind((bind_host, int(port)))
+        return {"available": True, "host": bind_host, "port": int(port), "message": f"Port {port} is available on {bind_host}"}
+    except OSError as exc:
+        return {"available": False, "host": bind_host, "port": int(port), "message": f"Port {port} is already in use on {bind_host}"}
+
+@router.get("/server-instances")
+async def api_list_server_instances(org_id: str, project_id: str | None = None, ctx: OrgContext = Depends(get_current_org)):
+    from services.server_manager import list_server_instances
+    from services.job_dispatcher import get_current_worker_id
+    items = await list_server_instances(str(ctx.org_id), project_id=project_id)
+    return {"current_worker_id": get_current_worker_id(), "instances": items}
+
+@router.post("/server-instances")
+async def api_create_server_instance(
+    org_id: str,
+    payload: dict[str, Any],
+    ctx: OrgContext = Depends(_server_admin),
+):
+    from services.server_manager import ensure_server_instances_table
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Server instance name is required")
+    await _check_server_settings(payload, ctx)
+    runtime_type = str(payload.get("runtime_type") or "local").strip().lower()
+    host = str(payload.get("host") or "127.0.0.1").strip() or "127.0.0.1"
+    port = int(payload.get("port") or 8001)
+    worker_group = str(payload.get("worker_group") or "default").strip() or "default"
+    memory_limit_mb = max(256, int(payload.get("memory_limit_mb") or 2048))
+    max_concurrent_jobs = max(1, int(payload.get("max_concurrent_jobs") or 4))
+    docker_image = str(payload.get("docker_image") or "loadai-backend:latest").strip()
+    extra_args = str(payload.get("extra_args") or "").strip()
+    project_id = str(payload.get("project_id") or "").strip() or None
+
+    conn = await get_connection()
+    try:
+        await ensure_server_instances_table(conn)
+        new_id = await conn.fetchval("""
+            INSERT INTO flw_server_instances (
+                org_id, project_id, name, runtime_type, host, port, worker_group,
+                memory_limit_mb, max_concurrent_jobs, docker_image, extra_args
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            RETURNING id
+        """, str(ctx.org_id), project_id, name, runtime_type, host, port, worker_group, memory_limit_mb, max_concurrent_jobs, docker_image, extra_args)
+        return {"id": new_id, "name": name}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    finally:
+        await conn.close()
+
+@router.post("/server-instances/{instance_id}/start")
+async def api_start_server_instance(org_id: str, instance_id: int, ctx: OrgContext = Depends(_own_server)):
+    from services.server_manager import start_server_instance
+    try:
+        return await start_server_instance(instance_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@router.post("/server-instances/{instance_id}/stop")
+async def api_stop_server_instance(org_id: str, instance_id: int, ctx: OrgContext = Depends(_own_server)):
+    from services.server_manager import stop_server_instance
+    try:
+        return await stop_server_instance(instance_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@router.delete("/server-instances/{instance_id}")
+async def api_delete_server_instance(org_id: str, instance_id: int, ctx: OrgContext = Depends(_own_server)):
+    from services.server_manager import stop_server_instance
+    await stop_server_instance(instance_id)
+    conn = await get_connection()
+    try:
+        await conn.execute("DELETE FROM flw_server_instances WHERE id = $1", instance_id)
+        return {"deleted": True, "id": instance_id}
+    finally:
+        await conn.close()
+
+@router.post("/server-instances/{instance_id}/provision")
+async def api_provision_server_instance(org_id: str, instance_id: int, ctx: OrgContext = Depends(_own_server)):
+    from services.server_manager import provision_server_instance
+    try:
+        return await provision_server_instance(instance_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@router.put("/server-instances/{instance_id}")
+async def api_update_server_instance(org_id: str, instance_id: int, payload: dict[str, Any], ctx: OrgContext = Depends(_own_server)):
+    from services.server_manager import update_server_instance
+    conn = await get_connection()
+    try:
+        current_name = await conn.fetchval("SELECT name FROM flw_server_instances WHERE id = $1", instance_id)
+    finally:
+        await conn.close()
+    await _check_server_settings(payload, ctx, current_name)
+    try:
+        return await update_server_instance(instance_id, payload)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@router.get("/server-instances/{instance_id}/logs")
+async def api_get_server_instance_logs(org_id: str, instance_id: int, ctx: OrgContext = Depends(_own_server)):
+    from services.server_manager import get_server_instance_logs
+    try:
+        return await get_server_instance_logs(instance_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/server-instances/{instance_id}/telemetry")
+async def api_get_server_instance_telemetry(org_id: str, instance_id: int, ctx: OrgContext = Depends(get_current_org)):
+    from services.server_manager import get_server_instance_telemetry
+    try:
+        return await get_server_instance_telemetry(instance_id, org_id=str(ctx.org_id))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@router.post("/server-instances/{instance_id}/jobs/{job_id}/cancel")
+async def api_cancel_server_instance_job(org_id: str, instance_id: int, job_id: int, ctx: OrgContext = Depends(_own_server)):
+    _require_admin(ctx)
+    from services.server_manager import cancel_server_instance_job
+    try:
+        return await cancel_server_instance_job(instance_id, job_id, org_id=str(ctx.org_id))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+@router.post("/server-instances/{instance_id}/purge-stuck")
+async def api_purge_stuck(org_id: str, instance_id: int, ctx: OrgContext = Depends(_own_server)):
+    _require_admin(ctx)
+    from services.server_manager import purge_server_instance_stuck_jobs
+    return await purge_server_instance_stuck_jobs(instance_id, org_id=str(ctx.org_id))

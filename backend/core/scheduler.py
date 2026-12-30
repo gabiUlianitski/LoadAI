@@ -1,3 +1,4 @@
+import os
 import asyncio
 import json
 from datetime import datetime, timedelta, timezone
@@ -124,7 +125,7 @@ async def _run_due_task(task: dict) -> None:
         await conn.close()
 
 
-async def run_scheduler_tick_for_project(project_id, org_id=None, force: bool = False) -> dict:
+async def run_scheduler_tick_for_project(project_id, org_id=None, force: bool = False, worker_id: str | None = None) -> dict:
     import time
     from services.daemon_service import ensure_daemon_tables
     t0 = time.monotonic()
@@ -135,7 +136,7 @@ async def run_scheduler_tick_for_project(project_id, org_id=None, force: bool = 
     details = ""
     try:
         await ensure_daemon_tables(conn)
-        cfg = await conn.fetchrow("SELECT enabled, poll_seconds, last_tick_at FROM flw_project_daemons WHERE project_id = $1 AND daemon_name = 'scheduler'", project_id)
+        cfg = await conn.fetchrow("SELECT enabled, poll_seconds, last_tick_at FROM flw_project_daemons WHERE project_id = $1 AND worker_id = $2 AND daemon_name = 'scheduler'", project_id, (worker_id or os.getenv('LOADAI_WORKER_ID', 'FirstInstance')))
         if cfg and not cfg["enabled"] and not force:
             return {"skipped": True, "reason": "disabled"}
         poll_sec = int(cfg["poll_seconds"]) if cfg and cfg["poll_seconds"] else 5
@@ -151,9 +152,10 @@ async def run_scheduler_tick_for_project(project_id, org_id=None, force: bool = 
             claimed = await conn.fetchval("UPDATE flw_scheduled_tasks SET next_run_at = $1, last_run_at = NOW(), last_status = 'running', updated_at = NOW() WHERE id = $2 AND next_run_at <= NOW() RETURNING id", next_dt, task["id"])
             if claimed:
                 triggered += 1
-                asyncio.create_task(_run_due_task(task))
+                from services.job_dispatcher import enqueue_workflow_job
+                await enqueue_workflow_job(int(task['flow_id']), trigger_source='schedule', trigger_detail=str(task.get('cron_expr') or ''), input_payload={'scheduled_at': datetime.now(timezone.utc).isoformat()}, conn=conn)
         details = f"Checked {checked} due task(s), triggered {triggered}" if checked else "No scheduled tasks due"
-        await conn.execute("INSERT INTO flw_project_daemons (org_id, project_id, daemon_name, enabled, poll_seconds, last_tick_at) VALUES (COALESCE($1, (SELECT org_id FROM projects WHERE id = $2)), $2, 'scheduler', TRUE, 5, CURRENT_TIMESTAMP) ON CONFLICT (project_id, daemon_name) DO UPDATE SET last_tick_at = CURRENT_TIMESTAMP", org_id, project_id)
+        await conn.execute("INSERT INTO flw_project_daemons (org_id, project_id, worker_id, daemon_name, enabled, poll_seconds, last_tick_at) VALUES (COALESCE($1, (SELECT org_id FROM projects WHERE id = $2)), $2, $3, 'scheduler', TRUE, 5, CURRENT_TIMESTAMP) ON CONFLICT (worker_id, project_id, daemon_name) DO UPDATE SET last_tick_at = CURRENT_TIMESTAMP", org_id, project_id, (worker_id or os.getenv('LOADAI_WORKER_ID', 'FirstInstance')))
     except Exception as exc:
         status = "failed"
         details = str(exc)
@@ -161,7 +163,7 @@ async def run_scheduler_tick_for_project(project_id, org_id=None, force: bool = 
         dur_ms = int((time.monotonic() - t0) * 1000)
         if triggered > 0 or status == "failed" or force:
             try:
-                await conn.execute("INSERT INTO flw_daemon_logs (org_id, project_id, daemon_name, status, items_checked, items_triggered, duration_ms, details) VALUES (COALESCE($1, (SELECT org_id FROM projects WHERE id = $2)), $2, 'scheduler', $3, $4, $5, $6, $7)", org_id, project_id, status, checked, triggered, dur_ms, details)
+                await conn.execute("INSERT INTO flw_daemon_logs (org_id, project_id, worker_id, daemon_name, status, items_checked, items_triggered, duration_ms, details) VALUES (COALESCE($1, (SELECT org_id FROM projects WHERE id = $2)), $2, $8, 'scheduler', $3, $4, $5, $6, $7)", org_id, project_id, status, checked, triggered, dur_ms, details, (worker_id or os.getenv('LOADAI_WORKER_ID', 'FirstInstance')))
             except Exception:
                 pass
         await conn.close()
@@ -173,7 +175,11 @@ async def scheduler_loop(stop_event: asyncio.Event, poll_seconds: int = 5) -> No
         try:
             conn = await get_connection()
             try:
-                projs = await conn.fetch("SELECT id, org_id FROM projects")
+                target_pid = os.getenv("LOADAI_PROJECT_ID", "").strip()
+                if target_pid:
+                    projs = await conn.fetch("SELECT id, org_id FROM projects WHERE id::text = $1", target_pid)
+                else:
+                    projs = await conn.fetch("SELECT id, org_id FROM projects")
             finally:
                 await conn.close()
             for pr in projs:

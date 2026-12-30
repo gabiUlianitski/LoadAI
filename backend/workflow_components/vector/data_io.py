@@ -1,4 +1,4 @@
-﻿import asyncio, csv, json
+import asyncio, csv, json
 from pathlib import Path
 from typing import Any, Dict, List
 from ..base import BaseComponent, ConfigField, FieldType, ExecutionResult
@@ -41,6 +41,13 @@ def _strip_json_comments_and_trailing_commas(text: str) -> str:
 def _unwrap_json_payload(payload: Any, root_path: str = "") -> List[Dict[str, Any]]:
     cur = payload
     clean_root = (root_path or "").strip()
+    if "[" in clean_root and "]" in clean_root:
+        try:
+            import jsonata  # type: ignore
+            evaluated = jsonata.Jsonata(clean_root).evaluate(payload)
+            return _unwrap_json_payload(evaluated, "")
+        except Exception:
+            return []
     if clean_root == "$":
         clean_root = ""
     elif clean_root.startswith("$."):
@@ -60,6 +67,55 @@ def _unwrap_json_payload(payload: Any, root_path: str = "") -> List[Dict[str, An
                     return [r if isinstance(r, dict) else {"value": r} for r in cur[k]]
         return [cur]
     return [{"value": cur}]
+
+
+def _stream_json_file_with_ijson(fpath: Path, root_path: str = "", max_rec: int | None = None) -> List[Dict[str, Any]]:
+    import ijson  # type: ignore
+
+    rp = (root_path or "").strip()
+    if rp.startswith("$."):
+        rp = rp[2:]
+    elif rp == "$":
+        rp = ""
+
+    def _read_prefix(prefix: str) -> List[Dict[str, Any]]:
+        rows: List[Dict[str, Any]] = []
+        with fpath.open("rb") as fp:
+            for item in ijson.items(fp, prefix, use_float=True):
+                rows.append(item if isinstance(item, dict) else {"value": item})
+                if max_rec and len(rows) >= max_rec:
+                    break
+        return rows
+
+    if rp:
+        prefix = rp if (rp == "item" or rp.endswith(".item")) else f"{rp}.item"
+        return _read_prefix(prefix)
+
+    # Auto-detect root array ("item") vs wrapped object {"meta": ..., "records": [...]}
+    first_array_key: str | None = None
+    is_root_array = False
+    with fpath.open("rb") as fp:
+        parser = ijson.parse(fp)
+        depth = 0
+        for prefix, event, value in parser:
+            if depth == 0 and event == "start_array":
+                is_root_array = True
+                break
+            if event in ("start_map", "start_array"):
+                if depth == 1 and event == "start_array" and prefix:
+                    first_array_key = prefix
+                    break
+                depth += 1
+            elif event in ("end_map", "end_array"):
+                depth -= 1
+                if depth <= 0:
+                    break
+
+    if is_root_array:
+        return _read_prefix("item")
+    if first_array_key:
+        return _read_prefix(f"{first_array_key}.item")
+    return _read_prefix("")
 
 
 def _parse_json_with_engine(raw_text: str, parser_engine: str = "auto", root_path: str = "") -> List[Dict[str, Any]]:
@@ -120,29 +176,56 @@ def _parse_json_with_engine(raw_text: str, parser_engine: str = "auto", root_pat
     elif eng == "ijson":
         try:
             import io, ijson  # type: ignore
-            prefix = f"{root_path}.item" if root_path else "item"
+            rp = (root_path or "").strip()
+            if rp == "$":
+                prefix = ""
+            elif rp == "item" or rp.endswith(".item"):
+                prefix = rp
+            elif rp:
+                prefix = f"{rp}.item"
+            else:
+                prefix = "item"
             items = list(ijson.items(io.BytesIO(raw_text.encode("utf-8")), prefix))
             return [r if isinstance(r, dict) else {"value": r} for r in items]
         except Exception:
             pass
     elif eng == "jsonata":
         import jsonata  # type: ignore
-        cleaned = _strip_json_comments_and_trailing_commas(raw_text)
+        base_obj = None
         try:
-            base_obj = json.loads(cleaned)
+            import orjson  # type: ignore
+            base_obj = orjson.loads(raw_text)
         except Exception:
-            dec = json.JSONDecoder()
-            idx, n, objs = 0, len(cleaned), []
-            while idx < n:
-                while idx < n and cleaned[idx] in " \t\r\n,":
-                    idx += 1
-                if idx >= n:
-                    break
-                obj, idx = dec.raw_decode(cleaned, idx)
-                objs.append(obj)
-            base_obj = objs if len(objs) != 1 else objs[0]
-        res = jsonata.Jsonata(root_path or "$").evaluate(base_obj)
+            cleaned = _strip_json_comments_and_trailing_commas(raw_text)
+            try:
+                base_obj = json.loads(cleaned)
+            except Exception:
+                dec = json.JSONDecoder()
+                idx, n, objs = 0, len(cleaned), []
+                while idx < n:
+                    while idx < n and cleaned[idx] in " \t\r\n,":
+                        idx += 1
+                    if idx >= n:
+                        break
+                    obj, idx = dec.raw_decode(cleaned, idx)
+                    objs.append(obj)
+                base_obj = objs if len(objs) != 1 else objs[0]
+        expr = (root_path or "").strip()
+        if not expr or expr == "$":
+            return _unwrap_json_payload(base_obj, "")
+        res = jsonata.Jsonata(expr).evaluate(base_obj)
         return _unwrap_json_payload(res, "")
+    try:
+        import orjson  # type: ignore
+        return _unwrap_json_payload(orjson.loads(raw_text), root_path)
+    except Exception:
+        pass
+    for mod_name in ("pyjson5", "json5"):
+        try:
+            mod = __import__(mod_name)
+            return _unwrap_json_payload(mod.loads(raw_text), root_path)
+        except Exception:
+            pass
     for candidate in (raw_text, _strip_json_comments_and_trailing_commas(raw_text)):
         try:
             return _unwrap_json_payload(json.loads(candidate), root_path)
@@ -240,9 +323,15 @@ def _extract_pdf_records(
     top_counts: Counter[str] = Counter()
     bot_counts: Counter[str] = Counter()
 
+    scan_budget = (max_rec + 12) if (max_rec and mode != "full_document") else None
+    non_empty_seen = 0
     for pno, page in enumerate(reader.pages, 1):
+        if pno not in allowed_pages:
+            continue
         raw_txt = page.extract_text() or ""
         lines = [ln.strip() for ln in raw_txt.splitlines() if ln.strip()]
+        if lines or not skip_empty_pages:
+            non_empty_seen += 1
         raw_pages.append((pno, lines))
         for ln in lines[:4]:
             if len(ln) <= 120:
@@ -250,8 +339,11 @@ def _extract_pdf_records(
         for ln in lines[-4:]:
             if len(ln) <= 120:
                 bot_counts[_normalize_pattern_line(ln)] += 1
+        if scan_budget and non_empty_seen >= scan_budget:
+            break
 
-    min_repeat = max(3, int(total_pages * 0.15)) if total_pages >= 4 else 2
+    scanned_n = max(1, len(raw_pages))
+    min_repeat = max(2, int(scanned_n * 0.15)) if scanned_n >= 4 else 2
     repeating_headers = {k for k, v in top_counts.items() if v >= min_repeat}
     repeating_footers = {k for k, v in bot_counts.items() if v >= min_repeat}
 
@@ -364,6 +456,7 @@ def _load_structured_file_records(
     strip_headers_footers: bool = True,
     extract_sections: bool = True,
     skip_toc_pages: bool = False,
+    csv_options: Dict[str, Any] = None,
 ) -> List[Dict[str, Any]]:
     import io as _io
     import re as _re
@@ -407,6 +500,12 @@ def _load_structured_file_records(
             if max_rec and len(out) >= max_rec:
                 return out[:max_rec]
             continue
+        if effective_fmt in ("json", "jsonl") and (json_parser or "").strip().lower() == "ijson":
+            rem = (max_rec - len(out)) if max_rec else None
+            out.extend(_stream_json_file_with_ijson(f, root_path=root_path, max_rec=rem))
+            if max_rec and len(out) >= max_rec:
+                return out[:max_rec]
+            continue
         text_content = _read_text_with_fallback(f, enc)
         if effective_fmt in ("json", "jsonl"):
             raw_text = text_content.strip()
@@ -414,23 +513,55 @@ def _load_structured_file_records(
                 continue
             out.extend(_parse_json_with_engine(raw_text, json_parser, root_path))
         elif effective_fmt == "csv" or suf in (".csv", ".tsv"):
-            fp = _io.StringIO(text_content)
-            if has_header:
-                for row in csv.DictReader(fp, delimiter=delimiter or ","):
-                    out.append(dict(row))
-                    if max_rec and len(out) >= max_rec:
-                        return out
-            else:
-                for row in csv.reader(fp, delimiter=delimiter or ","):
-                    out.append({f"col_{i}": v for i, v in enumerate(row)})
-                    if max_rec and len(out) >= max_rec:
-                        return out
+            from engine.csv_reader import parse_csv_text
+            opts = csv_options or {}
+            c_hdrs = [x.strip() for x in str(opts["custom_headers"]).split(",") if x.strip()] if isinstance(opts.get("custom_headers"), str) else opts.get("custom_headers")
+            n_toks = [x.strip() for x in str(opts["null_tokens"]).split(",") if x.strip()] if isinstance(opts.get("null_tokens"), str) else opts.get("null_tokens")
+            rem = (max_rec - len(out)) if max_rec else None
+            parsed_csv, _ = parse_csv_text(
+                text_content,
+                delimiter=str(opts.get("delimiter") if opts.get("delimiter") is not None else ("\t" if suf == ".tsv" else (delimiter or ","))),
+                has_header=bool(opts.get("has_header") if opts.get("has_header") is not None else has_header),
+                custom_headers=c_hdrs,
+                quotechar=opts.get("quotechar", '"'),
+                escapechar=opts.get("escapechar"),
+                skip_rows=int(opts.get("skip_rows") or 0),
+                skip_empty_lines=bool(opts.get("skip_empty_lines", True)),
+                trim_whitespace=bool(opts.get("trim_whitespace", False)),
+                comment_char=str(opts.get("comment_char") or ""),
+                bad_line_mode=str(opts.get("bad_line_mode") or "lenient"),
+                decimal_separator=str(opts.get("decimal_separator") or "."),
+                null_tokens=n_toks,
+                max_rec=rem,
+            )
+            f_types = opts.get("field_types") or {}
+            if isinstance(f_types, dict) and f_types:
+                import json as _j
+                for r in parsed_csv:
+                    for col, target_t in f_types.items():
+                        if col not in r or r[col] is None or r[col] == "":
+                            continue
+                        val = r[col]
+                        try:
+                            if target_t == "integer":
+                                r[col] = int(float(str(val).replace(",", ".")))
+                            elif target_t == "float":
+                                r[col] = float(str(val).replace(",", "."))
+                            elif target_t == "boolean":
+                                r[col] = str(val).strip().lower() in ("true", "1", "yes", "y", "t")
+                            elif target_t == "json" and isinstance(val, str):
+                                r[col] = _j.loads(val)
+                            elif target_t in ("string", "date", "datetime"):
+                                r[col] = str(val)
+                        except Exception:
+                            pass
+            out.extend(parsed_csv)
+            if max_rec and len(out) >= max_rec:
+                return out[:max_rec]
         else:
-            for line in text_content.splitlines():
-                if line.strip():
-                    out.append({"text": line.strip()})
-                    if max_rec and len(out) >= max_rec:
-                        return out
+            from engine.text_reader import extract_text_records
+            rem = (max_rec - len(out)) if max_rec else None
+            out.extend(extract_text_records(text_content, source_name=f.name, opts=opts, max_rec=rem))
         if max_rec and len(out) >= max_rec:
             return out[:max_rec]
     return out
@@ -451,8 +582,8 @@ class RelationalDBSourceComponent(BaseComponent):
     component_type = "rdb-source"
     category = "vector"
     name = "Relational DB Source"
-    description = "Query rows from a PostgreSQL or relational DB connector"
-    icon = "🗄️"
+    description = "Query rows from PostgreSQL, SQL Server, Oracle, MySQL, MariaDB, or SQLite"
+    icon = "???"
     config_tabs = [{"id": "basic", "label": "Source"}]
     config_fields = [
         ConfigField(name="connector_id", label="Relational DB Connector", type=FieldType.CONNECTOR, connector_categories=["rdb"], required=True, tab="basic"),
@@ -461,50 +592,19 @@ class RelationalDBSourceComponent(BaseComponent):
     ]
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
         from engine.connectors import load_connector
+        from engine.rdb_multi import normalize_provider, read_rdb_records
         connector = await load_connector(config.get("connector_id"))
-        if not connector:
-            return ExecutionResult(success=False, error="Relational DB connector not found")
+        if not connector: return ExecutionResult(success=False, error="Relational DB connector not found")
         max_rec = positive_int(config.get("max_records"), 0) or None
         try:
-            import datetime as _dt
-            from decimal import Decimal as _Dec
-            from engine.io import ConnectorIOError, quote_ident
-            from engine.pgconn import close_connection, connect as pg_connect
-            if connector.get("provider") != "postgresql":
-                raise ConnectorIOError(f"Relational provider '{connector.get('provider')}' is not enabled yet")
             base_q = str(config.get("table_or_query") or config.get("sql_query") or config.get("table_name") or connector["config"].get("table") or "").strip().rstrip(";")
-            if not base_q:
-                raise ConnectorIOError("Specify a Table Name or SELECT query")
             flt = str(config.get("sql_filter") or "").strip()
-            if flt:
-                eff_q = f"SELECT * FROM ({base_q}) _sub WHERE {flt}" if base_q.lower().startswith("select") else f"SELECT * FROM {quote_ident(base_q)} WHERE {flt}"
-            else:
-                eff_q = base_q if base_q.lower().startswith("select") else f"SELECT * FROM {quote_ident(base_q)}"
-            if max_rec and "limit " not in eff_q.lower():
-                eff_q = f"{eff_q} LIMIT {int(max_rec)}"
             keep_cols = [c for c in (config.get("output_fields") or config.get("selected_fields") or []) if isinstance(c, str) and c.strip()]
-            conn = await pg_connect(connector)
-            try:
-                rows = await conn.fetch(eff_q)
-            finally:
-                await close_connection(conn)
-            records = []
-            for r in rows:
-                row_dict = {}
-                for k, v in dict(r).items():
-                    if keep_cols and k not in keep_cols:
-                        continue
-                    if isinstance(v, (bytes, memoryview)):
-                        continue
-                    if isinstance(v, _Dec):
-                        v = float(v)
-                    elif isinstance(v, (_dt.datetime, _dt.date, _dt.time)):
-                        v = v.isoformat()
-                    row_dict[k] = v
-                records.append(row_dict)
+            records = await read_rdb_records(connector, base_q, sql_filter=flt, max_rec=max_rec, keep_cols=keep_cols)
         except Exception as exc:
             return ExecutionResult(success=False, error=f"{exc.__class__.__name__}: {exc}")
-        return ExecutionResult(success=True, data={"records": records, "records_read": len(records), **connector_summary(connector), "sample": records[:3]}, logs=[f"Read {len(records)} rows from '{connector['name']}'"])
+        prov = normalize_provider(connector)
+        return ExecutionResult(success=True, data={"records": records, "records_read": len(records), **connector_summary(connector), "sample": records[:3]}, logs=[f"Read {len(records)} rows from '{connector['name']}' ({prov})"])
 
 @register_component
 class RelationalDBTargetComponent(BaseComponent):
@@ -531,19 +631,294 @@ class RelationalDBTargetComponent(BaseComponent):
             rows = [{k: v for k, v in r.items() if k in keep_cols} if isinstance(r, dict) else r for r in rows]
         if not rows:
             return ExecutionResult(success=False, error="No upstream rows received to write")
-        tbl = str(config.get("table_name") or connector["config"].get("table") or "").strip()
+        from engine.rdb_multi import normalize_provider, write_non_pg_records
+        from engine.schema_types import FieldSchema
+        prov = normalize_provider(connector)
+        raw_tbl = str(config.get("table_name") or connector["config"].get("table") or "").strip()
+        if not raw_tbl: return ExecutionResult(success=False, error="Specify a Target Table Name")
+        if prov != "postgresql":
+            eff_tbl = raw_tbl.upper() if prov == "oracle" else raw_tbl.lower()
+            cols = [str(k) for k in rows[0].keys() if not isinstance(rows[0][k], (bytes, memoryview))]
+            w_mode = str(config.get("write_mode") or "append").strip().lower()
+            u_key = str(config.get("upsert_key") or "id").strip()
+            b_size = max(1, positive_int(config.get("batch_size"), 500))
+            eff_b = b_size if str(config.get("batch_mode") or "all").strip().lower() == "batch" else max(len(rows), 1)
+            batches = [rows[i:i + eff_b] for i in range(0, len(rows), eff_b)]
+            in_map = {str(f.get("name") or "").strip().lower(): FieldSchema.from_dict(f) for f in ((inputs.get("in") or {}).get("schema") or {}).get("fields", []) if isinstance(f, dict) and f.get("name")}
+            scols = config.get("create_columns") or [{"name": c, "type": "AUTO"} for c in cols]
+            await write_non_pg_records(connector, eff_tbl, rows, cols, list(cols), w_mode, u_key, batches, bool(config.get("auto_create_table") or config.get("table_mode") == "create"), scols, in_map, config.get("_progress_cb"), config.get("_execution_log_id"))
+            return ExecutionResult(success=True, data={"rows_written": len(rows), "batches": len(batches), "write_mode": w_mode, "table": eff_tbl, **connector_summary(connector)}, logs=[f"Loaded {len(rows)} rows into '{eff_tbl}' on {prov} (mode={w_mode}, batches={len(batches)})"])
+        tbl = raw_tbl.lower()
         if not tbl:
             return ExecutionResult(success=False, error="Specify a Target Table Name")
-        cols = [k for k in rows[0].keys() if not isinstance(rows[0][k], (list, dict, bytes, memoryview))]
-        col_sql = ", ".join(quote_ident(c) for c in cols)
-        val_sql = ", ".join(f"${i+1}" for i in range(len(cols)))
-        sql = f"INSERT INTO {quote_ident(tbl)} ({col_sql}) VALUES ({val_sql})"
+        cols = [str(k).lower() for k in rows[0].keys() if not isinstance(rows[0][k], (bytes, memoryview))]
+        raw_keys = [k for k in rows[0].keys() if not isinstance(rows[0][k], (bytes, memoryview))]
+        write_mode = str(config.get("write_mode") or "append").strip().lower()
+        upsert_key = str(config.get("upsert_key") or "id").strip().lower()
+        batch_mode = str(config.get("batch_mode") or "all").strip().lower()
+        batch_size = max(1, positive_int(config.get("batch_size"), 500))
         conn = await pg_connect(connector)
         try:
-            await conn.executemany(sql, [[r.get(c) for c in cols] for r in rows])
+            async with conn.transaction():
+                if config.get("auto_create_table") or config.get("table_mode") == "create":
+                    from engine.schema_types import FieldSchema
+                    from engine.dialect_adapters import get_dialect_adapter
+                    adapter = get_dialect_adapter(str(connector.get("subtype") or connector.get("driver") or "postgres"))
+                    in_schema_map = {
+                        str(f.get("name") or "").strip().lower(): FieldSchema.from_dict(f)
+                        for f in ((inputs.get("in") or {}).get("schema") or {}).get("fields", [])
+                        if isinstance(f, dict) and f.get("name")
+                    }
+                    schema_cols = config.get("create_columns") or [
+                        {"name": c, "type": adapter.map_canonical_to_native(in_schema_map[c]) if c in in_schema_map else "TEXT"}
+                        for c in cols
+                    ]
+                    field_objs: List[FieldSchema] = []
+                    for sc in schema_cols:
+                        cn = str(sc.get("name") or "").strip().lower()
+                        if not cn:
+                            continue
+                        explicit_ct = str(sc.get("type") or "").strip().upper()
+                        if explicit_ct and explicit_ct != "AUTO":
+                            fs = FieldSchema(name=cn, type=explicit_ct, nullable=sc.get("nullable") is not False, primary_key=bool(sc.get("primary_key")))
+                            native_t = explicit_ct
+                        elif cn in in_schema_map:
+                            fs = FieldSchema.from_dict({**in_schema_map[cn].to_dict(), "name": cn, "primary_key": bool(sc.get("primary_key")), "nullable": sc.get("nullable") is not False})
+                            native_t = adapter.map_canonical_to_native(fs)
+                        else:
+                            native_t = "TEXT"
+                        col_sql = f"{quote_ident(cn)} {native_t}" + (" PRIMARY KEY" if sc.get("primary_key") else (" NOT NULL" if sc.get("nullable") is False else ""))
+                        field_objs.append(col_sql)
+                    if field_objs:
+                        await conn.execute(f"CREATE TABLE IF NOT EXISTS {quote_ident(tbl)} ({', '.join(field_objs)})")
+                if write_mode == "replace":
+                    await conn.execute(f"TRUNCATE TABLE {quote_ident(tbl)}")
+                from datetime import date, datetime
+                from decimal import Decimal, InvalidOperation
+                import uuid as _uuid
+
+                col_types = {}
+                try:
+                    meta_rows = await conn.fetch(
+                        "SELECT column_name, data_type FROM information_schema.columns WHERE table_name = $1",
+                        tbl,
+                    )
+                    col_types = {str(mr["column_name"]).lower(): str(mr["data_type"]).lower() for mr in meta_rows}
+                except Exception:
+                    col_types = {}
+
+                col_sql = ", ".join(quote_ident(c) for c in cols)
+                val_sql = ", ".join(
+                    f"${i+1}::{col_types[c]}" if col_types.get(c) in ("json", "jsonb") else f"${i+1}"
+                    for i, c in enumerate(cols)
+                )
+                if write_mode == "upsert" and upsert_key in cols:
+                    upd_cols = [c for c in cols if c != upsert_key]
+                    if upd_cols:
+                        set_sql = ", ".join(f"{quote_ident(c)} = EXCLUDED.{quote_ident(c)}" for c in upd_cols)
+                        sql = f"INSERT INTO {quote_ident(tbl)} ({col_sql}) VALUES ({val_sql}) ON CONFLICT ({quote_ident(upsert_key)}) DO UPDATE SET {set_sql}"
+                    else:
+                        sql = f"INSERT INTO {quote_ident(tbl)} ({col_sql}) VALUES ({val_sql}) ON CONFLICT ({quote_ident(upsert_key)}) DO NOTHING"
+                else:
+                    sql = f"INSERT INTO {quote_ident(tbl)} ({col_sql}) VALUES ({val_sql})" 
+
+                def _coerce_pg_val(col_lower: str, val: Any) -> Any:
+                    if val is None:
+                        return None
+                    dt_kind = col_types.get(col_lower, "")
+                    if not dt_kind:
+                        return val
+
+                    if dt_kind in ("text", "character varying", "character", "varchar", "char", "citext", "name"):
+                        if isinstance(val, str):
+                            return val
+                        if isinstance(val, (dict, list)):
+                            return json.dumps(val, default=str)
+                        return str(val)
+
+                    if dt_kind in ("smallint", "integer", "bigint"):
+                        if isinstance(val, bool):
+                            return int(val)
+                        if isinstance(val, int):
+                            return val
+                        s = str(val).strip()
+                        if not s:
+                            return None
+                        try:
+                            return int(float(s))
+                        except (ValueError, TypeError):
+                            return val
+
+                    if dt_kind in ("numeric", "decimal"):
+                        if isinstance(val, Decimal):
+                            return val
+                        s = str(val).strip()
+                        if not s:
+                            return None
+                        try:
+                            return Decimal(s)
+                        except InvalidOperation:
+                            return val
+
+                    if dt_kind in ("real", "double precision"):
+                        if isinstance(val, (int, float)) and not isinstance(val, bool):
+                            return float(val)
+                        s = str(val).strip()
+                        if not s:
+                            return None
+                        try:
+                            return float(s)
+                        except (ValueError, TypeError):
+                            return val
+
+                    if dt_kind == "boolean":
+                        if isinstance(val, bool):
+                            return val
+                        if isinstance(val, (int, float)):
+                            return bool(val)
+                        s = str(val).strip().lower()
+                        if s in ("true", "t", "1", "yes", "y", "on"):
+                            return True
+                        if s in ("false", "f", "0", "no", "n", "off", ""):
+                            return False
+                        return val
+
+                    if "timestamp" in dt_kind:
+                        if isinstance(val, datetime):
+                            return val
+                        if isinstance(val, date):
+                            return datetime(val.year, val.month, val.day)
+                        s = str(val).strip()
+                        if not s:
+                            return None
+                        if s.endswith("Z"):
+                            s = s[:-1] + "+00:00"
+                        try:
+                            return datetime.fromisoformat(s)
+                        except ValueError:
+                            return val
+
+                    if dt_kind == "date":
+                        if isinstance(val, datetime):
+                            return val.date()
+                        if isinstance(val, date):
+                            return val
+                        s = str(val).strip()
+                        if not s:
+                            return None
+                        try:
+                            return date.fromisoformat(s[:10])
+                        except ValueError:
+                            return val
+
+                    if dt_kind == "uuid":
+                        if isinstance(val, _uuid.UUID):
+                            return val
+                        s = str(val).strip()
+                        if not s:
+                            return None
+                        try:
+                            return _uuid.UUID(s)
+                        except ValueError:
+                            return val
+
+                    if dt_kind in ("json", "jsonb"):
+                        if isinstance(val, str):
+                            return val
+                        return json.dumps(val, default=str)
+
+                    return val
+
+                import time as _time
+                from core.database import get_connection as _get_app_conn
+
+                progress_cb = config.get("_progress_cb")
+                exec_log_id = config.get("_execution_log_id")
+                eff_batch = batch_size if batch_mode == "batch" else max(len(rows), 1)
+                chunks = [rows[i:i + eff_batch] for i in range(0, len(rows), eff_batch)]
+                written_so_far = 0
+                has_json_col = any(col_types.get(c) in ("json", "jsonb") for c in cols)
+                use_copy = (not has_json_col) and not (write_mode == "upsert" and upsert_key in cols)
+                print(
+                    f"[rdb-target] Starting load into '{tbl}' | rows={len(rows):,} | mode={write_mode} | "
+                    f"method={'COPY' if use_copy else 'UPSERT'} | batches={len(chunks)} (batch_size={eff_batch:,})",
+                    flush=True,
+                )
+                for b_idx, chunk in enumerate(chunks, 1):
+                    if exec_log_id is not None:
+                        try:
+                            _chk_conn = await _get_app_conn()
+                            try:
+                                _cur_st = await _chk_conn.fetchval(
+                                    "SELECT status FROM flw_execution_logs WHERE id = $1",
+                                    int(exec_log_id),
+                                )
+                            finally:
+                                await _chk_conn.close()
+                            if str(_cur_st or "").lower() == "killed":
+                                print(f"[rdb-target] Aborting load into '{tbl}' ? Run #{exec_log_id} was killed by user.", flush=True)
+                                raise RuntimeError("Execution stopped (Killed) by user")
+                        except RuntimeError:
+                            raise
+                        except Exception:
+                            pass
+
+                    from engine.schema_types import compile_pg_column_coercer
+                    col_coercers = [(rk, compile_pg_column_coercer(col_types.get(c, ""))) for c, rk in zip(cols, raw_keys)]
+                    bt0 = _time.perf_counter()
+                    coerced_tuples = await asyncio.to_thread(
+                        lambda ch=chunk, cc=col_coercers: [
+                            tuple(fn(r.get(rk)) for rk, fn in cc)
+                            for r in ch
+                        ]
+                    )
+                    if use_copy:
+                        await conn.copy_records_to_table(tbl, records=coerced_tuples, columns=cols)
+                    else:
+                        await conn.executemany(sql, coerced_tuples)
+
+                    written_so_far += len(chunk)
+                    b_ms = (_time.perf_counter() - bt0) * 1000
+                    msg = f"Writing to '{tbl}': {written_so_far:,} / {len(rows):,} rows (batch {b_idx}/{len(chunks)}, {b_ms:.0f} ms)"
+                    print(f"[rdb-target] {msg}", flush=True)
+
+                    if callable(progress_cb):
+                        await progress_cb(
+                            msg,
+                            recs_out=written_so_far,
+                            extra_meta={"batches_done": b_idx, "total_batches": len(chunks)},
+                        )
+                    elif exec_log_id is not None:
+                        try:
+                            _prog_conn = await _get_app_conn()
+                            try:
+                                _pl_raw = await _prog_conn.fetchval(
+                                    "SELECT payload FROM flw_execution_logs WHERE id = $1",
+                                    int(exec_log_id),
+                                )
+                                _pl = _pl_raw if isinstance(_pl_raw, dict) else json.loads(_pl_raw or "{}")
+                                _steps = _pl.get("steps") if isinstance(_pl.get("steps"), list) else []
+                                if _steps and isinstance(_steps[-1], dict):
+                                    _steps[-1]["logs"] = [msg]
+                                    _steps[-1]["records_out"] = written_so_far
+                                    _steps[-1]["batches_done"] = b_idx
+                                    _steps[-1]["total_batches"] = len(chunks)
+                                    await _prog_conn.execute(
+                                        "UPDATE flw_execution_logs SET payload = $1::jsonb WHERE id = $2 AND status = 'running'",
+                                        json.dumps(_pl, default=str),
+                                        int(exec_log_id),
+                                    )
+                            finally:
+                                await _prog_conn.close()
+                        except Exception:
+                            pass
         finally:
             await close_connection(conn)
-        return ExecutionResult(success=True, data={"rows_written": len(rows), "table": tbl, **connector_summary(connector)}, logs=[f"Inserted {len(rows)} rows into '{tbl}'"])
+        return ExecutionResult(
+            success=True,
+            data={"rows_written": len(rows), "batches": len(chunks), "write_mode": write_mode, "table": tbl, **connector_summary(connector)},
+            logs=[f"Loaded {len(rows)} rows into '{tbl}' (mode={write_mode}, batches={len(chunks)})"],
+        )
 
 @register_component
 class FileSourceComponent(BaseComponent):
@@ -562,7 +937,7 @@ class FileSourceComponent(BaseComponent):
         connector = await load_connector(config.get("connector_id"))
         if not connector:
             return ExecutionResult(success=False, error="File connector not found")
-        node_file = str(config.get("source_file") or config.get("filename") or config.get("file_name") or "").strip()
+        node_file = str(config.get("file_pattern") or config.get("source_file") or config.get("filename") or config.get("file_name") or "").strip()
         c_cfg = connector.get("config") or {}
         c_dir = str(c_cfg.get("directory") or c_cfg.get("folder_path") or c_cfg.get("base_path") or "").strip()
         if c_dir and Path(c_dir).is_dir():
@@ -576,16 +951,37 @@ class FileSourceComponent(BaseComponent):
             fpath = _resolve_file(eff_cfg)
         if not fpath or not fpath.exists():
             return ExecutionResult(success=False, error=f"File '{node_file or connector['name']}' not found")
+        import time as _time
+        _fs_t0 = _time.perf_counter()
         verbose = str(config.get("log_level") or "normal").lower() == "verbose"
         max_rec = positive_int(config.get("max_records"), 0) or None
         pat = node_file or str(connector["config"].get("file_pattern") or "").strip()
         c_cfg = connector["config"]
+        eff_parser = str(config.get("json_parser") or c_cfg.get("json_parser") or "auto")
+        print(f"[file-source] Reading '{pat or fpath.name}' | engine={eff_parser} | max_records={max_rec or 'ALL'}...", flush=True)
+        use_csv_ov = True
+        eff_enc = str((config.get("csv_encoding") if use_csv_ov and config.get("csv_encoding") else (config.get("encoding") or c_cfg.get("encoding"))) or "utf-8-sig")
+        eff_csv_opts = {
+            "delimiter": config.get("csv_delimiter") if use_csv_ov and config.get("csv_delimiter") is not None else c_cfg.get("delimiter", ","),
+            "has_header": config.get("csv_has_header") if use_csv_ov and config.get("csv_has_header") is not None else c_cfg.get("has_header", True),
+            "custom_headers": config.get("csv_custom_headers") if use_csv_ov else c_cfg.get("custom_headers"),
+            "quotechar": config.get("csv_quotechar") if use_csv_ov else c_cfg.get("quotechar", '"'),
+            "escapechar": config.get("csv_escapechar") if use_csv_ov else c_cfg.get("escapechar"),
+            "skip_rows": config.get("csv_skip_rows") if use_csv_ov else c_cfg.get("skip_rows", 0),
+            "skip_empty_lines": config.get("csv_skip_empty_lines") if use_csv_ov else c_cfg.get("skip_empty_lines", True),
+            "trim_whitespace": config.get("csv_trim_whitespace") if use_csv_ov else c_cfg.get("trim_whitespace", False),
+            "comment_char": config.get("csv_comment_char") if use_csv_ov else c_cfg.get("comment_char", ""),
+            "bad_line_mode": config.get("csv_bad_line_mode") if use_csv_ov else c_cfg.get("bad_line_mode", "lenient"),
+            "decimal_separator": config.get("csv_decimal_separator") if use_csv_ov else c_cfg.get("decimal_separator", "."),
+            "null_tokens": config.get("csv_null_tokens") if use_csv_ov else c_cfg.get("null_tokens"),
+            "field_types": config.get("csv_field_types") or {},
+        }
         records = await asyncio.to_thread(
             _load_structured_file_records,
             fpath,
             max_rec,
             pat,
-            str(config.get("encoding") or c_cfg.get("encoding") or "utf-8-sig"),
+            eff_enc,
             str(config.get("file_format") or c_cfg.get("file_format") or ("csv" if connector.get("provider") == "csv" else "json" if connector.get("provider") == "json_jsonl" else "auto")),
             str(config.get("root_path") or c_cfg.get("root_path") or ""),
             str(config.get("input_delimiter") or c_cfg.get("delimiter") or ","),
@@ -598,9 +994,53 @@ class FileSourceComponent(BaseComponent):
             bool(config.get("strip_headers_footers", True)),
             bool(config.get("extract_sections", True)),
             bool(config.get("skip_toc_pages", False)),
+            csv_options=eff_csv_opts
         )
-        distinct_files = sorted({r.get("source_file") for r in records if isinstance(r, dict) and r.get("source_file")})
-        files_count = len(distinct_files) or (1 if fpath.is_file() else 0)
+        j_types = config.get("json_field_types") or {}
+        if isinstance(j_types, dict) and j_types:
+            for r in records:
+                if not isinstance(r, dict):
+                    continue
+                for col, target_t in j_types.items():
+                    if col not in r or r[col] is None or r[col] == "":
+                        continue
+                    val = r[col]
+                    try:
+                        if target_t == "integer":
+                            r[col] = int(float(str(val).replace(",", ".")))
+                        elif target_t in ("float", "number"):
+                            r[col] = float(str(val).replace(",", "."))
+                        elif target_t == "boolean":
+                            r[col] = val if isinstance(val, bool) else str(val).strip().lower() in ("true", "1", "yes", "y", "t")
+                        elif target_t in ("object", "array") and isinstance(val, str):
+                            r[col] = json.loads(val)
+                        elif target_t in ("string", "date", "datetime"):
+                            r[col] = json.dumps(val, ensure_ascii=False) if isinstance(val, (dict, list)) else str(val)
+                    except Exception:
+                        pass
+        renames = {**(config.get("csv_field_renames") or {}), **(config.get("json_field_renames") or {})}
+        if renames:
+            records = [
+                {(renames.get(k, k)): v for k, v in r.items()} if isinstance(r, dict) else r
+                for r in records
+            ]
+        _fs_ms = (_time.perf_counter() - _fs_t0) * 1000
+        print(f"[file-source] Finished reading '{pat or fpath.name}': {len(records):,} records in {_fs_ms:.1f} ms (engine={eff_parser})", flush=True)
+        import re as _re
+        matched_names: List[str] = []
+        if fpath.is_dir():
+            all_dir_files = sorted(f for f in fpath.iterdir() if f.is_file() and not f.name.startswith("."))
+            if pat.startswith("re:"):
+                _rx = _re.compile(pat[3:], _re.IGNORECASE)
+                matched_names = [f.name for f in all_dir_files if _rx.search(f.name)]
+            elif any(ch in pat for ch in "*?[]"):
+                matched_names = [f.name for f in sorted(fpath.glob(pat)) if f.is_file()]
+            else:
+                matched_names = [f.name for f in all_dir_files]
+        elif fpath.is_file():
+            matched_names = [fpath.name]
+        distinct_files = sorted({r.get("source_file") for r in records if isinstance(r, dict) and r.get("source_file")}) or matched_names
+        files_count = len(distinct_files)
         logs = [f"Loaded {len(records)} records from {files_count} file(s) ({pat or fpath.name})"]
         if verbose:
             logs.insert(0, f"[DEBUG] Connector '{connector['name']}' resolved path: {fpath}")

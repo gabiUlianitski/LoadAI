@@ -34,3 +34,6 @@ cryptography>=42.0.0
 
 # Lightweight ONNX embeddings (~80MB RAM, zero PyTorch for 1-2GB cloud instances)
 fastembed>=0.3.6
+
+# Distributed worker telemetry & server instance process manager
+psutil>=5.9.0

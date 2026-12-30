@@ -1,8 +1,11 @@
+import os
 import re
 from typing import Optional
 from fastapi import HTTPException
 from pydantic import BaseModel
 from core.database import get_connection
+from engine.connectors import load_connector
+from engine.rdb_watch import read_new_rows
 from services.flow_executor import _execute_flow_by_id
 
 class EventPollRequest(BaseModel):
@@ -17,7 +20,7 @@ class EventPollRequest(BaseModel):
     delete_on_failure: bool = False
 
 
-async def poll_event_source(req: EventPollRequest):
+async def poll_event_source(req: EventPollRequest, org_id, project_id):
     """Poll a local folder or database table for new events since last cursor, and optionally trigger the flow."""
     import glob, os
     conn = await get_connection()
@@ -107,42 +110,20 @@ async def poll_event_source(req: EventPollRequest):
             if not all(c.isalnum() or c == "_" for c in cursor_col):
                 raise HTTPException(status_code=400, detail="Invalid cursor column")
 
-            tbl_only = table_name.split(".")[-1]
-            sch_only = table_name.split(".")[0] if "." in table_name else "public"
-            col_type = await conn.fetchval(
-                "SELECT data_type FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2 AND column_name = $3",
-                sch_only, tbl_only, cursor_col,
-            )
-            where_clauses = []
-            params = []
-            if last_cursor is not None and str(last_cursor).strip() != "":
-                raw_cur = str(last_cursor).strip()
-                if col_type in ("smallint", "integer", "bigint"):
-                    try:
-                        params.append(int(raw_cur))
-                        where_clauses.append(f"{cursor_col} > $1")
-                    except ValueError:
-                        pass  # Ignore stale non-integer cursor (e.g. previous folder mtime)
-                elif col_type in ("numeric", "decimal", "real", "double precision"):
-                    try:
-                        params.append(float(raw_cur))
-                        where_clauses.append(f"{cursor_col} > $1")
-                    except ValueError:
-                        pass
-                else:
-                    params.append(raw_cur)
-                    where_clauses.append(f"{cursor_col} > $1")
-            if req.event_filter and req.event_filter.strip():
-                where_clauses.append(f"({req.event_filter.strip()})")
-
-            where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
-            query = f"SELECT * FROM {table_name} {where_sql} ORDER BY {cursor_col} ASC LIMIT 50"
-            rows = await conn.fetch(query, *params)
+            # Always through the project's own connector: `conn` is LoadAI's own database.
+            connector = await load_connector(req.connector_id, org_id=org_id, project_id=project_id)
+            if not connector:
+                raise HTTPException(status_code=400, detail="Select a database connector for this trigger")
+            try:
+                rows = await read_new_rows(connector, table_name, cursor_col, str(last_cursor or "").strip() or None, (req.event_filter or "").strip())
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Could not read '{table_name}': {exc}") from exc
             for r in rows:
                 rec = {k: (str(v) if not isinstance(v, (int, float, bool, type(None))) else v) for k, v in dict(r).items()}
                 new_records.append(rec)
-            if new_records and cursor_col in new_records[-1]:
-                new_cursor = str(new_records[-1][cursor_col])
+            if rows:
+                position = next((v for k, v in rows[-1].items() if k.lower() == cursor_col.lower()), None)
+                new_cursor = last_cursor if position is None else str(position)
         else:
             new_records = [{"source": req.platform, "target": req.watch_target, "filter": req.event_filter}]
 
@@ -179,7 +160,7 @@ async def poll_event_source(req: EventPollRequest):
 
 _INTERVAL_SECONDS = {"30 seconds": 30, "1 minute": 60, "5 minutes": 300, "15 minutes": 900, "1 hour": 3600}
 
-async def run_event_tick_for_project(project_id, org_id=None, force: bool = False) -> dict:
+async def run_event_tick_for_project(project_id, org_id=None, force: bool = False, worker_id: str | None = None) -> dict:
     import time
     from services.daemon_service import ensure_daemon_tables
     t0 = time.monotonic()
@@ -190,8 +171,9 @@ async def run_event_tick_for_project(project_id, org_id=None, force: bool = Fals
     details = ""
     due_rows = []
     try:
+        org_id = org_id or await conn.fetchval("SELECT org_id FROM projects WHERE id = $1", project_id)
         await ensure_daemon_tables(conn)
-        cfg = await conn.fetchrow("SELECT enabled, poll_seconds, last_tick_at FROM flw_project_daemons WHERE project_id = $1 AND daemon_name = 'events'", project_id)
+        cfg = await conn.fetchrow("SELECT enabled, poll_seconds, last_tick_at FROM flw_project_daemons WHERE project_id = $1 AND worker_id = $2 AND daemon_name = 'events'", project_id, (worker_id or os.getenv('LOADAI_WORKER_ID', 'FirstInstance')))
         if cfg and not cfg["enabled"] and not force:
             return {"skipped": True, "reason": "disabled"}
         poll_sec = int(cfg["poll_seconds"]) if cfg and cfg["poll_seconds"] else 5
@@ -210,14 +192,14 @@ async def run_event_tick_for_project(project_id, org_id=None, force: bool = Fals
             for r in due_rows:
                 sec = _INTERVAL_SECONDS.get(str(r["polling_interval"] or "5 minutes"), 300)
                 await conn.execute("UPDATE flw_event_triggers SET next_poll_at = CURRENT_TIMESTAMP + ($1 * INTERVAL '1 second') WHERE flow_id = $2", sec, int(r["flow_id"]))
-        await conn.execute("INSERT INTO flw_project_daemons (org_id, project_id, daemon_name, enabled, poll_seconds, last_tick_at) VALUES (COALESCE($1, (SELECT org_id FROM projects WHERE id = $2)), $2, 'events', TRUE, 5, CURRENT_TIMESTAMP) ON CONFLICT (project_id, daemon_name) DO UPDATE SET last_tick_at = CURRENT_TIMESTAMP", org_id, project_id)
+        await conn.execute("INSERT INTO flw_project_daemons (org_id, project_id, worker_id, daemon_name, enabled, poll_seconds, last_tick_at) VALUES (COALESCE($1, (SELECT org_id FROM projects WHERE id = $2)), $2, $3, 'events', TRUE, 5, CURRENT_TIMESTAMP) ON CONFLICT (worker_id, project_id, daemon_name) DO UPDATE SET last_tick_at = CURRENT_TIMESTAMP", org_id, project_id, (worker_id or os.getenv('LOADAI_WORKER_ID', 'FirstInstance')))
     finally:
         await conn.close()
 
     for r in due_rows:
         fid = int(r["flow_id"])
         try:
-            res = await poll_event_source(EventPollRequest(flow_id=fid, platform=str(r["platform"] or "Local Folder (New File)"), connector_id=str(r["connector_id"] or ""), watch_target=str(r["watch_target"]), cursor_field=str(r["cursor_field"] or "mtime"), event_filter=str(r["event_filter"] or ""), run_workflow=True, delete_after_execution=bool(r.get("delete_after_execution", False)), delete_on_failure=bool(r.get("delete_on_failure", False))))
+            res = await poll_event_source(EventPollRequest(flow_id=fid, platform=str(r["platform"] or "Local Folder (New File)"), connector_id=str(r["connector_id"] or ""), watch_target=str(r["watch_target"]), cursor_field=str(r["cursor_field"] or "mtime"), event_filter=str(r["event_filter"] or ""), run_workflow=True, delete_after_execution=bool(r.get("delete_after_execution", False)), delete_on_failure=bool(r.get("delete_on_failure", False))), org_id, project_id)
             if res.get("new_events_count", 0) > 0:
                 triggered += 1
         except Exception as poll_err:
@@ -230,7 +212,7 @@ async def run_event_tick_for_project(project_id, org_id=None, force: bool = Fals
     if triggered > 0 or status == "failed" or force:
         conn2 = await get_connection()
         try:
-            await conn2.execute("INSERT INTO flw_daemon_logs (org_id, project_id, daemon_name, status, items_checked, items_triggered, duration_ms, details) VALUES (COALESCE($1, (SELECT org_id FROM projects WHERE id = $2)), $2, 'events', $3, $4, $5, $6, $7)", org_id, project_id, status, checked, triggered, dur_ms, details)
+            await conn2.execute("INSERT INTO flw_daemon_logs (org_id, project_id, worker_id, daemon_name, status, items_checked, items_triggered, duration_ms, details) VALUES (COALESCE($1, (SELECT org_id FROM projects WHERE id = $2)), $2, $8, 'events', $3, $4, $5, $6, $7)", org_id, project_id, status, checked, triggered, dur_ms, details, (worker_id or os.getenv('LOADAI_WORKER_ID', 'FirstInstance')))
         finally:
             await conn2.close()
     return {"status": status, "checked": checked, "triggered": triggered, "duration_ms": dur_ms, "details": details}
@@ -242,7 +224,11 @@ async def event_watcher_loop(stop_event, poll_seconds: int = 5):
         try:
             conn = await get_connection()
             try:
-                projs = await conn.fetch("SELECT id, org_id FROM projects")
+                target_pid = os.getenv("LOADAI_PROJECT_ID", "").strip()
+                if target_pid:
+                    projs = await conn.fetch("SELECT id, org_id FROM projects WHERE id::text = $1", target_pid)
+                else:
+                    projs = await conn.fetch("SELECT id, org_id FROM projects")
             finally:
                 await conn.close()
             for pr in projs:

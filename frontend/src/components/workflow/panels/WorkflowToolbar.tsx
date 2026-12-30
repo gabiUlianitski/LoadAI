@@ -1,6 +1,12 @@
-import React from 'react';
-import { Box, Typography, TextField, Button, IconButton } from '@mui/material';
-import { Delete, Save, Download, AccountTree, Star, Tune, PlayArrow, Close, Add } from '@mui/icons-material';
+import React, { useState } from 'react';
+import {
+  Box, Typography, TextField, Button, IconButton, Select, MenuItem, Tooltip,
+  Divider, Menu, ListItemIcon, ListItemText,
+} from '@mui/material';
+import {
+  Delete, Save, Download, AccountTree, Star, Tune, PlayArrow, Close, Add,
+  MoreVert, CleaningServices, TabUnselected, Dns, Folder, CreateNewFolder,
+} from '@mui/icons-material';
 import type { FlowData } from '../workflowHelpers';
 
 interface WorkflowToolbarProps {
@@ -17,7 +23,7 @@ interface WorkflowToolbarProps {
   runningTabKeys: string[];
   isRunning: boolean;
   hasUnsavedChanges: () => boolean;
-  buildFlowSnapshot: (name: string, nList: any[], eList: any[], vList: any[], propsObj: any) => string;
+  buildFlowSnapshot: (name: string, nList: any[], eList: any[], vList: any[], propsObj: any, workerVal?: string) => string;
   switchToTab: (key: string) => void;
   closeTab: (key: string, skipGuard?: boolean) => void;
   setOpenTabs: React.Dispatch<React.SetStateAction<any[]>>;
@@ -30,6 +36,13 @@ interface WorkflowToolbarProps {
   saveCurrentFlow: () => void;
   exportWorkflow: () => void;
   runFlow: () => void;
+  workers?: any[];
+  targetWorker?: string;
+  setTargetWorker?: (v: string) => void;
+  folders?: string[];
+  selectedFolder?: string;
+  onSelectFolder?: (v: string) => void;
+  onOpenNewFolderPrompt?: () => void;
 }
 
 export function WorkflowToolbar({
@@ -37,150 +50,125 @@ export function WorkflowToolbar({
   nodes, edges, flowVariables, wfProperties, runningTabKeys, isRunning,
   hasUnsavedChanges, buildFlowSnapshot, switchToTab, closeTab, setOpenTabs, setActiveTabKey,
   closeCurrentFlow, clearCanvas, deleteFlow, setWfPropsOpen, arrangeFlow, saveCurrentFlow,
-  exportWorkflow, runFlow,
+  exportWorkflow, runFlow, workers = [], targetWorker = 'auto', setTargetWorker,
+  folders = [], selectedFolder = '', onSelectFolder, onOpenNewFolderPrompt,
 }: WorkflowToolbarProps) {
+  const [moreAnchor, setMoreAnchor] = useState<null | HTMLElement>(null);
+  const currentDirty = hasUnsavedChanges();
+  const segBtnSx = {
+    width: 30, height: 30, borderRadius: 1, color: '#94a3b8',
+    transition: 'all 0.14s ease',
+    '&:hover': { color: '#f8fafc', bgcolor: 'rgba(129,140,248,0.16)' },
+    '&.Mui-disabled': { color: '#475569' },
+  };
   return (
-      <Box sx={{
-        position: 'absolute', top: 0, left: leftPanelCollapsed ? 48 : 280, right: 0, height: 50, transition: 'left 0.18s ease',
-        background: 'linear-gradient(135deg, #1a1a2e 0%, #16162a 100%)',
-        borderBottom: '1px solid #2d2d44',
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2, zIndex: 10,
-      }}>
-        {/* Left side - Persistent Open Workflow Tabs */}
-        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1, minWidth: 0, overflowX: 'auto', mr: 1.5, py: 0.5 }}>
-          {openTabs.map((tab) => {
-            const isActive = tab.key === activeTabKey;
-            const label = isActive
-              ? (selectedFlow?.flow_name || newFlowName.trim() || 'New Flow')
-              : (tab.flow?.flow_name || tab.newFlowName.trim() || 'New Flow');
-            const isDirty = isActive
-              ? hasUnsavedChanges()
-              : (Boolean(tab.flow) || tab.nodes.length > 0 || tab.edges.length > 0) &&
-                buildFlowSnapshot(tab.flow?.flow_name || tab.newFlowName || '', tab.nodes, tab.edges, tab.flowVariables, tab.wfProperties) !== tab.lastSavedSnapshot;
-            const isMain = Boolean(isActive ? selectedFlow?.is_main : tab.flow?.is_main);
-            return (
-              <Box
-                key={tab.key}
-                onClick={() => switchToTab(tab.key)}
-                sx={{
-                  display: 'flex', alignItems: 'center', gap: 1,
-                  bgcolor: isActive ? '#252540' : '#16162a',
-                  px: 1.5, py: 0.6, borderRadius: 2, cursor: 'pointer', flexShrink: 0,
-                  border: isActive ? '1px solid #6366f1' : '1px solid #2d2d44',
-                  transition: 'all 0.15s ease',
-                  '&:hover': { bgcolor: '#252540', borderColor: isActive ? '#6366f1' : '#4a4a6a' },
-                }}
-              >
-                <Box sx={{
-                  width: 24, height: 24, borderRadius: 1, color: '#fff',
-                  background: isMain ? 'linear-gradient(135deg, #f59e0b, #fbbf24)' : tab.flow ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : 'linear-gradient(135deg, #22c55e, #4ade80)',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                }}>
-                  {isMain ? <Star sx={{ fontSize: 15 }} /> : tab.flow ? <AccountTree sx={{ fontSize: 14 }} /> : <Add sx={{ fontSize: 15 }} />}
+    <Box sx={{
+      position: 'absolute', top: 0, left: leftPanelCollapsed ? 48 : 280, right: 0, height: 48,
+      transition: 'left 0.18s ease', background: 'linear-gradient(180deg, #16162a 0%, #121223 100%)',
+      borderBottom: '1px solid rgba(148,163,184,0.14)', display: 'flex', alignItems: 'center',
+      justifyContent: 'space-between', px: 1.5, gap: 1.5, zIndex: 10,
+    }}>
+      <Box sx={{ display: 'flex', alignItems: 'flex-end', alignSelf: 'stretch', pt: '10px', pr: 2, mr: 0.5, borderRight: '1px solid rgba(148,163,184,0.22)', flex: 1, minWidth: 0, overflow: 'hidden' }}>
+        {openTabs.map((tab, idx) => {
+          const isActive = tab.key === activeTabKey;
+          const label = isActive ? (selectedFlow?.flow_name || newFlowName.trim() || 'New Flow') : (tab.flow?.flow_name || tab.newFlowName.trim() || 'New Flow');
+          const isDirty = isActive ? currentDirty : (Boolean(tab.flow) || tab.nodes.length > 0 || tab.edges.length > 0) && buildFlowSnapshot(tab.flow?.flow_name || tab.newFlowName || '', tab.nodes, tab.edges, tab.flowVariables, tab.wfProperties, String((tab.flow as any)?.properties?.target_worker || (tab.wfProperties as any)?.target_worker || 'auto')) !== tab.lastSavedSnapshot;
+          const isMain = Boolean(isActive ? selectedFlow?.is_main : tab.flow?.is_main);
+          const isTabRunning = runningTabKeys.includes(tab.key);
+          return (
+            <Tooltip key={tab.key} title={`${label}${isDirty ? ' ? Unsaved' : ''}`} placement="bottom" enterDelay={400}>
+              <Box onClick={() => switchToTab(tab.key)} sx={{
+                display: 'flex', alignItems: 'center', gap: 0.65, flex: isActive ? '0 0 auto' : '1 1 120px', maxWidth: isActive ? 480 : 165, minWidth: isActive ? 140 : 38,
+                height: 38, px: 1.15, ml: idx === 0 ? 0 : '-10px',
+                borderRadius: '10px 10px 0 0', cursor: 'pointer', position: 'relative',
+                zIndex: isActive ? 5 : 1,
+                bgcolor: isActive ? '#252542' : '#17172c',
+                borderTop: isActive ? '2px solid #818cf8' : '1px solid rgba(148,163,184,0.18)',
+                borderLeft: isActive ? '1px solid rgba(129,140,248,0.45)' : '1px solid rgba(148,163,184,0.16)',
+                borderRight: isActive ? '1px solid rgba(129,140,248,0.45)' : '1px solid rgba(148,163,184,0.16)',
+                boxShadow: isActive ? '0 -2px 10px rgba(0,0,0,0.42)' : '-2px 0 6px rgba(0,0,0,0.28)',
+                transition: 'background-color 0.14s ease',
+                '&:hover': { bgcolor: isActive ? '#282848' : '#1f1f3a', zIndex: isActive ? 5 : 3 },
+              }}>
+                <Box sx={{ width: 17, height: 17, borderRadius: 0.75, flexShrink: 0, color: '#fff', background: isMain ? 'linear-gradient(135deg, #f59e0b, #fbbf24)' : tab.flow ? 'linear-gradient(135deg, #6366f1, #8b5cf6)' : 'linear-gradient(135deg, #10b981, #34d399)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  {isMain ? <Star sx={{ fontSize: 10 }} /> : tab.flow ? <AccountTree sx={{ fontSize: 10 }} /> : <Add sx={{ fontSize: 11 }} />}
                 </Box>
-                <Box>
-                  <Typography sx={{ fontSize: 9.5, color: isActive ? '#a5b4fc' : '#707090', lineHeight: 1.1 }}>
-                    {tab.flow ? (isActive ? 'Editing:' : 'Open:') : 'New flow:'}
-                  </Typography>
-                  <Typography sx={{ fontSize: 13, fontWeight: isActive ? 700 : 500, color: isActive ? '#f8fafc' : '#cbd5e1', lineHeight: 1.2, maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: 0.75 }}>
-                    <span>{label}</span>{isDirty && <Box component="span" title="Unsaved changes" sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: '#f59e0b', flexShrink: 0 }} />}
-                    {runningTabKeys.includes(tab.key) && (
-                      <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: '#22c55e', boxShadow: '0 0 8px #22c55e', flexShrink: 0 }} />
-                    )}
-                  </Typography>
-                </Box>
-                <IconButton
-                  size="small"
-                  onClick={(e) => { e.stopPropagation(); closeTab(tab.key); }}
-                  title="Close tab"
-                  sx={{ p: 0.25, ml: 0.25, color: '#94a3b8', '&:hover': { color: '#ef4444', bgcolor: 'rgba(239,68,68,0.14)' } }}
-                >
-                  <Close sx={{ fontSize: 14 }} />
+                <Typography sx={{ fontSize: 12.5, fontWeight: isActive ? 600 : 500, color: isActive ? '#f8fafc' : '#94a3b8', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 }}>
+                  {label}
+                </Typography>
+                {isTabRunning ? <Box sx={{ width: 7, height: 7, borderRadius: '50%', bgcolor: '#22c55e', boxShadow: '0 0 8px #22c55e', flexShrink: 0 }} /> : isDirty ? <Box sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#f59e0b', flexShrink: 0 }} /> : null}
+                <IconButton size="small" onClick={(e) => { e.stopPropagation(); closeTab(tab.key); }} sx={{ p: 0.2, flexShrink: 0, color: '#64748b', '&:hover': { color: '#f87171', bgcolor: 'rgba(239,68,68,0.16)' } }}>
+                  <Close sx={{ fontSize: 12 }} />
                 </IconButton>
               </Box>
-            );
-          })}
-
-          {!selectedFlow && (
-            <Box sx={{
-              display: 'flex', alignItems: 'center', gap: 1,
-              bgcolor: '#1a3a1a', px: 1.5, py: 0.5, borderRadius: 2,
-              border: '1px solid #22c55e', flexShrink: 0,
-            }}>
-              <TextField
-                size="small"
-                placeholder="New flow name..."
-                value={newFlowName}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setNewFlowName(val);
-                  if (!activeTabKey) {
-                    const newKey = `new-${Date.now()}`;
-                    const snap = buildFlowSnapshot('', nodes, edges, flowVariables, wfProperties);
-                    setOpenTabs((prev) => [...prev, { key: newKey, flow: null, newFlowName: val, nodes, edges, flowVariables, wfProperties, lastSavedSnapshot: snap }]);
-                    setActiveTabKey(newKey);
-                  }
-                }}
-                variant="standard"
-                sx={{
-                  width: 140,
-                  '& .MuiInput-root': { color: '#e0e0e0', fontSize: 13, fontWeight: 600 },
-                  '& .MuiInput-underline:before': { borderBottomColor: '#3d3d54' },
-                  '& .MuiInput-underline:after': { borderBottomColor: '#22c55e' },
-                }}
-              />
-            </Box>
-          )}
+            </Tooltip>
+          );
+        })}
+        {!selectedFlow && (
+          <Box sx={{ display: 'flex', alignItems: 'center', height: 32, px: 1.25, borderRadius: 1.5, bgcolor: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.45)', flexShrink: 0 }}>
+            <TextField size="small" placeholder="Name new workflow..." value={newFlowName} onChange={(e) => {
+              const val = e.target.value; setNewFlowName(val);
+              if (!activeTabKey) { const k = `new-${Date.now()}`; setOpenTabs((p) => [...p, { key: k, flow: null, newFlowName: val, nodes, edges, flowVariables, wfProperties, lastSavedSnapshot: buildFlowSnapshot('', nodes, edges, flowVariables, wfProperties) }]); setActiveTabKey(k); }
+            }} variant="standard" InputProps={{ disableUnderline: true }} sx={{ width: 135, '& .MuiInput-input': { color: '#ecfdf5', fontSize: 12.5, fontWeight: 600, py: 0 } }} />
+          </Box>
+        )}
+      </Box>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexShrink: 0, pl: 0.5 }}>
+        {/* 5. Rest of functionalities pill */}
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, px: 0.5, height: 32, borderRadius: 1.5, bgcolor: '#1b1b32', border: '1px solid rgba(148,163,184,0.18)' }}>
+          <Tooltip title="Workflow Properties & Logging"><IconButton size="small" onClick={() => setWfPropsOpen(true)} sx={segBtnSx}><Tune sx={{ fontSize: 16 }} /></IconButton></Tooltip>
+          <Tooltip title="Auto-Arrange Canvas"><span><IconButton size="small" onClick={arrangeFlow} disabled={nodes.length === 0} sx={segBtnSx}><AccountTree sx={{ fontSize: 16 }} /></IconButton></span></Tooltip>
+          <Tooltip title="More Flow Actions"><IconButton size="small" onClick={(e) => setMoreAnchor(e.currentTarget)} sx={segBtnSx}><MoreVert sx={{ fontSize: 16 }} /></IconButton></Tooltip>
         </Box>
+        <Menu anchorEl={moreAnchor} open={Boolean(moreAnchor)} onClose={() => setMoreAnchor(null)} PaperProps={{ sx: { mt: 0.75, minWidth: 185, bgcolor: '#1e1e36', color: '#e2e8f0', border: '1px solid #334155', borderRadius: 2 } }}>
+          <MenuItem onClick={() => { setMoreAnchor(null); exportWorkflow(); }} sx={{ fontSize: 13 }}><ListItemIcon><Download sx={{ fontSize: 17, color: '#94a3b8' }} /></ListItemIcon><ListItemText>Export Workflow JSON</ListItemText></MenuItem>
+          <MenuItem onClick={() => { setMoreAnchor(null); clearCanvas(); }} sx={{ fontSize: 13 }}><ListItemIcon><CleaningServices sx={{ fontSize: 17, color: '#94a3b8' }} /></ListItemIcon><ListItemText>Clear Canvas</ListItemText></MenuItem>
+          {selectedFlow && <Divider sx={{ borderColor: '#334155', my: 0.5 }} />}
+          {selectedFlow && <MenuItem onClick={() => { setMoreAnchor(null); deleteFlow(selectedFlow); }} sx={{ fontSize: 13, color: '#f87171' }}><ListItemIcon><Delete sx={{ fontSize: 17, color: '#f87171' }} /></ListItemIcon><ListItemText>Delete Workflow</ListItemText></MenuItem>}
+        </Menu>
 
-        {/* Right side - Actions */}
-        <Box sx={{ display: 'flex', gap: 1 }}>
-          <Button size="small" variant="outlined" startIcon={<Close />} onClick={() => closeCurrentFlow()}
-            sx={{ color: '#e0e0e0', borderColor: '#3d3d54', '&:hover': { borderColor: '#ef4444', color: '#ef4444' } }}>
-            Close
-          </Button>
-          <Button size="small" variant="outlined" startIcon={<Delete />} onClick={clearCanvas}
-            sx={{ color: '#e0e0e0', borderColor: '#3d3d54', '&:hover': { borderColor: '#ef4444', color: '#ef4444' } }}>
-            Clear
-          </Button>
-          {selectedFlow && (
-            <Button size="small" variant="outlined" startIcon={<Delete />} onClick={() => deleteFlow(selectedFlow)}
-              sx={{ color: '#ef4444', borderColor: 'rgba(239,68,68,0.5)', '&:hover': { borderColor: '#ef4444', bgcolor: 'rgba(239,68,68,0.12)' } }}>
-              Delete Flow
-            </Button>
+        {/* 4 & 3. Server Instances Dropdown + Run */}
+        <Box sx={{ display: 'flex', alignItems: 'center', bgcolor: '#1e1e36', border: '1px solid rgba(129,140,248,0.35)', borderRadius: 1.5, overflow: 'hidden', height: 32 }}>
+          {setTargetWorker && (
+            <Select size="small" value={targetWorker || 'auto'} onChange={(e) => setTargetWorker(String(e.target.value))} renderValue={(val) => (
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.6 }}>
+                <Dns sx={{ fontSize: 13, color: '#818cf8' }} />
+                <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#e2e8f0' }}>{val === 'auto' ? (workers.length === 0 ? 'Local Server' : 'Auto') : String(val)}</Typography>
+              </Box>
+            )} sx={{ height: 32, minWidth: 96, maxWidth: 145, color: '#e2e8f0', fontSize: 12, '& .MuiOutlinedInput-notchedOutline': { border: 'none' }, '& .MuiSelect-select': { py: 0, pl: 1, pr: '24px !important' }, '& .MuiSelect-icon': { color: '#94a3b8', right: 4 } }}>
+              <MenuItem value="auto">{workers.length === 0 ? "Local Server (No Instance)" : "Server: Auto (Best Available)"}</MenuItem>
+              {workers.map((w: any) => (<MenuItem key={w.worker_id} value={w.worker_id}>{w.worker_id} ({w.status === 'online' ? `CPU ${Math.round(w.cpu_percent || 0)}% ? ${w.active_jobs}/${w.max_concurrent_jobs}` : 'offline'})</MenuItem>))}
+            </Select>
           )}
-          <Button size="small" variant="outlined" startIcon={<Tune />} onClick={() => setWfPropsOpen(true)} sx={{ color: '#93c5fd', borderColor: 'rgba(59,130,246,0.5)', '&:hover': { borderColor: '#3b82f6', bgcolor: 'rgba(59,130,246,0.12)' } }}>Properties</Button>
-          <Button size="small" variant="outlined" startIcon={<AccountTree />} onClick={arrangeFlow}
-            disabled={nodes.length === 0}
-            sx={{ color: '#c4b5fd', borderColor: 'rgba(139,92,246,0.5)', '&:hover': { borderColor: '#8b5cf6', bgcolor: 'rgba(139,92,246,0.12)' } }}>
-            Arrange Flow
-          </Button>
-          <Button size="small" variant="contained" startIcon={<Save />} onClick={() => saveCurrentFlow()}
-            sx={{ bgcolor: '#22c55e', '&:hover': { bgcolor: '#16a34a' } }}>
-            Save
-          </Button>
-          <Button size="small" variant="outlined" startIcon={<Download />} onClick={exportWorkflow}
-            sx={{ color: '#e0e0e0', borderColor: '#3d3d54', '&:hover': { borderColor: '#6366f1' } }}>
-            Export
-          </Button>
-          <Button 
-            size="small" 
-            variant="contained" 
-            startIcon={isRunning ? <Close /> : <PlayArrow />} 
-            onClick={runFlow}
-            sx={{ 
-              bgcolor: isRunning ? '#ef4444' : '#6366f1', 
-              '&:hover': { bgcolor: isRunning ? '#dc2626' : '#5558dd' },
-              animation: isRunning ? 'pulse-btn 1s infinite' : 'none',
-              '@keyframes pulse-btn': {
-                '0%, 100%': { opacity: 1 },
-                '50%': { opacity: 0.7 },
-              },
-            }}
-          >
+          <Button size="small" variant="contained" startIcon={isRunning ? <Close sx={{ fontSize: 16 }} /> : <PlayArrow sx={{ fontSize: 16 }} />} onClick={runFlow} sx={{ height: 32, px: 1.75, minWidth: 74, flexShrink: 0, borderRadius: 0, textTransform: 'none', fontWeight: 600, fontSize: 12.5, bgcolor: isRunning ? '#ef4444' : '#6366f1', '&:hover': { bgcolor: isRunning ? '#dc2626' : '#4f46e5' } }}>
             {isRunning ? 'Stop' : 'Run'}
           </Button>
         </Box>
+
+        {/* 2. Save */}
+        <Button size="small" variant="contained" startIcon={<Save sx={{ fontSize: 16 }} />} onClick={() => saveCurrentFlow()} sx={{ height: 32, px: 1.5, borderRadius: 1.5, textTransform: 'none', fontWeight: 600, fontSize: 12.5, bgcolor: '#16a34a', '&:hover': { bgcolor: '#15803d' } }}>
+          Save{currentDirty && <Box component="span" sx={{ width: 6, height: 6, borderRadius: '50%', bgcolor: '#fde047', ml: 0.75 }} />}
+        </Button>
+
+        {/* 1. Separate Close (X) button at far right */}
+        <Tooltip title="Close Workflow">
+          <IconButton
+            size="small"
+            onClick={() => closeCurrentFlow()}
+            sx={{
+              width: 32,
+              height: 32,
+              borderRadius: 1.5,
+              color: '#94a3b8',
+              bgcolor: '#1b1b32',
+              border: '1px solid rgba(148,163,184,0.22)',
+              '&:hover': { color: '#f87171', bgcolor: 'rgba(239,68,68,0.16)', borderColor: 'rgba(239,68,68,0.5)' },
+            }}
+          >
+            <Close sx={{ fontSize: 16 }} />
+          </IconButton>
+        </Tooltip>
       </Box>
+    </Box>
   );
 }

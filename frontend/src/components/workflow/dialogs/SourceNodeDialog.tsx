@@ -1,11 +1,17 @@
+import { TextSourceStudioPanel } from './TextSourceStudioPanel';
 import { runComponentValidation } from '../componentValidation';
 import React, { useEffect, useState } from 'react';
 import {
   Box, Button, Checkbox, Chip, CircularProgress, IconButton, MenuItem, Select, TextField, Typography,
 } from '@mui/material';
-import { Close, InsertDriveFile, Refresh, Check, Storage, Message } from '@mui/icons-material';
+import { LinearProgress } from '@mui/material';
+import { Close, HelpOutline, InsertDriveFile, Refresh, Check, Storage, Message, AutoFixHigh } from '@mui/icons-material';
+import SourceNodeHelpModal from './SourceNodeHelpModal';
 import ConnectorSelect from '../panels/ConnectorSelect';
 import JsonPathBuilderModal from './JsonPathBuilderModal';
+import FilenameRegexBuilderModal from './FilenameRegexBuilderModal';
+import { JsonSourceStudioPanel } from '../panels/JsonSourceStudioPanel';
+import { CsvSourceStudioPanel } from '../panels/CsvSourceStudioPanel';
 import { SqlFilterBuilderPanel } from '../panels/SqlFilterBuilderPanel';
 import { Connector, ConnectorCategory, connectorsApi } from '../../../lib/connectors';
 import { API_BASE_URL } from '../../../config';
@@ -37,6 +43,7 @@ function extractFieldsFromRecord(rec: Record<string, any>): ParsedField[] {
 }
 
 export default function SourceNodeDialog({ node, component, onSave, onClose }: SourceNodeDialogProps) {
+  const [helpOpen, setHelpOpen] = React.useState(false);
   const [config, setConfig] = useState<Record<string, any>>({
     node_name: (node.config || {}).node_name || component?.name || 'Source',
     connector_id: (node.config || {}).connector_id || '',
@@ -54,11 +61,41 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
   const [loadingConnector, setLoadingConnector] = useState(false);
   const [detectingFields, setDetectingFields] = useState(false);
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [regexBuilderOpen, setRegexBuilderOpen] = useState(false);
+  const [availableJsonFiles, setAvailableJsonFiles] = useState<string[]>([]);
+  useEffect(() => {
+    const cid = String(config.connector_id || '').trim();
+    if (!cid || !connectorMeta) {
+      setAvailableJsonFiles([]);
+      return;
+    }
+    const fpSingle = String((connectorMeta?.config as any)?.file_path || '').trim();
+    if (fpSingle) {
+      const base = fpSingle.split(/[\\/]/).pop() || fpSingle;
+      setAvailableJsonFiles([base]);
+      return;
+    }
+    let cancelled = false;
+    fetch(`${API_BASE_URL}/api/filesystem/connector-files/${encodeURIComponent(cid)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        const raw = Array.isArray(data.files) ? data.files : Array.isArray(data) ? data : [];
+        const files = raw.map((f: any) => (typeof f === 'string' ? f : String(f?.name || ''))).filter(Boolean);
+        setAvailableJsonFiles(files);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [config.connector_id, connectorMeta]);
+  const [sampleJsonRecords, setSampleJsonRecords] = useState<any[]>([]);
+  const [csvStats, setCsvStats] = useState<{ total_parsed?: number; skipped_rows?: number; ragged_rows?: number; warnings?: string[] } | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ text: string; error?: boolean } | null>(null);
+  useEffect(() => { setStatusMsg(null); }, [config.source_file]);
   const [dbTables, setDbTables] = useState<any[]>([]);
   const [loadingDbTables, setLoadingDbTables] = useState(false);
   const [dbSourceMode, setDbSourceMode] = useState<'table' | 'sql'>((node.config || {}).sql_query ? 'sql' : 'table');
   const [activeTab, setActiveTab] = useState<'basic' | 'advanced'>('basic');
+  const [pdfSubTab, setPdfSubTab] = useState<'fields' | 'samples'>('fields');
 
   const fetchDbTables = React.useCallback((conn: Connector | null) => {
     if (!conn || !['rdb', 'db'].includes(String(conn.category || '').toLowerCase())) {
@@ -125,19 +162,27 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
   const connPatternLower = String(cc.file_pattern || cc.file_path || cc.filename || '').trim().toLowerCase();
   const srcFileLower = String(config.source_file || '').trim().toLowerCase();
   const isPdfFormat = rawFormat === 'pdf' || srcFileLower.endsWith('.pdf') || (rawFormat === 'auto' && connPatternLower.endsWith('.pdf'));
-  const fileFormat = isPdfFormat ? 'pdf' : rawFormat;
-  const isJsonFormat = !isPdfFormat && (fileFormat === 'json' || fileFormat === 'jsonl' || fileFormat === 'auto');
+  const isTxtFormat = !isPdfFormat && (rawFormat === 'txt' || srcFileLower.endsWith('.txt') || srcFileLower.endsWith('.md') || srcFileLower.endsWith('.log') || (rawFormat === 'auto' && (connPatternLower.endsWith('.txt') || connPatternLower.endsWith('.md') || connPatternLower.endsWith('.log'))));
+  const fileFormat = isPdfFormat ? 'pdf' : isTxtFormat ? 'txt' : rawFormat;
+  const isJsonFormat = !isPdfFormat && !isTxtFormat && (fileFormat === 'json' || fileFormat === 'jsonl' || fileFormat === 'auto');
   const jsonParser = String(config.json_parser || cc.json_parser || 'auto').toLowerCase();
   const pdfMode = String(config.pdf_mode || cc.pdf_mode || 'per_page').toLowerCase();
 
   const rootLabel = jsonParser === 'jsonata' ? 'JSONata Query Expression (optional)' : jsonParser === 'ijson' ? 'ijson Stream Prefix (optional)' : 'JSON Root Path (optional)';
   const rootPlaceholder = jsonParser === 'jsonata' ? 'e.g. payload.orders[amount > 0]' : jsonParser === 'ijson' ? 'e.g. records.item or item' : 'e.g. records or payload.items';
 
-  const handleDetectSchema = async () => {
+  const [pdfHasMore, setPdfHasMore] = useState(false);
+  const [loadingMorePdf, setLoadingMorePdf] = useState(false);
+
+  const handleDetectSchema = async (overrideFile?: string, appendNextPdf = false) => {
     setStatusMsg(null);
     if (!connectorMeta) { setStatusMsg({ text: 'Select a connector first.', error: true }); return; }
     if (isFileOrStorage) {
-      const fileName = String(config.source_file || '').trim();
+      const fileName = String(overrideFile || config.file_pattern || config.filename || config.source_file || '').trim();
+      if (!fileName && !cc.file_path) {
+        setStatusMsg({ text: 'Enter a File Name, Glob Mask (e.g. *.json), or Regex (re:...) first.', error: true });
+        return;
+      }
       setDetectingFields(true);
       try {
         if (isJsonFormat) {
@@ -156,6 +201,8 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
             return;
           }
           const data = await res.json();
+          setAvailableJsonFiles(Array.isArray(data.available_files) ? data.available_files : []);
+          setSampleJsonRecords(Array.isArray(data.records) ? data.records : []);
           const firstRow = Array.isArray(data.records) && data.records.length > 0 ? data.records[0] : null;
           if (firstRow && typeof firstRow === 'object') {
             const fields = extractFieldsFromRecord(firstRow);
@@ -166,16 +213,37 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
             setStatusMsg({ text: 'No records matched the current path/filter expression.', error: true });
           }
         } else if (isPdfFormat) {
-          const params = new URLSearchParams({ limit: '5' });
-          if (fileName) params.set('file_name', fileName);
-          const res = await fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(connectorMeta.id)}?${params}`);
+          const nextOffset = appendNextPdf ? sampleJsonRecords.length : 0;
+          if (appendNextPdf) setLoadingMorePdf(true);
+          const res = await fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(connectorMeta.id)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              limit: 20,
+              offset: nextOffset,
+              file_name: fileName || undefined,
+              pdf_options: {
+                pdf_mode: pdfMode,
+                page_range: config.page_range || 'all',
+                skip_empty_pages: config.skip_empty_pages !== false,
+                include_metadata: config.include_metadata !== false,
+                strip_headers_footers: config.strip_headers_footers !== false,
+                extract_sections: config.extract_sections !== false,
+                skip_toc_pages: Boolean(config.skip_toc_pages),
+              },
+            }),
+          });
           if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             setStatusMsg({ text: err.detail || 'Could not preview PDF file from connector.', error: true });
             return;
           }
           const data = await res.json();
-          const firstRow = Array.isArray(data.rows) && data.rows.length > 0 ? data.rows[0] : null;
+          const sRows = Array.isArray(data.sample_rows) ? data.sample_rows : (Array.isArray(data.rows) ? data.rows : []);
+          const combinedRows = appendNextPdf ? [...sampleJsonRecords, ...sRows] : sRows;
+          setSampleJsonRecords(combinedRows);
+          setPdfHasMore(Boolean(data.has_more));
+          const firstRow = sRows.length > 0 ? sRows[0] : null;
           const includeMeta = config.include_metadata !== false;
           const pdfFields: ParsedField[] = [
             { name: 'text', type: 'string', sample: firstRow?.text ? String(firstRow.text).slice(0, 80) : 'Extracted PDF text' },
@@ -207,17 +275,64 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
             output_fields: names,
           }));
           setStatusMsg({ text: `Detected ${pdfFields.length} PDF field(s) from ${data.fileName || fileName || 'PDF document'}.` });
+        } else if (isTxtFormat) {
+          const nextOffset = appendNextPdf ? sampleJsonRecords.length : 0;
+          if (appendNextPdf) setLoadingMorePdf(true);
+          const res = await fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(connectorMeta.id)}`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              limit: 20, offset: nextOffset, file_name: fileName || config.source_file || undefined,
+              text_options: { text_mode: config.text_mode, encoding: config.encoding, skip_leading_lines: config.skip_leading_lines ?? 0, skip_empty_lines: config.skip_empty_lines !== false, trim_whitespace: config.trim_whitespace !== false, strip_frontmatter: config.strip_frontmatter !== false, include_metadata: config.include_metadata !== false, chunk_size: config.chunk_size ?? 1000, chunk_overlap: config.chunk_overlap ?? 150, log_levels: config.log_levels || 'ALL', regex_filter: config.regex_filter || '', regex_mode: config.regex_mode || 'include' },
+            }),
+          });
+          if (!res.ok) { const err = await res.json().catch(() => ({})); setStatusMsg({ text: err.detail || 'Could not preview text file.', error: true }); return; }
+          const data = await res.json();
+          const sRows = Array.isArray(data.sample_rows) ? data.sample_rows : (Array.isArray(data.rows) ? data.rows : []);
+          const combinedRows = appendNextPdf ? [...sampleJsonRecords, ...sRows] : sRows;
+          setSampleJsonRecords(combinedRows);
+          setPdfHasMore(Boolean(data.has_more));
+          const firstRow = combinedRows.length > 0 ? combinedRows[0] : null;
+          const fields = firstRow && typeof firstRow === 'object' ? extractFieldsFromRecord(firstRow) : [];
+          if (fields.length > 0) {
+            const names = fields.map((f: ParsedField) => f.name);
+            setConfig((prev) => ({ ...prev, parsed_fields: fields, selected_fields: names, in_fields: names, output_fields: names }));
+            setStatusMsg({ text: `Detected ${fields.length} field(s) from ${data.file_name || fileName || 'text file'}.` });
+          } else { setStatusMsg({ text: 'No records matched the current text/log filter settings.', error: true }); }
         } else {
-          const params = new URLSearchParams({ limit: '5' });
-          if (fileName) params.set('file_name', fileName);
-          const res = await fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(connectorMeta.id)}?${params}`);
+          const res = await fetch(`${API_BASE_URL}/api/filesystem/connector-preview/${encodeURIComponent(connectorMeta.id)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              limit: 8,
+              file_name: fileName || config.source_file || undefined,
+              csv_options: {
+                override_connector: true,
+                has_header: config.csv_has_header,
+                custom_headers: config.csv_custom_headers,
+                delimiter: config.csv_delimiter,
+                encoding: config.csv_encoding,
+                quotechar: config.csv_quotechar,
+                escapechar: config.csv_escapechar,
+                skip_rows: config.csv_skip_rows,
+                skip_empty_lines: config.csv_skip_empty_lines,
+                trim_whitespace: config.csv_trim_whitespace,
+                comment_char: config.csv_comment_char,
+                bad_line_mode: config.csv_bad_line_mode,
+                decimal_separator: config.csv_decimal_separator,
+                null_tokens: config.csv_null_tokens,
+              },
+            }),
+          });
           if (!res.ok) {
             const err = await res.json().catch(() => ({}));
             setStatusMsg({ text: err.detail || 'Could not preview fields from connector.', error: true });
             return;
           }
           const data = await res.json();
-          const firstRow = Array.isArray(data.rows) && data.rows.length > 0 ? data.rows[0] : null;
+          const sRows = Array.isArray(data.sample_rows) ? data.sample_rows : (Array.isArray(data.rows) ? data.rows : []);
+          setSampleJsonRecords(sRows);
+          setCsvStats(data.csv_stats || null);
+          const firstRow = sRows.length > 0 ? sRows[0] : null;
           const fields = firstRow && typeof firstRow === 'object'
             ? extractFieldsFromRecord(firstRow)
             : Array.isArray(data.columns)
@@ -225,7 +340,7 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
               : [];
           if (fields.length > 0) {
             const names = fields.map((f: ParsedField) => f.name);
-            setConfig((prev) => ({ ...prev, parsed_fields: fields, selected_fields: names, in_fields: names, output_fields: names }));
+            setConfig((prev) => ({ ...prev, _parsed_fields: fields, parsed_fields: fields, selected_fields: names, in_fields: names, output_fields: names }));
             setStatusMsg({ text: `Detected ${fields.length} field(s) from ${data.fileName || fileName || 'connector'}.` });
           } else {
             setStatusMsg({ text: 'No fields detected in sample file.', error: true });
@@ -235,6 +350,7 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
         setStatusMsg({ text: e?.message || 'Error previewing fields.', error: true });
       } finally {
         setDetectingFields(false);
+        setLoadingMorePdf(false);
       }
     }
   };
@@ -244,47 +360,55 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
   const toggleField = (name: string) => setConfig({ ...config, selected_fields: selectedFields.includes(name) ? selectedFields.filter((f) => f !== name) : [...selectedFields, name] });
 
   return (
-    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', maxHeight: '88vh', bgcolor: '#141424', color: '#f8fafc' }}>
+    <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%', maxHeight: '88vh', bgcolor: '#131526', color: '#f8fafc', WebkitFontSmoothing: 'antialiased', MozOsxFontSmoothing: 'grayscale' }}>
       <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', px: 2.5, py: 1.5, borderBottom: '1px solid #2d2d4a', bgcolor: '#1a1a2e', flexShrink: 0 }}>
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25 }}>
           {isDatabase ? <Storage sx={{ color: '#60a5fa' }} /> : isMessage ? <Message sx={{ color: '#f472b6' }} /> : <InsertDriveFile sx={{ color: '#34d399' }} />}
           <Box>
             <Typography sx={{ fontSize: 16, fontWeight: 600 }}>{component?.name || 'Source Component'}</Typography>
-            <Typography sx={{ fontSize: 12, color: '#94a3b8' }}>Inherits connection & format settings from the selected connector</Typography>
+            <Typography sx={{ fontSize: 12.5, color: '#cbd5e1' }}>Inherits connection & format settings from the selected connector</Typography>
           </Box>
         </Box>
-        <IconButton onClick={onClose} size="small" sx={{ color: '#94a3b8' }}><Close /></IconButton>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+          <IconButton
+            onClick={() => setHelpOpen(true)}
+            size="small"
+            title="Open File / Storage Source User Guide"
+            sx={{
+              color: '#a5b4fc',
+              border: '1px solid rgba(165, 180, 252, 0.35)',
+              bgcolor: 'rgba(99, 102, 241, 0.14)',
+              '&:hover': { bgcolor: 'rgba(99, 102, 241, 0.28)', color: '#ffffff' },
+            }}
+          >
+            <HelpOutline fontSize="small" />
+          </IconButton>
+          <IconButton onClick={onClose} size="small" sx={{ color: '#94a3b8' }}><Close /></IconButton>
+        </Box>
       </Box>
 
-      {isDatabase && (
+      {connectorMeta && (
         <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', borderBottom: '1px solid #2d2d4a', bgcolor: '#17172b', flexShrink: 0 }}>
-          {(['basic', 'advanced'] as const).map((t) => {
-            const active = activeTab === t;
-            const hasFilter = Boolean(String(config.sql_filter || '').trim());
+          {([
+            { id: 'basic' as const, label: 'General' },
+            { id: 'advanced' as const, label: isDatabase ? 'Table & Query' : isMessage ? 'Stream & Schema' : isJsonFormat ? 'JSON Settings' : fileFormat === 'csv' ? 'CSV Settings' : isPdfFormat ? 'PDF Settings' : `${fileFormat.toUpperCase()} Settings` },
+          ]).map((t) => {
+            const active = activeTab === t.id;
+            const badge = t.id === 'advanced' ? (isDatabase && String(config.sql_filter || '').trim() ? 'Filter Active' : selectedFields.length > 0 ? `${selectedFields.length} fields` : '') : '';
             return (
-              <Box
-                key={t}
-                onClick={() => setActiveTab(t)}
-                sx={{
-                  py: 1.25, textAlign: 'center', cursor: 'pointer', fontSize: 13.5, fontWeight: 700,
-                  color: active ? '#a5b4fc' : '#94a3b8',
-                  borderBottom: active ? '2.5px solid #818cf8' : '2.5px solid transparent',
-                  bgcolor: active ? 'rgba(99, 102, 241, 0.08)' : 'transparent',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1,
-                }}
-              >
-                <span>{t === 'basic' ? 'Basic' : 'Advanced'}</span>
-                {t === 'advanced' && hasFilter && (
-                  <Chip size="small" label="Filter Active" sx={{ height: 18, fontSize: 10, bgcolor: 'rgba(16,185,129,0.18)', color: '#6ee7b7', fontWeight: 700 }} />
-                )}
+              <Box key={t.id} onClick={() => {
+                  setActiveTab(t.id);
+                }} sx={{ py: 1.25, textAlign: 'center', cursor: 'pointer', fontSize: 13.5, fontWeight: 700, color: active ? '#a5b4fc' : '#94a3b8', borderBottom: active ? '2.5px solid #818cf8' : '2.5px solid transparent', bgcolor: active ? 'rgba(99, 102, 241, 0.08)' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 1 }}>
+                <span>{t.label}</span>
+                {badge && <Chip size="small" label={badge} sx={{ height: 18, fontSize: 10, bgcolor: 'rgba(16,185,129,0.18)', color: '#6ee7b7', fontWeight: 700 }} />}
               </Box>
             );
           })}
         </Box>
       )}
 
-      <Box sx={{ flex: 1, overflowY: 'auto', p: 2.5, display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {isDatabase && activeTab === 'advanced' ? (
+      <Box sx={{ height: '72vh', overflowY: 'auto', overflowX: 'hidden', p: 2.5, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {activeTab === 'advanced' && isDatabase ? (
           <SqlFilterBuilderPanel
             connectorId={config.connector_id || ''}
             tableName={config.table_name || ''}
@@ -294,91 +418,99 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
             onChangeFilter={(val) => setConfig((prev) => ({ ...prev, sql_filter: val }))}
           />
         ) : (<>
-        <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap', p: 2, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #2d2d4a' }}>
-          <Box sx={{ flex: 1, minWidth: 220 }}>
-            <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 0.5, fontWeight: 500 }}>Node Name</Typography>
-            <TextField fullWidth size="small" value={config.node_name || ''} onChange={(e) => setConfig({ ...config, node_name: e.target.value })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
+        <Box sx={{ display: (!connectorMeta || activeTab === 'basic') ? 'flex' : 'none', flexDirection: 'column', gap: 1.75, p: 2.25, bgcolor: '#181b30', borderRadius: 2.5, border: '1px solid #313558' }}>
+          <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
+            <Box sx={{ flex: 1, minWidth: 220 }}>
+              <Typography sx={{ fontSize: 13, color: '#f8fafc', mb: 0.7, fontWeight: 600 }}>Node Name <span style={{ color: '#ef4444' }}>*</span></Typography>
+              <TextField fullWidth size="small" placeholder="e.g. Load Customer Orders" value={config.node_name || ''} onChange={(e) => setConfig({ ...config, node_name: e.target.value })} sx={{ '& .MuiOutlinedInput-root': { height: 40, bgcolor: '#0e101f', color: '#ffffff', fontSize: 13.5, borderRadius: 2, '& fieldset': { borderColor: '#35385c' } } }} />
+            </Box>
+            <Box sx={{ flex: 1.6, minWidth: 260 }}>
+              <Typography sx={{ fontSize: 13, color: '#f8fafc', mb: 0.7, fontWeight: 600 }}>Connector <span style={{ color: '#ef4444' }}>*</span></Typography>
+              <ConnectorSelect value={config.connector_id || ''} categories={allowedCategories} onChange={(id) => setConfig({ ...config, connector_id: id })} sx={{ height: 40, bgcolor: '#0e101f', color: '#ffffff', fontSize: 13.5, borderRadius: 2, '& fieldset': { borderColor: '#35385c' } }} />
+            </Box>
           </Box>
-          <Box sx={{ flex: 1.5, minWidth: 260 }}>
-            <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 0.5, fontWeight: 500 }}>Connector <span style={{ color: '#ef4444' }}>*</span></Typography>
-            <ConnectorSelect value={config.connector_id || ''} categories={allowedCategories} onChange={(id) => setConfig({ ...config, connector_id: id })} sx={{ bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } }} />
-          </Box>
-        </Box>
 
-        {loadingConnector && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: '#94a3b8', fontSize: 13 }}><CircularProgress size={16} /> Loading connector definitions...</Box>}
-
-        {connectorMeta && (
-          <Box sx={{ px: 2, py: 1.1, bgcolor: '#17172b', borderRadius: 2, border: '1px solid #2b2b46', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
-              <Chip size="small" label={connectorMeta.provider_label || connectorMeta.provider} sx={{ height: 22, bgcolor: 'rgba(99, 102, 241, 0.18)', color: '#a5b4fc', fontWeight: 700, fontSize: 11 }} />
-              {cc.host && (
-                <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', fontFamily: 'monospace' }}>
-                  {cc.host}{cc.database ? ` / ${cc.database}` : ''}
-                </Typography>
-              )}
-              {(cc.directory || cc.file_path) && (
-                <Typography sx={{ fontSize: 12, color: '#cbd5e1', fontFamily: 'monospace', wordBreak: 'break-all' }}>
-                  {cc.directory || cc.file_path}
-                </Typography>
-              )}
+          {connectorMeta && (
+            <Box sx={{ px: 1.75, py: 1.15, bgcolor: '#101222', borderRadius: 2, border: '1px solid #2c3052', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1.5 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.25, flexWrap: 'wrap', minWidth: 0, flex: 1 }}>
+                <Chip size="small" label={connectorMeta.provider_label || connectorMeta.provider} sx={{ height: 24, bgcolor: 'rgba(99,102,241,0.22)', color: '#c7d2fe', fontWeight: 700, fontSize: 11.5, border: '1px solid rgba(129,140,248,0.35)' }} />
+                {(cc.directory || cc.file_path) && (
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75, minWidth: 0 }}>
+                    <Typography sx={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#94a3b8' }}>Path:</Typography>
+                    <Typography sx={{ fontSize: 13, color: '#f1f5f9', fontFamily: 'monospace', fontWeight: 500, wordBreak: 'break-all' }}>{cc.directory || cc.file_path}</Typography>
+                  </Box>
+                )}
+                {cc.host && (
+                  <Typography sx={{ fontSize: 13, color: '#f1f5f9', fontFamily: 'monospace' }}>
+                    {cc.host}{cc.database ? ` / ${cc.database}` : ''}
+                  </Typography>
+                )}
+              </Box>
               {isFileOrStorage && (
-                <>
-                  <Chip size="small" label={fileFormat.toUpperCase()} sx={{ height: 21, bgcolor: '#23233d', color: '#a5b4fc', fontSize: 11, fontWeight: 700 }} />
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                  <Chip size="small" label={fileFormat.toUpperCase()} sx={{ height: 23, bgcolor: '#1e223d', color: '#a5b4fc', fontSize: 11.5, fontWeight: 700 }} />
                   {!isPdfFormat && (
-                    <Chip size="small" label={cc.encoding || 'utf-8-sig'} sx={{ height: 21, bgcolor: '#23233d', color: '#94a3b8', fontSize: 11 }} />
+                    <Chip size="small" label={String(cc.encoding || 'utf-8-sig').toUpperCase()} sx={{ height: 23, bgcolor: '#1e223d', color: '#cbd5e1', fontSize: 11.5, fontWeight: 600 }} />
                   )}
                   {fileFormat === 'csv' && (
-                    <Chip size="small" label={`Delim: ${cc.delimiter === '\t' ? 'Tab' : cc.delimiter || ','}`} sx={{ height: 21, bgcolor: '#23233d', color: '#6ee7b7', fontSize: 11 }} />
+                    <Chip size="small" label={`Delim: ${cc.delimiter === '\t' ? 'Tab' : cc.delimiter || ','}`} sx={{ height: 23, bgcolor: '#1e223d', color: '#6ee7b7', fontSize: 11.5, fontWeight: 600 }} />
                   )}
-                </>
-              )}
-            </Box>
-            {isFileOrStorage && isJsonFormat && (
-              <Select
-                size="small"
-                value={jsonParser}
-                onChange={(e) => setConfig({ ...config, json_parser: String(e.target.value) })}
-                sx={{ height: 30, bgcolor: '#23233d', color: '#c4b5fd', fontSize: 12, fontWeight: 600, '& .MuiOutlinedInput-notchedOutline': { borderColor: '#3a3a5a' }, '& .MuiSvgIcon-root': { color: '#c4b5fd' } }}
-              >
-                <MenuItem value="auto">Auto (5-Stage Cascading)</MenuItem>
-                <MenuItem value="stdlib">json (stdlib + raw_decode)</MenuItem>
-                <MenuItem value="orjson">orjson (High-speed RFC-8259)</MenuItem>
-                <MenuItem value="json5">json5 / pyjson5</MenuItem>
-                <MenuItem value="ijson">ijson (Streaming)</MenuItem>
-                <MenuItem value="jsonata">JSONata (Query)</MenuItem>
-              </Select>
-            )}
-          </Box>
-        )}
-
-        {connectorMeta && isFileOrStorage && (
-          <Box sx={{ p: 2, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #2d2d4a', display: 'flex', flexDirection: 'column', gap: 2 }}>
-            <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: isPdfFormat ? '#f472b6' : '#a5b4fc' }}>
-              {isPdfFormat ? 'PDF Document Source Parameters' : 'File Source Parameters'}
-            </Typography>
-            <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
-              <Box sx={{ flex: 1.5, minWidth: 240 }}>
-                <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 0.5, fontWeight: 500 }}>File Name / Mask / Regex <span style={{ color: '#ef4444' }}>*</span></Typography>
-                <TextField fullWidth size="small" placeholder="e.g. customer_order.json, *.json" value={config.source_file || ''} onChange={(e) => setConfig({ ...config, source_file: e.target.value })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
-              </Box>
-              {isJsonFormat && jsonParser !== 'jsonata' && (
-                <Box sx={{ flex: 1.4, minWidth: 240 }}>
-                  <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 0.5 }}>
-                    <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', fontWeight: 500 }}>{rootLabel}</Typography>
-                    <Button size="small" onClick={() => setBuilderOpen(true)} sx={{ p: 0, minWidth: 0, fontSize: 11.5, color: '#a5b4fc', textTransform: 'none' }}>
-                      Visual Tree Builder
-                    </Button>
-                  </Box>
-                  <TextField fullWidth size="small" placeholder={rootPlaceholder} value={config.root_path || ''} onChange={(e) => setConfig({ ...config, root_path: e.target.value })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
                 </Box>
               )}
-              <Box sx={{ flex: 0.7, minWidth: 130 }}>
-                <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 0.5, fontWeight: 500 }}>
-                  {isPdfFormat ? 'Max Pages / Chunks (0 = all)' : 'Max Records (0 = all)'}
-                </Typography>
-                <TextField fullWidth size="small" type="number" value={config.max_records ?? 0} onChange={(e) => setConfig({ ...config, max_records: parseInt(e.target.value, 10) || 0 })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
-              </Box>
             </Box>
+          )}
+        </Box>
+
+        {loadingConnector && <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, color: '#cbd5e1', fontSize: 13.5 }}><CircularProgress size={16} /> Loading connector definitions...</Box>}
+
+        <FilenameRegexBuilderModal
+          open={regexBuilderOpen}
+          onClose={() => setRegexBuilderOpen(false)}
+          initialValue={config.source_file || ''}
+          defaultSample={availableJsonFiles[0] || ''}
+          availableFiles={availableJsonFiles}
+          connectorId={String(config.connector_id || '')}
+          folderPath={String(cc.directory || cc.folder_path || cc.base_path || cc.file_path || config.folder_path || config.directory || '')}
+          prefixTag="re:"
+          applyLabel="Apply Regex to Source File"
+          onApply={(formatted) => { setStatusMsg(null); setConfig((prev) => ({ ...prev, source_file: formatted })); if (isJsonFormat) handleDetectSchema(formatted); }}
+        />
+
+        {connectorMeta && isFileOrStorage && (activeTab === 'basic' || isJsonFormat) && (
+          <JsonSourceStudioPanel
+            section={activeTab === 'basic' ? 'general' : 'details'}
+            config={config}
+            setConfig={setConfig}
+            jsonParser={jsonParser}
+            availableFiles={availableJsonFiles}
+            sampleRecords={sampleJsonRecords}
+            detectingFields={detectingFields}
+            statusMsg={statusMsg}
+            onDetectSchema={handleDetectSchema}
+            onOpenRegexBuilder={() => setRegexBuilderOpen(true)}
+            onOpenTreeBuilder={() => setBuilderOpen(true)}
+          />
+        )}
+
+        {connectorMeta && isFileOrStorage && isTxtFormat && activeTab !== 'basic' && (
+          <TextSourceStudioPanel config={config} setConfig={setConfig} sampleRows={sampleJsonRecords} detectingFields={detectingFields} loadingMore={loadingMorePdf} hasMore={pdfHasMore} statusMsg={statusMsg} onPreview={(appendNext = false) => handleDetectSchema(config.file_pattern || config.filename || config.source_file, appendNext)} />
+        )}
+
+        {connectorMeta && isFileOrStorage && !isJsonFormat && !isPdfFormat && !isTxtFormat && activeTab !== 'basic' && (
+          <CsvSourceStudioPanel
+            config={config}
+            setConfig={setConfig}
+            connectorConfig={connectorMeta.config || {}}
+            sampleRows={sampleJsonRecords}
+            csvStats={csvStats}
+            detectingFields={detectingFields}
+            statusMsg={statusMsg}
+            onPreviewCsv={() => handleDetectSchema(config.file_pattern || config.filename || config.source_file)}
+          />
+        )}
+
+        {connectorMeta && isFileOrStorage && isPdfFormat && activeTab !== 'basic' && (
+          <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             {isPdfFormat && (
               <Box sx={{ p: 1.75, bgcolor: '#20203a', borderRadius: 1.5, border: '1px solid #ec4899', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
                 <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1 }}>
@@ -492,7 +624,7 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
                     <TextField fullWidth size="small" type="number" value={config.stream_batch_size ?? 500} onChange={(e) => setConfig({ ...config, stream_batch_size: parseInt(e.target.value, 10) || 500 })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#141424', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
                   </Box>
                   <Box sx={{ flex: 2, minWidth: 200 }}>
-                    <Typography sx={{ fontSize: 12, color: '#94a3b8' }}>Streams items using prefix <strong>{config.root_path || 'item'}</strong> without loading the full document.</Typography>
+                    <Typography sx={{ fontSize: 12.5, color: '#cbd5e1' }}>Streams items using prefix <strong>{config.root_path || 'item'}</strong> without loading the full document.</Typography>
                   </Box>
                 </Box>
               </Box>
@@ -603,25 +735,85 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
             <Typography sx={{ fontSize: 13.5, fontWeight: 600, color: '#f472b6' }}>Message / Stream Parameters</Typography>
             <Box sx={{ display: 'flex', gap: 2, flexWrap: 'wrap' }}>
               <Box sx={{ flex: 1.5, minWidth: 240 }}>
-                <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 0.5, fontWeight: 500 }}>Topic / Queue / Resource Name</Typography>
+                <Typography sx={{ fontSize: 12.5, color: '#f1f5f9', mb: 0.6, fontWeight: 600 }}>Topic / Queue / Resource Name</Typography>
                 <TextField fullWidth size="small" placeholder="e.g. orders.created" value={config.topic_name || ''} onChange={(e) => setConfig({ ...config, topic_name: e.target.value })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
               </Box>
               <Box sx={{ flex: 0.7, minWidth: 130 }}>
-                <Typography sx={{ fontSize: 12.5, color: '#cbd5e1', mb: 0.5, fontWeight: 500 }}>Batch Limit (0 = all)</Typography>
+                <Typography sx={{ fontSize: 12.5, color: '#f1f5f9', mb: 0.6, fontWeight: 600 }}>Batch Limit (0 = all)</Typography>
                 <TextField fullWidth size="small" type="number" value={config.max_records ?? 0} onChange={(e) => setConfig({ ...config, max_records: parseInt(e.target.value, 10) || 0 })} sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#252540', color: '#fff', '& fieldset': { borderColor: '#3a3a5a' } } }} />
               </Box>
             </Box>
           </Box>
         )}
 
-        {connectorMeta && (
+        {connectorMeta && activeTab === 'advanced' && !(isFileOrStorage && !isPdfFormat) && (
           <Box sx={{ p: 2, bgcolor: '#1a1a2e', borderRadius: 2, border: '1px solid #2d2d4a' }}>
-            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.25 }}>
+            <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 1, mb: 1.25 }}>
               <Typography sx={{ fontSize: 13.5, fontWeight: 600 }}>Output Fields ({selectedFields.length > 0 ? `${selectedFields.length} selected` : 'All fields'})</Typography>
-              {isFileOrStorage && <Button size="small" variant="outlined" startIcon={<Refresh />} disabled={detectingFields} onClick={handleDetectSchema} sx={{ borderColor: '#4f46e5', color: '#a5b4fc', textTransform: 'none' }}>{detectingFields ? 'Detecting...' : 'Preview Fields from File'}</Button>}
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                {isPdfFormat && (
+                  <Box sx={{ display: 'flex', bgcolor: '#111120', p: 0.35, borderRadius: 1.5, border: '1px solid #2d2d4a' }}>
+                    {(['fields', 'samples'] as const).map((tabKey) => (
+                      <Box key={tabKey} onClick={() => setPdfSubTab(tabKey)} sx={{ px: 1.25, py: 0.35, borderRadius: 1, cursor: 'pointer', fontSize: 12, fontWeight: 700, bgcolor: pdfSubTab === tabKey ? '#ec4899' : 'transparent', color: pdfSubTab === tabKey ? '#fff' : '#94a3b8' }}>
+                        {tabKey === 'fields' ? 'Fields' : `Sample Rows (${sampleJsonRecords.length})`}
+                      </Box>
+                    ))}
+                  </Box>
+                )}
+                {isFileOrStorage && (
+                  <>
+                    <Button size="small" variant="outlined" startIcon={(detectingFields && !loadingMorePdf) ? <CircularProgress size={14} sx={{ color: '#a5b4fc' }} /> : <Refresh />} disabled={detectingFields || loadingMorePdf} onClick={() => handleDetectSchema(config.file_pattern || config.filename || config.source_file, false)} sx={{ borderColor: '#4f46e5', color: '#a5b4fc', textTransform: 'none' }}>{detectingFields && !loadingMorePdf ? 'Reading PDF...' : isPdfFormat ? 'Preview Fields & Rows' : 'Preview Fields from File'}</Button>
+                    {isPdfFormat && pdfSubTab === 'samples' && sampleJsonRecords.length > 0 && pdfHasMore && (
+                      <Button size="small" variant="contained" disabled={detectingFields || loadingMorePdf} onClick={() => handleDetectSchema(config.file_pattern || config.filename || config.source_file, true)} sx={{ bgcolor: '#ec4899', '&:hover': { bgcolor: '#db2777' }, textTransform: 'none', fontWeight: 600 }}>
+                        {loadingMorePdf ? 'Loading...' : 'Load Next 20'}
+                      </Button>
+                    )}
+                  </>
+                )}
+              </Box>
             </Box>
-            {statusMsg && <Typography sx={{ fontSize: 12, color: statusMsg.error ? '#f87171' : '#94a3b8', mb: 1 }}>{statusMsg.text}</Typography>}
-            {parsedFields.length === 0 ? (
+            {(detectingFields || loadingMorePdf) && (
+              <Box sx={{ mb: 1.25, p: 1, borderRadius: 1.5, bgcolor: 'rgba(236, 72, 153, 0.1)', border: '1px solid rgba(236, 72, 153, 0.35)' }}>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.6 }}>
+                  <CircularProgress size={14} sx={{ color: '#f472b6' }} />
+                  <Typography sx={{ fontSize: 12, color: '#fbcfe8', fontWeight: 600 }}>
+                    {loadingMorePdf ? `Loading next 20 PDF records (from row ${sampleJsonRecords.length + 1})...` : 'Extracting PDF fields and first 20 sample records...'}
+                  </Typography>
+                </Box>
+                <LinearProgress sx={{ height: 3, borderRadius: 2, bgcolor: 'rgba(236,72,153,0.2)', '& .MuiLinearProgress-bar': { bgcolor: '#ec4899' } }} />
+              </Box>
+            )}
+            {statusMsg && <Typography sx={{ fontSize: 12, color: statusMsg.error ? '#f87171' : '#34d399', mb: 1 }}>{statusMsg.text}</Typography>}
+            {isPdfFormat && pdfSubTab === 'samples' ? (
+              sampleJsonRecords.length === 0 ? (
+                <Typography sx={{ fontSize: 12.5, color: '#94a3b8' }}>Click "Preview Fields & Rows" to inspect extracted PDF records.</Typography>
+              ) : (
+                <Box sx={{ overflowX: 'auto', maxHeight: 260, border: '1px solid #2d2d4a', borderRadius: 1.5 }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, fontFamily: 'monospace' }}>
+                    <thead>
+                      <tr style={{ background: '#111120', color: '#f9a8d4', textAlign: 'left' }}>
+                        <th style={{ padding: '6px 8px', borderBottom: '1px solid #2d2d4a' }}>#</th>
+                        {Object.keys(sampleJsonRecords[0] || {}).map((col) => (
+                          <th key={col} style={{ padding: '6px 8px', borderBottom: '1px solid #2d2d4a', whiteSpace: 'nowrap' }}>{col}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sampleJsonRecords.map((row, idx) => (
+                        <tr key={idx} style={{ borderBottom: '1px solid #23233d', background: idx % 2 === 0 ? '#16162a' : '#1b1b32' }}>
+                          <td style={{ padding: '6px 8px', color: '#64748b' }}>{idx + 1}</td>
+                          {Object.keys(sampleJsonRecords[0] || {}).map((col) => (
+                            <td key={col} style={{ padding: '6px 8px', color: '#e2e8f0', maxWidth: 280, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={String(row?.[col] ?? '')}>
+                              {row?.[col] === null || row?.[col] === undefined ? 'null' : String(row[col])}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </Box>
+              )
+            ) : parsedFields.length === 0 ? (
               <Typography sx={{ fontSize: 12.5, color: '#94a3b8' }}>All fields from the source records will pass automatically to downstream nodes.</Typography>
             ) : (
               <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, maxHeight: 220, overflowY: 'auto' }}>
@@ -663,7 +855,11 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
         />
       )}
 
-      <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 1.5, px: 2.5, py: 1.5, borderTop: '1px solid #2d2d4a', bgcolor: '#1a1a2e', flexShrink: 0 }}>
+      <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 1.5, px: 2.5, py: 1.6, borderTop: '1px solid #313558', bgcolor: '#101222', flexShrink: 0 }}>
+        <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: statusMsg?.error ? '#fca5a5' : statusMsg ? '#34d399' : '#94a3b8' }}>
+          {statusMsg ? statusMsg.text : selectedFields.length > 0 ? `${selectedFields.length} output field(s) configured` : 'All source fields pass downstream automatically'}
+        </Typography>
+        <Box sx={{ display: 'flex', gap: 1.25 }}>
         <Button onClick={onClose} sx={{ color: '#cbd5e1', textTransform: 'none' }}>Cancel</Button>
         <Button variant="contained" startIcon={<Check />} onClick={() => {
           const fieldNames = Array.isArray(config.parsed_fields)
@@ -682,8 +878,10 @@ export default function SourceNodeDialog({ node, component, onSave, onClose }: S
             is_valid: vRes.valid,
             validation_errors: vRes.errors,
           });
-        }} sx={{ bgcolor: '#6366f1', '&:hover': { bgcolor: '#4f46e5' }, textTransform: 'none' }}>OK</Button>
+        }} sx={{ bgcolor: '#6366f1', '&:hover': { bgcolor: '#4f46e5' }, textTransform: 'none', fontWeight: 700, px: 3 }}>OK</Button>
+        </Box>
       </Box>
-    </Box>
+          <SourceNodeHelpModal open={helpOpen} onClose={() => setHelpOpen(false)} nodeType={node.type} />
+</Box>
   );
 }

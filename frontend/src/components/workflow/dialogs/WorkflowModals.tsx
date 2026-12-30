@@ -1,11 +1,12 @@
 import React from 'react';
 import {
   Box, Typography, TextField, Button, IconButton, Dialog, DialogTitle, DialogContent,
-  DialogActions, Select, MenuItem, FormControl, Divider, InputLabel,
+  DialogActions, Select, MenuItem, FormControl, Divider, InputLabel, Tabs, Tab, Chip,
 } from '@mui/material';
 import { Close } from '@mui/icons-material';
 import { showToast } from '../../UiDialogProvider';
-import type { FlowData, WorkflowNode } from '../workflowHelpers';
+import { DraggableDockablePaper } from './DraggableDockablePaper';
+import { FieldTypeChip, extractNodeFieldTypes, type FlowData, type WorkflowNode } from '../workflowHelpers';
 
 export function WorkflowModals({
   nodes, flowVariables, selectedFlow, setSelectedFlow, newFlowName, setNewFlowName,
@@ -43,6 +44,8 @@ export function WorkflowModals({
   setShowSaveDiff: React.Dispatch<React.SetStateAction<boolean>>;
   getUnsavedChangesList: () => string[];
 }) {
+  const [edgeTab, setEdgeTab] = React.useState<'condition' | 'mapping'>('condition');
+  React.useEffect(() => { if (edgeConfigDialogOpen) setEdgeTab('condition'); }, [edgeConfigDialogOpen]);
   return (
     <>
       {/* Edge Condition Config Dialog */}
@@ -51,25 +54,137 @@ export function WorkflowModals({
         onClose={() => { setEdgeConfigDialogOpen(false); setEditingEdge(null); }}
         maxWidth="sm"
         fullWidth
+        PaperComponent={DraggableDockablePaper}
         PaperProps={{
           sx: {
             bgcolor: '#1a1a2e', color: '#e0e0e0',
-            border: '1px solid #3d3d54', borderRadius: 2,
+            border: '1px solid #3d3d54', borderRadius: 2, overflow: 'hidden',
           }
         }}
       >
-        <Box sx={{ p: 3 }}>
-          <Typography sx={{ fontSize: 18, fontWeight: 600, mb: 3, display: 'flex', alignItems: 'center', gap: 1 }}>
-            🔗 Transition condition
+        <Box sx={{ p: 3, minHeight: 540, display: "flex", flexDirection: "column" }}>
+          <Typography sx={{ fontSize: 18, fontWeight: 600, mb: 1.5, display: 'flex', alignItems: 'center', gap: 1 }}>
+            Connection Settings
           </Typography>
           
-          {editingEdge && (
+          {editingEdge && (() => {
+            const srcNode = nodes.find(n => n.id === editingEdge.source);
+            const tgtNode = nodes.find(n => n.id === editingEdge.target);
+            const extractNodeFields = (nd: any): string[] => {
+              if (!nd) return [];
+              const c = nd.config || {};
+              const out: string[] = [];
+              const add = (v: any) => { const s = typeof v === 'string' ? v : v?.name || v?.field || v?.output || v?.target; if (s && !out.includes(String(s))) out.push(String(s)); };
+              (c.output_mappings || []).forEach(add);
+              (c.output_fields || []).forEach(add);
+              (c.parsed_fields || []).forEach(add);
+              (c.selected_fields || []).forEach(add);
+              (c.external_api_fields || []).forEach(add);
+              return out;
+            };
+            const srcFields = extractNodeFields(srcNode);
+            const tgtFields = extractNodeFields(tgtNode);
+            const srcTypes = extractNodeFieldTypes(srcNode);
+            const tgtTypes = extractNodeFieldTypes(tgtNode);
+            const maps: Array<{ sourceField: string; targetField: string }> = Array.isArray(editingEdge.fieldMappings) ? editingEdge.fieldMappings : [];
+            const setMaps = (next: Array<{ sourceField: string; targetField: string }>) => setEditingEdge({ ...editingEdge, fieldMappings: next });
+            return (
             <>
-              <Typography sx={{ fontSize: 12, color: '#707090', mb: 2 }}>
-                Connection from: {nodes.find(n => n.id === editingEdge.source)?.config?.template_name || editingEdge.source} 
-                → to: {nodes.find(n => n.id === editingEdge.target)?.config?.template_name || editingEdge.target}
+              <Typography sx={{ fontSize: 12, color: '#94a3b8', mb: 1.5 }}>
+                {srcNode?.config?.node_name || srcNode?.config?.template_name || editingEdge.source} -&gt; {tgtNode?.config?.node_name || tgtNode?.config?.template_name || editingEdge.target}
               </Typography>
-
+              <Tabs value={edgeTab} onChange={(_, v) => setEdgeTab(v)} sx={{ mb: 2, minHeight: 36, borderBottom: '1px solid #3d3d54', '& .MuiTab-root': { minHeight: 36, textTransform: 'none', fontSize: 13, fontWeight: 600, color: '#94a3b8' }, '& .Mui-selected': { color: '#a5b4fc !important' } }}>
+                <Tab value="condition" label="Transition Condition" />
+                <Tab value="mapping" label={`Field Mapping (${maps.filter(m => m.sourceField && m.targetField).length}${tgtFields.length ? `/${tgtFields.length}` : ''})`} />
+              </Tabs>
+              {edgeTab === 'mapping' ? (
+                <Box sx={{ mb: 2.5 }}>
+                  <Box sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', mb: 1.5, gap: 1, flexWrap: 'wrap' }}>
+                    <Typography sx={{ fontSize: 12, color: '#cbd5e1' }}>
+                      Upstream (<strong style={{ color: '#22c55e' }}>{srcFields.length}</strong>) -&gt; Target (<strong style={{ color: '#f59e0b' }}>{tgtFields.length}</strong>)
+                    </Typography>
+                    <Box sx={{ display: 'flex', gap: 1 }}>
+                      <Button size="small" variant="outlined" onClick={() => {
+                        const pool = tgtFields.length > 0 ? tgtFields : srcFields;
+                        const auto = pool.map((tf) => {
+                          const hit = srcFields.find((sf) => sf.toLowerCase() === tf.toLowerCase());
+                          return { sourceField: hit || '', targetField: tf };
+                        }).filter((m) => m.sourceField);
+                        setMaps(auto);
+                      }} sx={{ fontSize: 11, textTransform: 'none', borderColor: '#6366f1', color: '#a5b4fc' }}>
+                        Auto-Match Identical
+                      </Button>
+                      {srcFields.length > 0 && (
+                        <Button size="small" variant="outlined" onClick={() => setMaps(srcFields.map((sf) => ({ sourceField: sf, targetField: sf })))}
+                          sx={{ fontSize: 11, textTransform: 'none', borderColor: '#22c55e', color: '#4ade80' }}>
+                          Inherit All ({srcFields.length})
+                        </Button>
+                      )}
+                      <Button size="small" variant="outlined" onClick={() => setMaps([...maps, { sourceField: srcFields[0] || '', targetField: tgtFields[0] || '' }])}
+                        sx={{ fontSize: 11, textTransform: 'none', borderColor: '#f59e0b', color: '#fbbf24' }}>
+                        + Add Row
+                      </Button>
+                    </Box>
+                  </Box>
+                  <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 24px 1fr 28px', px: 1.25, mb: 0.5 }}>
+                    <Typography sx={{ fontSize: 10.5, fontWeight: 700, color: '#4ade80', textTransform: 'uppercase' }}>Upstream Output (In)</Typography>
+                    <Box />
+                    <Typography sx={{ fontSize: 10.5, fontWeight: 700, color: '#fbbf24', textTransform: 'uppercase' }}>Target Field (Out)</Typography>
+                    <Box />
+                  </Box>
+                  <Box sx={{ height: 360, maxHeight: 360, overflowY: 'auto', bgcolor: '#141426', border: '1px solid #32324e', borderRadius: 1.5, p: 1.25, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                    {(() => {
+                      const rowsToRender = maps.length > 0
+                        ? maps
+                        : (tgtFields.length > 0 ? tgtFields.map((tf) => ({ sourceField: '', targetField: tf })) : srcFields.map((sf) => ({ sourceField: sf, targetField: sf })));
+                      const isLockedRdbTarget = tgtNode?.type === 'rdb-target' && tgtNode?.config?.table_mode !== 'create' && tgtFields.length > 0;
+                      const allTargetOptions = isLockedRdbTarget
+                        ? Array.from(new Set(tgtFields))
+                        : Array.from(new Set([...tgtFields, ...srcFields, ...rowsToRender.map((r) => r.targetField).filter(Boolean)]));
+                      return rowsToRender.map((row, idx) => (
+                        <Box key={`${idx}-${row.targetField}`} sx={{ display: 'grid', gridTemplateColumns: '1fr 24px 1fr 28px', alignItems: 'center', gap: 1 }}>
+                          <Select
+                            size="small"
+                            displayEmpty
+                            value={row.sourceField || ''}
+                            onChange={(e) => {
+                              const val = String(e.target.value);
+                              const next = [...rowsToRender];
+                              next[idx] = { ...next[idx], sourceField: val };
+                              setMaps(next);
+                            }}
+                            MenuProps={{ PaperProps: { sx: { bgcolor: '#1a1a2e', color: '#f8fafc', border: '1px solid #3d3d54' } } }}
+                            sx={{ bgcolor: '#222238', color: row.sourceField ? '#4ade80' : '#94a3b8', fontSize: 12, '& .MuiSelect-icon': { color: '#94a3b8' }, '& .MuiOutlinedInput-notchedOutline': { borderColor: row.sourceField ? 'rgba(34,197,94,0.45)' : '#3d3d54' } }}
+                          >
+                            <MenuItem value="" sx={{ color: '#94a3b8', fontSize: 12 }}>-- Unmapped --</MenuItem>
+                            {srcFields.map((sf) => <MenuItem key={sf} value={sf} sx={{ color: '#f8fafc', fontSize: 12, display: 'flex', justifyContent: 'space-between', gap: 1, '&:hover': { bgcolor: '#2a2a45' } }}><span>{sf}</span><FieldTypeChip rawType={srcTypes[sf]} /></MenuItem>)}
+                          </Select>
+                          <Typography sx={{ textAlign: 'center', color: row.sourceField && row.targetField ? '#22c55e' : '#475569', fontWeight: 700 }}>-&gt;</Typography>
+                          <Select
+                            size="small"
+                            displayEmpty
+                            value={row.targetField || ''}
+                            onChange={(e) => {
+                              const val = String(e.target.value);
+                              const next = [...rowsToRender];
+                              next[idx] = { ...next[idx], targetField: val };
+                              setMaps(next);
+                            }}
+                            MenuProps={{ PaperProps: { sx: { bgcolor: '#1a1a2e', color: '#f8fafc', border: '1px solid #3d3d54' } } }}
+                            sx={{ bgcolor: '#222238', color: row.targetField ? '#fbbf24' : '#94a3b8', fontSize: 12, '& .MuiSelect-icon': { color: '#94a3b8' }, '& .MuiOutlinedInput-notchedOutline': { borderColor: row.targetField ? 'rgba(245,158,11,0.45)' : '#3d3d54' } }}
+                          >
+                            <MenuItem value="" sx={{ color: '#94a3b8', fontSize: 12 }}>-- Select Target --</MenuItem>
+                            {allTargetOptions.map((tf) => <MenuItem key={tf} value={tf} sx={{ color: '#f8fafc', fontSize: 12, display: 'flex', justifyContent: 'space-between', gap: 1, '&:hover': { bgcolor: '#2a2a45' } }}><span>{tf}</span><FieldTypeChip rawType={tgtTypes[tf] || srcTypes[tf]} /></MenuItem>)}
+                          </Select>
+                          <IconButton size="small" onClick={() => setMaps(rowsToRender.filter((_, i) => i !== idx))} sx={{ color: '#64748b', '&:hover': { color: '#f87171' } }}>
+                            <Close sx={{ fontSize: 15 }} />
+                          </IconButton>
+                        </Box>
+                      ));
+                    })()}
+                  </Box>
+                </Box>
+              ) : (<>
               <FormControl fullWidth sx={{ mb: 2 }}>
                 <Typography sx={{ fontSize: 12, color: '#a0a0c0', mb: 0.5 }}>Condition type</Typography>
                 <Select
@@ -154,6 +269,7 @@ export function WorkflowModals({
                 }}
               />
 
+              </>)}
               <Box sx={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
                 <Button 
                   variant="outlined" 
@@ -171,11 +287,11 @@ export function WorkflowModals({
                 </Button>
               </Box>
             </>
-          )}
+          );})()}
         </Box>
       </Dialog>
 
-      <Dialog open={wfPropsOpen} onClose={() => setWfPropsOpen(false)} maxWidth="md" fullWidth PaperProps={{ sx: { bgcolor: '#1e1e2f', color: '#f1f5f9', border: '1px solid #3d3d54' } }}>
+      <Dialog open={wfPropsOpen} onClose={() => setWfPropsOpen(false)} maxWidth="md" fullWidth PaperComponent={DraggableDockablePaper} PaperProps={{ sx: { bgcolor: '#1e1e2f', color: '#f1f5f9', border: '1px solid #3d3d54', overflow: 'hidden' } }}>
         <DialogTitle sx={{ fontWeight: 700, borderBottom: '1px solid #2d2d44', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span>Workflow Properties {selectedFlow ? `- ${selectedFlow.flow_name}` : ''}</span>
           <IconButton size="small" onClick={() => setWfPropsOpen(false)} sx={{ color: '#94a3b8' }}><Close /></IconButton>

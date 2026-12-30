@@ -170,20 +170,14 @@ class GmailSourceComponent(BaseComponent):
     ]
 
     async def execute(self, inputs: Dict[str, Any], config: Dict[str, Any]) -> ExecutionResult:
-        from core.database import get_connection
-        from engine.connectors import SELECT_COLUMNS, row_to_internal
+        from engine.connectors import load_connector
         conn_id = str(config.get("connector_id") or "").strip()
         if not conn_id:
             return ExecutionResult(success=False, error="Select a Gmail connector")
         try:
-            db = await get_connection()
-            try:
-                row = await db.fetchrow(f"SELECT {SELECT_COLUMNS} FROM connectors WHERE id = $1", conn_id)
-            finally:
-                await db.close()
-            if not row:
+            conn_data = await load_connector(conn_id)
+            if not conn_data:
                 return ExecutionResult(success=False, error=f"Gmail connector '{conn_id}' not found")
-            conn_data = row_to_internal(row)
         except Exception as e:
             return ExecutionResult(success=False, error=f"Failed to load Gmail connector: {e}")
         creds, conf = conn_data.get("credentials") or {}, conn_data.get("config") or {}

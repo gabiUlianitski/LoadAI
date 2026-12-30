@@ -63,6 +63,7 @@ export const COMPONENT_VALIDATORS: Record<string, ComponentValidatorFn> = {
 
   'rdb-target': (cfg) => {
     const errors: string[] = [];
+    if (isBlank(cfg.node_name)) errors.push('Component Name is required');
     if (isBlank(cfg.connector_id) && isBlank(cfg.connectorId)) errors.push('Database Connector is required');
     if (isBlank(cfg.table_name) && isBlank(cfg.target_table)) errors.push('Target Table Name is required');
     return result(errors);
@@ -146,8 +147,20 @@ export function runComponentValidation(
   return validator ? validator(config || {}, upstreamFields) : ok();
 }
 
-export function getComponentValidation(node: { type: string; config?: Record<string, any> }, upstreamFields?: string[]): ComponentValidationResult {
-  return runComponentValidation(node.type, node.config || {}, upstreamFields);
+export function getComponentValidation(
+  node: { type: string; config?: Record<string, any> },
+  upstreamFields?: string[],
+  edgeMappings?: Array<{ sourceField: string; targetField: string }> | null,
+): ComponentValidationResult {
+  const base = runComponentValidation(node.type, node.config || {}, upstreamFields);
+  const cfg = node.config || {};
+  const isSourceOrTrigger = ['trigger-manual', 'file-source', 'rdb-source', 'vector-source', 'raw-source'].includes(String(node.type || ''));
+  const hasUpstreamData = Array.isArray(upstreamFields) && upstreamFields.length > 0;
+  const hasTargetFields = Array.isArray(cfg.output_fields) && cfg.output_fields.length > 0;
+  if (!isSourceOrTrigger && hasUpstreamData && Array.isArray(edgeMappings) && edgeMappings.length === 0 && hasTargetFields) {
+    return result(['No fields mapped on incoming connection', ...base.errors], base.warnings || []);
+  }
+  return base;
 }
 
 export function isComponentValid(node: { type: string; config?: Record<string, any> }): boolean {

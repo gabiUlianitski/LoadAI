@@ -6,6 +6,7 @@ Workflow Components API Routes
 API endpoints for workflow component management
 """
 from fastapi import APIRouter, HTTPException, Request
+from core.tenancy import tenant_scope
 from routes.variables import fetch_global_variables_map
 from pydantic import BaseModel
 from typing import Any, Dict, List, Optional
@@ -116,10 +117,25 @@ async def get_component_defaults(component_type: str):
 @router.post("/{component_type}/execute")
 async def execute_component(
     component_type: str,
-    request: ComponentExecuteRequest,
     http_request: Request,
     ctx: ProjectContext = Depends(require_permission("flows:run")),
 ):
+    import asyncio
+    raw_body = await http_request.body()
+    def _parse_req(b: bytes) -> dict:
+        if not b:
+            return {}
+        try:
+            import orjson  # type: ignore
+            return orjson.loads(b)
+        except Exception:
+            return json.loads(b.decode("utf-8"))
+    parsed_body = await asyncio.to_thread(_parse_req, raw_body)
+    request = ComponentExecuteRequest(
+        component_type=str(parsed_body.get("component_type") or component_type),
+        inputs=parsed_body.get("inputs") if isinstance(parsed_body.get("inputs"), dict) else {},
+        config=parsed_body.get("config") if isinstance(parsed_body.get("config"), dict) else {},
+    )
     """Execute a component with given inputs and config"""
     comp_class = get_component(component_type)
     
@@ -138,7 +154,7 @@ async def execute_component(
         )
     
     try:
-        global_map = await fetch_global_variables_map()
+        global_map = await fetch_global_variables_map(ctx.org_id, ctx.project_id)
     except Exception:
         global_map = {}
     exec_inputs = dict(request.inputs or {})
@@ -160,7 +176,8 @@ async def execute_component(
 
     # Execute component
     try:
-        result = await comp.execute(exec_inputs, request.config)
+        with tenant_scope(ctx.org_id, ctx.project_id):
+            result = await comp.execute(exec_inputs, request.config)
         return ComponentExecuteResponse(
             success=result.success,
             data=result.data,

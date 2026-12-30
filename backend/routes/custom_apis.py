@@ -3,16 +3,26 @@ import re
 Custom API Registry Routes
 """
 from typing import Optional, Dict, Any
-from fastapi import APIRouter, HTTPException, Body
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from pydantic import BaseModel
+from core.auth import ProjectContext, require_permission
 from core.database import get_connection
 from core.config import API_BASE_URL
+from core.tenancy import OWN_FIRST, VISIBLE_APIS
+from services.webhook_registry import ensure_webhook_address_free
 import json
 import inspect
 import importlib
 import os
 
 router = APIRouter()
+
+
+async def _not_editable(conn, ctx: ProjectContext, api_key: str) -> HTTPException:
+    """403 for an entry shipped with LoadAI, 404 for one that does not exist or belongs to someone else."""
+    if await conn.fetchval(f"SELECT 1 FROM flw_api_registry WHERE {VISIBLE_APIS} AND api_key = $3", ctx.org_id, ctx.project_id, api_key):
+        return HTTPException(status_code=403, detail="This API is built in and shared by all projects, so it cannot be changed")
+    return HTTPException(status_code=404, detail="API not found")
 
 
 class ApiCreate(BaseModel):
@@ -39,24 +49,24 @@ class ApiUpdate(BaseModel):
 
 
 @router.get("")
-async def get_apis():
+async def get_apis(ctx: ProjectContext = Depends(require_permission("custom_apis:read"))):
     """Get all APIs in the registry"""
     conn = await get_connection()
     try:
-        apis = await conn.fetch("""
+        apis = await conn.fetch(f"""
             SELECT api_key, name as display_name, method, api_group, endpoint
             FROM flw_api_registry
-            WHERE is_active = true
+            WHERE {VISIBLE_APIS} AND is_active = true
             ORDER BY api_group, name
-        """)
+        """, ctx.org_id, ctx.project_id)
         
         # Get unique groups
-        groups = await conn.fetch("""
+        groups = await conn.fetch(f"""
             SELECT DISTINCT api_group 
             FROM flw_api_registry 
-            WHERE api_group IS NOT NULL AND api_group != ''
+            WHERE {VISIBLE_APIS} AND api_group IS NOT NULL AND api_group != ''
             ORDER BY api_group
-        """)
+        """, ctx.org_id, ctx.project_id)
         
         return {
             "apis": [dict(a) for a in apis],
@@ -67,17 +77,18 @@ async def get_apis():
 
 
 @router.get("/{api_key}")
-async def get_api(api_key: str):
+async def get_api(api_key: str, ctx: ProjectContext = Depends(require_permission("custom_apis:read"))):
     """Get a single API by key"""
     conn = await get_connection()
     try:
-        api = await conn.fetchrow("""
+        api = await conn.fetchrow(f"""
             SELECT id, api_key, name as display_name, method, endpoint, description,
                    api_group, params as request_params, response_example, is_active,
                    created_at, updated_at
             FROM flw_api_registry
-            WHERE api_key = $1
-        """, api_key)
+            WHERE {VISIBLE_APIS} AND api_key = $3
+            ORDER BY {OWN_FIRST} LIMIT 1
+        """, ctx.org_id, ctx.project_id, api_key)
         
         if not api:
             raise HTTPException(status_code=404, detail="API not found")
@@ -88,17 +99,18 @@ async def get_api(api_key: str):
 
 
 @router.get("/{api_key}/fields")
-async def get_api_response_fields(api_key: str):
+async def get_api_response_fields(api_key: str, request: Request, ctx: ProjectContext = Depends(require_permission("custom_apis:read"))):
     """Get response fields by calling the API and extracting field paths"""
     import httpx
     
     conn = await get_connection()
     try:
-        api = await conn.fetchrow("""
+        api = await conn.fetchrow(f"""
             SELECT endpoint, method, params
             FROM flw_api_registry
-            WHERE api_key = $1 AND is_active = true
-        """, api_key)
+            WHERE {VISIBLE_APIS} AND api_key = $3 AND is_active = true
+            ORDER BY {OWN_FIRST} LIMIT 1
+        """, ctx.org_id, ctx.project_id, api_key)
         
         if not api:
             raise HTTPException(status_code=404, detail="API not found")
@@ -120,11 +132,17 @@ async def get_api_response_fields(api_key: str):
             full_url = test_endpoint
         
         
+        # Our own routes need the caller's login. It is never sent to another host, and never with a
+        # request that could change data.
+        headers = {}
+        if test_endpoint.startswith('/') and method.upper() == 'GET':
+            headers = {k: request.headers[k] for k in ("authorization", "x-org-id", "x-project-id") if k in request.headers}
+
         # Call the API
         async with httpx.AsyncClient(timeout=10.0) as client:
             try:
                 if method.upper() == 'GET':
-                    response = await client.get(full_url)
+                    response = await client.get(full_url, headers=headers)
                 else:
                     response = await client.request(method.upper(), full_url)
                 
@@ -169,24 +187,25 @@ async def get_api_response_fields(api_key: str):
 
 
 @router.post("")
-async def create_api(api: ApiCreate):
+async def create_api(api: ApiCreate, ctx: ProjectContext = Depends(require_permission("custom_apis:write"))):
     """Create a new API entry"""
     conn = await get_connection()
     try:
         # Check if api_key already exists
         existing = await conn.fetchrow(
-            "SELECT id FROM flw_api_registry WHERE api_key = $1",
-            api.api_key
+            f"SELECT id FROM flw_api_registry WHERE {VISIBLE_APIS} AND api_key = $3",
+            ctx.org_id, ctx.project_id, api.api_key
         )
         if existing:
             raise HTTPException(status_code=400, detail="API key already exists")
+        await ensure_webhook_address_free(conn, ctx, api.endpoint, api.api_key)
         
         result = await conn.fetchrow("""
             INSERT INTO flw_api_registry (
                 api_key, name, method, endpoint, description,
-                api_group, params, response_example, is_active, file_path
+                api_group, params, response_example, is_active, file_path, org_id, project_id
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'custom')
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'custom', $10, $11)
             RETURNING id
         """,
             api.api_key,
@@ -197,7 +216,8 @@ async def create_api(api: ApiCreate):
             api.api_group,
             json.dumps(api.request_params) if api.request_params else None,
             api.response_example,
-            api.is_active
+            api.is_active,
+            ctx.org_id, ctx.project_id
         )
         
         return {"id": result["id"], "api_key": api.api_key}
@@ -205,15 +225,15 @@ async def create_api(api: ApiCreate):
         await conn.close()
 
 
-async def _sync_api_registry_to_webhook_flow(conn, api_key: str):
+async def _sync_api_registry_to_webhook_flow(conn, ctx: ProjectContext, api_key: str):
     if not api_key.startswith("webhook_flow_"):
         return
     try:
         flow_id = int(api_key.replace("webhook_flow_", "", 1))
     except ValueError:
         return
-    reg = await conn.fetchrow("SELECT method, endpoint, params FROM flw_api_registry WHERE api_key = $1", api_key)
-    flow_row = await conn.fetchrow("SELECT states FROM flw_state_machine WHERE id = $1", flow_id)
+    reg = await conn.fetchrow("SELECT method, endpoint, params FROM flw_api_registry WHERE api_key = $1 AND org_id = $2 AND project_id = $3", api_key, ctx.org_id, ctx.project_id)
+    flow_row = await conn.fetchrow("SELECT states FROM flw_state_machine WHERE id = $1 AND org_id = $2 AND project_id = $3", flow_id, ctx.org_id, ctx.project_id)
     if not reg or not flow_row:
         return
     states = json.loads(flow_row["states"]) if isinstance(flow_row["states"], str) else (flow_row["states"] or [])
@@ -250,7 +270,7 @@ async def _sync_api_registry_to_webhook_flow(conn, api_key: str):
 
 
 @router.put("/{api_key}")
-async def update_api(api_key: str, api: ApiUpdate):
+async def update_api(api_key: str, api: ApiUpdate, ctx: ProjectContext = Depends(require_permission("custom_apis:write"))):
     """Update an existing API"""
     conn = await get_connection()
     try:
@@ -301,21 +321,23 @@ async def update_api(api_key: str, api: ApiUpdate):
         if not updates:
             return {"updated": False}
         
+        if api.endpoint is not None:
+            await ensure_webhook_address_free(conn, ctx, api.endpoint, api_key)
         updates.append("updated_at = CURRENT_TIMESTAMP")
-        params.append(api_key)
+        params.extend([api_key, ctx.org_id, ctx.project_id])
         
         query = f"""
             UPDATE flw_api_registry
             SET {', '.join(updates)}
-            WHERE api_key = ${param_idx}
+            WHERE api_key = ${param_idx} AND org_id = ${param_idx + 1} AND project_id = ${param_idx + 2}
             RETURNING id
         """
         
         result = await conn.fetchrow(query, *params)
         
         if not result:
-            raise HTTPException(status_code=404, detail="API not found")
-        await _sync_api_registry_to_webhook_flow(conn, api_key)
+            raise await _not_editable(conn, ctx, api_key)
+        await _sync_api_registry_to_webhook_flow(conn, ctx, api_key)
         
         return {"updated": True, "id": result["id"]}
     finally:
@@ -323,13 +345,13 @@ async def update_api(api_key: str, api: ApiUpdate):
 
 
 @router.get("/{api_key}/usage")
-async def get_api_usage(api_key: str):
+async def get_api_usage(api_key: str, ctx: ProjectContext = Depends(require_permission("custom_apis:read"))):
     """Return all workflows that reference this API or webhook."""
     conn = await get_connection()
     try:
         api = await conn.fetchrow(
-            "SELECT api_key, name, endpoint, params FROM flw_api_registry WHERE api_key = $1",
-            api_key,
+            f"SELECT api_key, name, endpoint, params FROM flw_api_registry WHERE {VISIBLE_APIS} AND api_key = $3 ORDER BY {OWN_FIRST} LIMIT 1",
+            ctx.org_id, ctx.project_id, api_key,
         )
         if not api:
             raise HTTPException(status_code=404, detail="API not found")
@@ -345,7 +367,7 @@ async def get_api_usage(api_key: str):
         linked_flow_id = params.get("flow_id") if isinstance(params, dict) else None
 
         affected = {}
-        rows = await conn.fetch("SELECT id, flow_name, states FROM flw_state_machine ORDER BY id ASC")
+        rows = await conn.fetch("SELECT id, flow_name, states FROM flw_state_machine WHERE org_id = $1 AND project_id = $2 ORDER BY id ASC", ctx.org_id, ctx.project_id)
         for r in rows:
             fid = r["id"]
             fname = r["flow_name"] or f"Flow #{fid}"
@@ -397,17 +419,17 @@ async def get_api_usage(api_key: str):
 
 
 @router.post("/{api_key}/snooze")
-async def snooze_api(api_key: str, payload: dict = Body(default={})):
+async def snooze_api(api_key: str, payload: dict = Body(default={}), ctx: ProjectContext = Depends(require_permission("custom_apis:write"))):
     """Temporarily pause/snooze an API endpoint without deleting it."""
     minutes = int(payload.get("minutes") or 0)
     conn = await get_connection()
     try:
         row = await conn.fetchrow(
-            "SELECT id, name, params FROM flw_api_registry WHERE api_key = $1",
-            api_key,
+            "SELECT id, name, params FROM flw_api_registry WHERE api_key = $1 AND org_id = $2 AND project_id = $3",
+            api_key, ctx.org_id, ctx.project_id,
         )
         if not row:
-            raise HTTPException(status_code=404, detail="API not found")
+            raise await _not_editable(conn, ctx, api_key)
         params = row["params"] or {}
         while isinstance(params, str):
             try:
@@ -419,26 +441,26 @@ async def snooze_api(api_key: str, payload: dict = Body(default={})):
         params["snoozed"] = True
         params["snooze_minutes"] = minutes
         await conn.execute(
-            "UPDATE flw_api_registry SET is_active = false, params = $1, updated_at = CURRENT_TIMESTAMP WHERE api_key = $2",
+            "UPDATE flw_api_registry SET is_active = false, params = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2",
             json.dumps(params),
-            api_key,
+            row["id"],
         )
         return {"snoozed": True, "api_key": api_key, "name": row["name"], "minutes": minutes}
     finally:
         await conn.close()
 
 @router.delete("/{api_key}")
-async def delete_api(api_key: str):
+async def delete_api(api_key: str, ctx: ProjectContext = Depends(require_permission("custom_apis:write"))):
     """Delete an API"""
     conn = await get_connection()
     try:
         result = await conn.fetchrow(
-            "DELETE FROM flw_api_registry WHERE api_key = $1 RETURNING id",
-            api_key
+            "DELETE FROM flw_api_registry WHERE api_key = $1 AND org_id = $2 AND project_id = $3 RETURNING id",
+            api_key, ctx.org_id, ctx.project_id
         )
         
         if not result:
-            raise HTTPException(status_code=404, detail="API not found")
+            raise await _not_editable(conn, ctx, api_key)
         
         return {"deleted": True, "id": result["id"]}
     finally:
@@ -446,15 +468,16 @@ async def delete_api(api_key: str):
 
 
 @router.get("/{api_key}/source")
-async def get_api_source(api_key: str):
+async def get_api_source(api_key: str, ctx: ProjectContext = Depends(require_permission("custom_apis:read"))):
     """Get the source code of an API endpoint"""
     conn = await get_connection()
     try:
-        api = await conn.fetchrow("""
+        api = await conn.fetchrow(f"""
             SELECT endpoint, method
             FROM flw_api_registry
-            WHERE api_key = $1 AND is_active = true
-        """, api_key)
+            WHERE {VISIBLE_APIS} AND api_key = $3 AND is_active = true
+            ORDER BY {OWN_FIRST} LIMIT 1
+        """, ctx.org_id, ctx.project_id, api_key)
         
         if not api:
             raise HTTPException(status_code=404, detail="API not found")
@@ -652,15 +675,16 @@ async def get_api_source(api_key: str):
 
 
 @router.post("/{api_key}/generate-request")
-async def generate_api_request(api_key: str):
+async def generate_api_request(api_key: str, ctx: ProjectContext = Depends(require_permission("custom_apis:read"))):
     """Generate a sample request body for an API"""
     conn = await get_connection()
     try:
-        api = await conn.fetchrow("""
+        api = await conn.fetchrow(f"""
             SELECT endpoint, method, params, description
             FROM flw_api_registry
-            WHERE api_key = $1 AND is_active = true
-        """, api_key)
+            WHERE {VISIBLE_APIS} AND api_key = $3 AND is_active = true
+            ORDER BY {OWN_FIRST} LIMIT 1
+        """, ctx.org_id, ctx.project_id, api_key)
         
         if not api:
             raise HTTPException(status_code=404, detail="API not found")

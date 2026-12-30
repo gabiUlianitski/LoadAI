@@ -39,13 +39,24 @@ async def resolve_mcp_config(config: Dict[str, Any]) -> Dict[str, Any]:
     return merged
 
 
+def stdio_allowed() -> bool:
+    """stdio starts a program on this server, so shared (SaaS) servers must opt in with MCP_ALLOW_STDIO=true."""
+    override = os.getenv("MCP_ALLOW_STDIO", "").strip().lower()
+    if override:
+        return override in ("1", "true", "yes")
+    return os.getenv("DEPLOYMENT_MODE", "self_hosted").strip().lower() == "self_hosted"
+
+
 @asynccontextmanager
 async def open_mcp_session(raw_config: Dict[str, Any]):
+    config = await resolve_mcp_config(raw_config)
+    transport = str(config.get("transport") or "streamable_http").strip().lower()
+    if transport == "stdio" and not stdio_allowed():
+        raise ValueError("MCP stdio is disabled on this server because it starts a program on it. Use streamable_http or sse.")
+
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    config = await resolve_mcp_config(raw_config)
-    transport = str(config.get("transport") or "streamable_http").strip().lower()
     if transport == "stdio":
         command = str(config.get("command") or "").strip()
         if not command:

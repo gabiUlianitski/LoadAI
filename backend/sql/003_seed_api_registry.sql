@@ -8,4 +8,4 @@ VALUES
  ('flows_list',     'routes/flows.py',                '/state-flows',                   'GET', 'List flows',         'All saved flows',                        'flows',  'flows',  '[]'::jsonb, FALSE),
  ('flows_get',      'routes/flows.py',                '/state-flows/{flow_id}',         'GET', 'Get flow',           'A single flow by id',                    'flows',  'flows',  '[{"name":"flow_id","type":"integer","in":"path","required":true}]'::jsonb, FALSE),
  ('components_list','routes/workflow_components.py',  '/workflow-components/list',      'GET', 'List components',    'All registered workflow components',     'components', 'components', '[]'::jsonb, FALSE)
-ON CONFLICT (api_key) DO NOTHING;
+ON CONFLICT DO NOTHING;

@@ -140,23 +140,14 @@ async def playground_chat(req: PlaygroundChatRequest, ctx: ProjectContext = Depe
     try:
         model_path = "sentence-transformers/all-mpnet-base-v2"
         model_label = model_path
-        if req.model_id:
-            mrow = await conn.fetchrow("SELECT name, model_id FROM embedding_models WHERE (id = $1 OR model_id = $1) AND org_id = $2 AND project_id = $3", req.model_id, ctx.org_id, ctx.project_id)
-            if mrow:
-                model_path = mrow["model_id"]
-                model_label = mrow["name"]
-            else:
-                mrow = await conn.fetchrow("SELECT name, model_id FROM embedding_models WHERE (id = $1 OR model_id = $1) AND org_id IS NULL", req.model_id)
-                if mrow:
-                    model_path = mrow["model_id"]
-                    model_label = mrow["name"]
-                elif "/" in req.model_id:
-                    model_path = req.model_id
-                    model_label = req.model_id
+        from engine.embedding_models import load_model
+        _mrec = await load_model(req.model_id, ctx.org_id, ctx.project_id)
+        if _mrec:
+            model_path, model_label = _mrec["model_id"], _mrec["name"]
+        elif req.model_id and "/" in req.model_id:
+            model_path = model_label = req.model_id
 
         from engine.embeddings import embed_texts_sync, cosine_sim_scores
-        from engine.embedding_models import load_model
-        _mrec = await load_model(req.model_id)
         _mkey = (_mrec or {}).get("api_key")
         _murl = (_mrec or {}).get("base_url")
         _mprov = (_mrec or {}).get("provider")

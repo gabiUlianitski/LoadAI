@@ -1,23 +1,10 @@
 from typing import Optional, Any
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from core.auth import ProjectContext, require_permission
 from core.database import get_connection
 
 router = APIRouter()
-
-async def _ensure_table(conn) -> None:
-    await conn.execute("""
-        CREATE TABLE IF NOT EXISTS flw_global_variables (
-            id SERIAL PRIMARY KEY,
-            name VARCHAR(255) UNIQUE NOT NULL,
-            var_type VARCHAR(50) DEFAULT 'string',
-            default_value TEXT DEFAULT '',
-            current_value TEXT DEFAULT '',
-            description TEXT DEFAULT '',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
 
 class GlobalVariableIn(BaseModel):
     name: str
@@ -35,27 +22,25 @@ def _row_to_dict(row) -> dict:
         "description": d.get("description") or "", "scope": "global",
     }
 
-async def fetch_global_variables_map() -> dict:
+async def fetch_global_variables_map(org_id, project_id) -> dict:
     conn = await get_connection()
     try:
-        await _ensure_table(conn)
-        rows = await conn.fetch("SELECT name, default_value, current_value FROM flw_global_variables ORDER BY name")
+        rows = await conn.fetch("SELECT name, default_value, current_value FROM flw_global_variables WHERE org_id = $1 AND project_id = $2 ORDER BY name", org_id, project_id)
         return {r["name"]: (r["current_value"] if r["current_value"] not in (None, "") else (r["default_value"] or "")) for r in rows}
     finally:
         await conn.close()
 
 @router.get("")
-async def list_global_variables():
+async def list_global_variables(ctx: ProjectContext = Depends(require_permission("flows:read"))):
     conn = await get_connection()
     try:
-        await _ensure_table(conn)
-        rows = await conn.fetch("SELECT * FROM flw_global_variables ORDER BY name")
+        rows = await conn.fetch("SELECT * FROM flw_global_variables WHERE org_id = $1 AND project_id = $2 ORDER BY name", ctx.org_id, ctx.project_id)
         return {"variables": [_row_to_dict(r) for r in rows]}
     finally:
         await conn.close()
 
 @router.post("")
-async def upsert_global_variable(payload: GlobalVariableIn):
+async def upsert_global_variable(payload: GlobalVariableIn, ctx: ProjectContext = Depends(require_permission("flows:write"))):
     clean = payload.name.strip()
     if not clean:
         raise HTTPException(status_code=400, detail="Variable name is required")
@@ -63,25 +48,23 @@ async def upsert_global_variable(payload: GlobalVariableIn):
     cv = dv if payload.currentValue is None else str(payload.currentValue)
     conn = await get_connection()
     try:
-        await _ensure_table(conn)
         row = await conn.fetchrow("""
-            INSERT INTO flw_global_variables (name, var_type, default_value, current_value, description, updated_at)
-            VALUES ($1, $2, $3, $4, $5, CURRENT_TIMESTAMP)
-            ON CONFLICT (name) DO UPDATE SET
+            INSERT INTO flw_global_variables (name, var_type, default_value, current_value, description, org_id, project_id, updated_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
+            ON CONFLICT (org_id, project_id, name) DO UPDATE SET
                 var_type = EXCLUDED.var_type, default_value = EXCLUDED.default_value,
                 current_value = EXCLUDED.current_value, description = EXCLUDED.description, updated_at = CURRENT_TIMESTAMP
             RETURNING *
-        """, clean, payload.type or "string", dv, cv, payload.description or "")
+        """, clean, payload.type or "string", dv, cv, payload.description or "", ctx.org_id, ctx.project_id)
         return {"variable": _row_to_dict(row)}
     finally:
         await conn.close()
 
 @router.delete("/{var_name}")
-async def delete_global_variable(var_name: str):
+async def delete_global_variable(var_name: str, ctx: ProjectContext = Depends(require_permission("flows:write"))):
     conn = await get_connection()
     try:
-        await _ensure_table(conn)
-        await conn.execute("DELETE FROM flw_global_variables WHERE name = $1", var_name)
+        await conn.execute("DELETE FROM flw_global_variables WHERE name = $1 AND org_id = $2 AND project_id = $3", var_name, ctx.org_id, ctx.project_id)
         return {"deleted": True, "name": var_name}
     finally:
         await conn.close()
@@ -109,12 +92,11 @@ def _node_uses_var(node: dict, var_name: str) -> bool:
 
 
 @router.get("/usage")
-async def get_variable_usage():
+async def get_variable_usage(ctx: ProjectContext = Depends(require_permission("flows:read"))):
     conn = await get_connection()
     try:
-        await _ensure_table(conn)
-        g_rows = await conn.fetch("SELECT name FROM flw_global_variables")
-        f_rows = await conn.fetch("SELECT id, flow_name, states, variables FROM flw_state_machine ORDER BY flow_name")
+        g_rows = await conn.fetch("SELECT name FROM flw_global_variables WHERE org_id = $1 AND project_id = $2", ctx.org_id, ctx.project_id)
+        f_rows = await conn.fetch("SELECT id, flow_name, states, variables FROM flw_state_machine WHERE org_id = $1 AND project_id = $2 ORDER BY flow_name", ctx.org_id, ctx.project_id)
 
         all_names = {r["name"] for r in g_rows if r["name"]}
         parsed_flows = []

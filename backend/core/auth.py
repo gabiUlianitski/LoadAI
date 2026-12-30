@@ -132,6 +132,10 @@ async def get_current_project(request: Request, x_project_id: str | None = Heade
         resolved_project_id = DEFAULT_ID
     if resolved_project_id is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Project ID is required")
+    return await open_project(org_ctx, resolved_project_id)
+
+async def open_project(org_ctx: OrgContext, resolved_project_id: uuid.UUID) -> ProjectContext:
+    """The member's access to a project of their organization; 404 if it is not theirs to open."""
     conn = await get_connection()
     try:
         proj = await conn.fetchrow("SELECT id, name, slug, storage_config FROM projects WHERE id = $1 AND org_id = $2", resolved_project_id, org_ctx.org_id)

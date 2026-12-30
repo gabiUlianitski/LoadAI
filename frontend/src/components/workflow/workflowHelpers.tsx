@@ -118,3 +118,84 @@ export interface FlowData {
   variables?: any;
 }
 
+
+
+export const CANONICAL_TYPE_BADGES: Record<string, { label: string; color: string; bg: string }> = {
+  STR: { label: 'STR', color: '#38bdf8', bg: 'rgba(56,189,248,0.14)' },
+  INT: { label: 'INT', color: '#a78bfa', bg: 'rgba(167,139,250,0.14)' },
+  DEC: { label: 'DEC', color: '#c084fc', bg: 'rgba(192,132,252,0.14)' },
+  FLT: { label: 'FLT', color: '#e879f9', bg: 'rgba(232,121,249,0.14)' },
+  BOOL: { label: 'BOOL', color: '#fbbf24', bg: 'rgba(251,191,36,0.14)' },
+  DATE: { label: 'DATE', color: '#34d399', bg: 'rgba(52,211,153,0.14)' },
+  TS: { label: 'TS', color: '#2dd4bf', bg: 'rgba(45,212,191,0.14)' },
+  UUID: { label: 'UUID', color: '#818cf8', bg: 'rgba(129,140,248,0.14)' },
+  ARR: { label: 'ARR', color: '#fb923c', bg: 'rgba(251,146,60,0.14)' },
+  OBJ: { label: 'OBJ', color: '#f472b6', bg: 'rgba(244,114,182,0.14)' },
+  BIN: { label: 'BIN', color: '#94a3b8', bg: 'rgba(148,163,184,0.14)' },
+  VEC: { label: 'VEC', color: '#4ade80', bg: 'rgba(74,222,128,0.14)' },
+};
+
+export function normalizeShortType(raw?: string | null): string | null {
+  if (!raw) return null;
+  const t = String(raw).trim().toUpperCase();
+  if (CANONICAL_TYPE_BADGES[t]) return t;
+  if (t.includes('VECTOR')) return 'VEC';
+  if (t.includes('JSON') || t.includes('OBJECT') || t.includes('STRUCT') || t.includes('DICT')) return 'OBJ';
+  if (t.includes('ARR') || t.includes('LIST') || t.endsWith('[]')) return 'ARR';
+  if (t.includes('UUID') || t.includes('UNIQUEIDENTIFIER')) return 'UUID';
+  if (t.includes('BOOL') || t === 'BIT') return 'BOOL';
+  if (t.includes('INT') || t.includes('SERIAL')) return 'INT';
+  if (t.includes('DEC') || t.includes('NUM') || t.includes('MONEY')) return 'DEC';
+  if (t.includes('FLOAT') || t.includes('DOUBLE') || t.includes('REAL')) return 'FLT';
+  if (t.includes('TIME') || t === 'TS') return 'TS';
+  if (t === 'DATE') return 'DATE';
+  if (t.includes('BYTE') || t.includes('BIN') || t.includes('BLOB')) return 'BIN';
+  if (t.includes('CHAR') || t.includes('TEXT') || t.includes('STR') || t.includes('CLOB')) return 'STR';
+  return null;
+}
+
+export function extractNodeFieldTypes(nd: any): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (!nd?.config) return map;
+  const c = nd.config;
+  const isRdbTarget = nd.type === 'rdb-target';
+  const register = (name?: any, rawType?: any, keepNative = false) => {
+    const k = String(name || '').trim();
+    if (!k || map[k]) return;
+    if (keepNative && rawType) {
+      const nat = String(rawType).trim().toUpperCase().replace(/^CHARACTER VARYING.*/, 'VARCHAR').replace(/^DOUBLE PRECISION.*/, 'DOUBLE').replace(/^TIMESTAMP WITH TIME ZONE.*/, 'TIMESTAMPTZ');
+      if (nat) { map[k] = nat; return; }
+    }
+    const shortT = normalizeShortType(rawType);
+    if (shortT) map[k] = shortT;
+  };
+  const targetCols = (c.table_mode === 'create' ? c.create_columns : (c.table_columns || c.columns)) || c.table_columns || c.create_columns || [];
+  targetCols.forEach((f: any) => typeof f === 'object' && register(f?.name || f?.column_name, f?.type || f?.data_type, isRdbTarget));
+  if (!isRdbTarget) {
+    (c.schema?.fields || []).forEach((f: any) => register(f?.name, f?.short_label || f?.type));
+    (c.parsed_fields || []).forEach((f: any) => typeof f === 'object' && register(f?.name || f?.field, f?.type || f?.data_type));
+    (c.output_fields || []).forEach((f: any) => typeof f === 'object' && register(f?.name || f?.field, f?.type || f?.data_type));
+    (c.output_mappings || []).forEach((m: any) => typeof m === 'object' && register(m?.target || m?.output, m?.type || m?.cast_type));
+  }
+  return map;
+}
+
+export const FieldTypeChip = ({ rawType }: { rawType?: string | null }) => {
+  const shortT = normalizeShortType(rawType);
+  if (!shortT) return null;
+  const spec = CANONICAL_TYPE_BADGES[shortT];
+  const rawUpper = String(rawType || '').trim().toUpperCase();
+  const displayLabel = rawUpper && rawUpper.length <= 12 && !['STRING', 'INT64', 'DECIMAL', 'FLOAT64', 'BOOLEAN', 'TIMESTAMP', 'ARRAY', 'OBJECT', 'BINARY', 'VECTOR'].includes(rawUpper)
+    ? rawUpper
+    : spec.label;
+  return (
+    <span style={{
+      display: 'inline-flex', alignItems: 'center', padding: '1px 5px', borderRadius: 4,
+      fontSize: 9.5, fontWeight: 700, fontFamily: 'monospace', letterSpacing: 0.3,
+      color: spec.color, backgroundColor: spec.bg, border: `1px solid ${spec.color}44`,
+      lineHeight: 1.35, flexShrink: 0,
+    }}>
+      {displayLabel}
+    </span>
+  );
+};

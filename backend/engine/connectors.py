@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 
 from core.credential_vault import decrypt_secrets, split_and_encrypt_config
 from core.database import get_connection
+from core.tenancy import resolve_tenant
 
 CATEGORIES = ("db", "model", "file", "rdb", "storage", "integrations", "llm", "scrape")
 
@@ -204,19 +205,16 @@ async def load_connector(
     org_id: Optional[uuid.UUID] = None,
     project_id: Optional[uuid.UUID] = None,
 ) -> Optional[Dict[str, Any]]:
+    """A connector of the given project, or of the project the running workflow belongs to."""
     if not connector_id:
         return None
+    org_id, project_id = resolve_tenant(org_id, project_id)
     conn = await get_connection()
     try:
-        if org_id and project_id:
-            row = await conn.fetchrow(
-                f"SELECT {SELECT_COLUMNS} FROM connectors WHERE id = $1 AND org_id = $2 AND project_id = $3",
-                str(connector_id),
-                org_id,
-                project_id,
-            )
-        else:
-            row = await conn.fetchrow(f"SELECT {SELECT_COLUMNS} FROM connectors WHERE id = $1", str(connector_id))
+        row = await conn.fetchrow(
+            f"SELECT {SELECT_COLUMNS} FROM connectors WHERE id = $1 AND org_id = $2 AND project_id = $3",
+            str(connector_id), org_id, project_id,
+        )
         return row_to_internal(row) if row else None
     finally:
         await conn.close()

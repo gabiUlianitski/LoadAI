@@ -3,12 +3,27 @@ Unified Templates Management Routes
 Uses flw_state_templates table for both system and user templates
 """
 from typing import Optional, Any, List
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from core.auth import ProjectContext, require_permission
 from core.database import get_connection
+from core.tenancy import VISIBLE_TEMPLATES
 import json
 
 router = APIRouter()
+
+
+async def _own_template(conn, ctx: ProjectContext, template_id: int):
+    """The project's own template; 403 for one shipped with LoadAI, 404 for anything else."""
+    row = await conn.fetchrow(
+        f"SELECT is_system, project_id FROM flw_state_templates WHERE {VISIBLE_TEMPLATES} AND id = $3",
+        ctx.org_id, ctx.project_id, template_id,
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Template not found")
+    if row["project_id"] != ctx.project_id:
+        raise HTTPException(status_code=403, detail="This template is built in and shared by all projects. Create your own copy to change it.")
+    return row
 
 
 class TemplateCreate(BaseModel):
@@ -32,29 +47,30 @@ class TemplateUpdate(BaseModel):
 
 
 @router.get("")
-async def get_templates(include_system: bool = False):
+async def get_templates(include_system: bool = False, ctx: ProjectContext = Depends(require_permission("flows:read"))):
     """Get all templates. By default only returns user templates."""
     conn = await get_connection()
     try:
         if include_system:
             # Return all templates
-            rows = await conn.fetch("""
+            rows = await conn.fetch(f"""
                 SELECT id, state_type, name, name_he, description, description_he,
                        icon, color, category, template_type, config, 
                        output_variable, output_mappings, is_active, is_system
                 FROM flw_state_templates
+                WHERE {VISIBLE_TEMPLATES}
                 ORDER BY is_system DESC, template_type, name
-            """)
+            """, ctx.org_id, ctx.project_id)
         else:
             # Return only user templates (non-system)
-            rows = await conn.fetch("""
+            rows = await conn.fetch(f"""
                 SELECT id, state_type, name, name_he, description, description_he,
                        icon, color, category, template_type, config, 
                        output_variable, output_mappings, is_active, is_system
                 FROM flw_state_templates
-                WHERE is_system = false
+                WHERE {VISIBLE_TEMPLATES} AND is_system = false
                 ORDER BY template_type, name
-            """)
+            """, ctx.org_id, ctx.project_id)
         
         templates = []
         for row in rows:
@@ -81,17 +97,17 @@ async def get_templates(include_system: bool = False):
 
 
 @router.get("/system")
-async def get_system_templates():
+async def get_system_templates(ctx: ProjectContext = Depends(require_permission("flows:read"))):
     """Get only system templates (for flow editor sidebar)"""
     conn = await get_connection()
     try:
-        rows = await conn.fetch("""
+        rows = await conn.fetch(f"""
             SELECT id, state_type, name, name_he, description, description_he,
                    icon, color, category, default_config, is_active
             FROM flw_state_templates
-            WHERE is_system = true AND is_active = true
+            WHERE {VISIBLE_TEMPLATES} AND is_system = true AND is_active = true
             ORDER BY category, sort_order, name
-        """)
+        """, ctx.org_id, ctx.project_id)
         
         templates = []
         for row in rows:
@@ -111,18 +127,18 @@ async def get_system_templates():
 
 
 @router.get("/{template_id}")
-async def get_template(template_id: int):
+async def get_template(template_id: int, ctx: ProjectContext = Depends(require_permission("flows:read"))):
     """Get a single template by ID"""
     conn = await get_connection()
     try:
-        row = await conn.fetchrow("""
+        row = await conn.fetchrow(f"""
             SELECT id, state_type, name, name_he, description, description_he,
                    icon, color, category, template_type, config, 
                    output_variable, output_mappings, is_active, is_system,
                    created_at, updated_at
             FROM flw_state_templates
-            WHERE id = $1
-        """, template_id)
+            WHERE {VISIBLE_TEMPLATES} AND id = $3
+        """, ctx.org_id, ctx.project_id, template_id)
         
         if not row:
             raise HTTPException(status_code=404, detail="Template not found")
@@ -142,7 +158,7 @@ async def get_template(template_id: int):
 
 
 @router.post("")
-async def create_template(template: TemplateCreate):
+async def create_template(template: TemplateCreate, ctx: ProjectContext = Depends(require_permission("flows:write"))):
     """Create a new user template"""
     conn = await get_connection()
     try:
@@ -154,8 +170,8 @@ async def create_template(template: TemplateCreate):
             INSERT INTO flw_state_templates 
             (state_type, name, name_he, description, description_he, 
              template_type, config, output_variable, output_mappings, 
-             is_active, is_system, category)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             is_active, is_system, category, org_id, project_id)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             RETURNING id
         """,
             state_type,
@@ -169,7 +185,8 @@ async def create_template(template: TemplateCreate):
             json.dumps(template.output_mappings) if template.output_mappings else '[]',
             template.is_active,
             False,  # is_system = False for user templates
-            'user'
+            'user',
+            ctx.org_id, ctx.project_id
         )
         return {"id": result["id"], "name": template.name}
     finally:
@@ -177,17 +194,12 @@ async def create_template(template: TemplateCreate):
 
 
 @router.put("/{template_id}")
-async def update_template(template_id: int, template: TemplateUpdate):
+async def update_template(template_id: int, template: TemplateUpdate, ctx: ProjectContext = Depends(require_permission("flows:write"))):
     """Update a template"""
     conn = await get_connection()
     try:
         # Check if it's a system template
-        existing = await conn.fetchrow(
-            "SELECT is_system FROM flw_state_templates WHERE id = $1", 
-            template_id
-        )
-        if not existing:
-            raise HTTPException(status_code=404, detail="Template not found")
+        existing = await _own_template(conn, ctx, template_id)
         
         updates = []
         params = []
@@ -257,17 +269,12 @@ async def update_template(template_id: int, template: TemplateUpdate):
 
 
 @router.delete("/{template_id}")
-async def delete_template(template_id: int):
+async def delete_template(template_id: int, ctx: ProjectContext = Depends(require_permission("flows:write"))):
     """Delete a user template. System templates cannot be deleted."""
     conn = await get_connection()
     try:
         # Check if it's a system template
-        existing = await conn.fetchrow(
-            "SELECT is_system FROM flw_state_templates WHERE id = $1", 
-            template_id
-        )
-        if not existing:
-            raise HTTPException(status_code=404, detail="Template not found")
+        existing = await _own_template(conn, ctx, template_id)
         
         if existing['is_system']:
             raise HTTPException(status_code=403, detail="Cannot delete system templates")

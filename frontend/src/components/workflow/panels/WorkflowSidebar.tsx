@@ -1,11 +1,13 @@
+import { Dialog, DialogTitle, DialogContent, DialogActions } from '@mui/material';
 import React from 'react';
 import {
   Box, Typography, TextField, Button, IconButton, Tabs, Tab, Select, MenuItem,
-  FormControl, Chip, Divider, Tooltip,
+  FormControl, Chip, Divider, Tooltip, Menu, Skeleton,
 } from '@mui/material';
 import {
   Delete, Edit, AccountTree, Search, Add, DataObject, Send, ViewModule,
   Storage, InsertDriveFile, ChevronLeft, ChevronRight, KeyboardArrowUp, KeyboardArrowDown,
+  Folder, FolderOpen, CreateNewFolder, DriveFileMove, ExpandMore, ChevronRight as ChevronRightIcon, Star, ContentCopy,
 } from '@mui/icons-material';
 import { API_BASE_URL } from '../../../config';
 import { showToast } from '../../UiDialogProvider';
@@ -35,7 +37,7 @@ export function WorkflowSidebar({
   searchQuery, setSearchQuery, componentCategories, filteredCategories,
   collapsedCategories, setCollapsedCategories, saveCollapsed, toggleCategory, handleDragStart,
   templates, getTemplateIcon, setDraggedType,
-  flows, selectedFlow, createNewFlow, loadFlow, fetchFlows,
+  flows, flowsLoading, selectedFlow, createNewFlow, loadFlow, fetchFlows,
   flowVariables, setFlowVariables, globalVariables, setGlobalVariables,
   variableScope, setVariableScope, editingVarIndex, setEditingVarIndex,
   editVarName, setEditVarName, editVarType, setEditVarType, editVarDefault, setEditVarDefault,
@@ -44,6 +46,108 @@ export function WorkflowSidebar({
   simChatMinimized, setSimChatMinimized, chatMessages, setChatMessages, clearChat,
   chatInput, setChatInput, handleChatSubmit, chatMessagesEndRef,
 }: any) {
+  const [folders, setFolders] = React.useState<string[]>([]);
+  const [expandedFolders, setExpandedFolders] = React.useState<Record<string, boolean>>({});
+  const [creatingFolder, setCreatingFolder] = React.useState(false);
+  const [newFolderName, setNewFolderName] = React.useState('');
+  const [renamingFolder, setRenamingFolder] = React.useState<string | null>(null);
+  const [renameFolderVal, setRenameFolderVal] = React.useState('');
+  const [dragOverFolder, setDragOverFolder] = React.useState<string | null>(null);
+  const [moveMenuAnchor, setMoveMenuAnchor] = React.useState<{ el: HTMLElement; flow: any } | null>(null);
+  const [confirmFlowAction, setConfirmFlowAction] = React.useState<{ type: 'duplicate' | 'move'; flow: any; targetFolder?: string } | null>(null);
+
+  const loadFolders = React.useCallback(async () => {
+    try {
+      const r = await fetch(`${API_BASE_URL}/state-flows/folders`);
+      if (r.ok) { const d = await r.json(); setFolders(Array.isArray(d.folders) ? d.folders : []); }
+    } catch {}
+  }, []);
+
+  React.useEffect(() => { if (sidebarTab === 0) loadFolders(); }, [sidebarTab, flows, loadFolders]);
+
+  const handleCreateFolder = async () => {
+    const nm = newFolderName.trim();
+    if (!nm) return;
+    const r = await fetch(`${API_BASE_URL}/state-flows/folders`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: nm }),
+    });
+    if (r.ok) {
+      setNewFolderName(''); setCreatingFolder(false);
+      setExpandedFolders((prev) => ({ ...prev, [nm]: true }));
+      await loadFolders(); showToast(`Folder "${nm}" created`);
+    }
+  };
+
+  const handleRenameFolder = async (oldName: string) => {
+    const nm = renameFolderVal.trim();
+    if (!nm || nm === oldName) { setRenamingFolder(null); return; }
+    const r = await fetch(`${API_BASE_URL}/state-flows/folders`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ old_name: oldName, new_name: nm }),
+    });
+    if (r.ok) {
+      setRenamingFolder(null); setExpandedFolders((prev) => ({ ...prev, [nm]: true }));
+      await loadFolders(); fetchFlows(); showToast(`Renamed folder to "${nm}"`);
+    }
+  };
+
+  const handleDeleteFolder = async (folderName: string) => {
+    const r = await fetch(`${API_BASE_URL}/state-flows/folders/${encodeURIComponent(folderName)}`, { method: 'DELETE' });
+    if (r.ok) { await loadFolders(); fetchFlows(); showToast(`Folder "${folderName}" removed`); }
+  };
+
+  const moveFlowToFolder = async (flowId: number, targetFolder: string) => {
+    const r = await fetch(`${API_BASE_URL}/state-flows/${flowId}`, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ folder_name: targetFolder }),
+    });
+    if (r.ok) {
+      setExpandedFolders(targetFolder ? { [targetFolder]: true } : {});
+      await loadFolders(); fetchFlows();
+      showToast(targetFolder ? `Moved to "${targetFolder}"` : 'Moved to Unfiled');
+    }
+  };
+
+  const duplicateFlow = async (flow: any) => {
+    try {
+      const detailRes = await fetch(`${API_BASE_URL}/state-flows/${flow.id}`);
+      const full = detailRes.ok ? await detailRes.json() : flow;
+      const existingNames = new Set(flows.map((f: any) => String(f.flow_name || '').trim().toLowerCase()));
+      let copyName = `${full.flow_name} (Copy)`;
+      let n = 2;
+      while (existingNames.has(copyName.toLowerCase())) {
+        copyName = `${full.flow_name} (Copy ${n++})`;
+      }
+      const createRes = await fetch(`${API_BASE_URL}/state-flows`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          flow_name: copyName,
+          folder_name: String(full.folder_name || '').trim(),
+          description: full.description || '',
+          is_main: false,
+          states: full.states || [],
+          edges: full.edges || [],
+          variables: full.variables || [],
+          properties: full.properties || {},
+        }),
+      });
+      if (!createRes.ok) {
+        const err = await createRes.json().catch(() => ({}));
+        showToast(err.detail || 'Failed to duplicate flow');
+        return;
+      }
+      const created = await createRes.json();
+      await loadFolders();
+      await fetchFlows();
+      if (created?.id) {
+        const newFlowRes = await fetch(`${API_BASE_URL}/state-flows/${created.id}`);
+        if (newFlowRes.ok) loadFlow(await newFlowRes.json());
+      }
+      showToast(`Duplicated as "${copyName}"`);
+    } catch {
+      showToast('Failed to duplicate flow');
+    }
+  };
+
   return (
       <Box sx={{
         width: leftPanelCollapsed ? 48 : 280, transition: 'width 0.18s ease', bgcolor: '#1a1a2e', borderRight: '1px solid #2d2d44',
@@ -296,104 +400,250 @@ export function WorkflowSidebar({
           )}
 
           {/* Flows Tab */}
-          {sidebarTab === 0 && (
-            <>
-              <Typography sx={{ fontSize: 11, color: '#6366f1', fontWeight: 600, mb: 2 }}>
-                🔄 Existing flows ({flows.length})
-              </Typography>
-              
-              {/* Current flow indicator */}
-              {selectedFlow && (
-                <Box sx={{ 
-                  mb: 2, p: 1.5, bgcolor: '#252538', borderRadius: 1, 
-                  border: '2px solid #22c55e',
-                }}>
-                  <Typography sx={{ fontSize: 10, color: '#22c55e', fontWeight: 600 }}>
-                    ✓ Current flow
-                  </Typography>
-                  <Typography sx={{ fontSize: 13, color: '#e0e0e0', fontWeight: 600 }}>
-                    {selectedFlow.flow_name}
-                  </Typography>
-                </Box>
-              )}
+          {sidebarTab === 0 && (() => {
+            const allFolderNames = Array.from(new Set([
+              ...folders,
+              ...flows.map((f: any) => String(f.folder_name || '').trim()).filter(Boolean),
+            ])).sort((a, b) => a.localeCompare(b));
+            const unfiledFlows = flows.filter((f: any) => !String(f.folder_name || '').trim());
 
-              {/* New Flow Button */}
-              <Button 
-                fullWidth size="small" variant="contained"
-                onClick={() => createNewFlow()}
-                startIcon={<Add />}
-                sx={{ 
-                  mb: 2,
-                  background: 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                  fontSize: 11,
+            const renderFlowCard = (flow: any, indented = false) => (
+              <Box
+                key={flow.id}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData('flow', JSON.stringify(flow));
+                  e.dataTransfer.setData('application/x-loadai-flow-id', String(flow.id));
+                  setDraggedType(`flow:${flow.id}`);
+                }}
+                onClick={() => loadFlow(flow)}
+                sx={{
+                  ml: indented ? 1.5 : 0,
+                  background: selectedFlow?.id === flow.id
+                    ? 'linear-gradient(135deg, #2d4a2d 0%, #1a3a1a 100%)'
+                    : 'linear-gradient(135deg, #252538 0%, #2a2a3e 100%)',
+                  border: selectedFlow?.id === flow.id ? '1px solid #22c55e' : '1px solid #3d3d54',
+                  borderRadius: 1, p: indented ? 1.1 : 1.35, mb: 0.85,
+                  display: 'flex', alignItems: 'center', gap: 1.1, cursor: 'pointer', transition: 'all 0.16s ease',
+                  '&:hover': { background: 'linear-gradient(135deg, #2d2d44 0%, #323246 100%)', borderColor: '#f59e0b', transform: 'translateX(3px)' },
                 }}
               >
-                New flow
-              </Button>
-
-              <Divider sx={{ borderColor: '#3d3d54', mb: 2 }} />
-
-              {flows.length === 0 ? (
-                <Box sx={{ textAlign: 'center', py: 4, color: '#707090' }}>
-                  <Typography sx={{ fontSize: 32, mb: 1 }}>🔄</Typography>
-                  <Typography sx={{ fontSize: 12 }}>No flows</Typography>
+                <Box sx={{
+                  width: indented ? 26 : 30, height: indented ? 26 : 30,
+                  background: flow.is_main ? 'linear-gradient(135deg, #f59e0b, #fbbf24)' : 'linear-gradient(135deg, #6366f1, #8b5cf6)',
+                  borderRadius: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: indented ? 13 : 15, flexShrink: 0,
+                }}>
+                  {flow.is_main ? <Star sx={{ fontSize: 16, color: '#1e1b4b' }} /> : <AccountTree sx={{ fontSize: 15, color: '#fff' }} />}
                 </Box>
-              ) : (
-                flows.map((flow) => (
-                  <Box
-                    key={flow.id}
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData('flow', JSON.stringify(flow));
-                      setDraggedType(`flow:${flow.id}`);
-                    }}
-                    onClick={() => loadFlow(flow)}
-                    sx={{
-                      background: selectedFlow?.id === flow.id 
-                        ? 'linear-gradient(135deg, #2d4a2d 0%, #1a3a1a 100%)'
-                        : 'linear-gradient(135deg, #252538 0%, #2a2a3e 100%)',
-                      border: selectedFlow?.id === flow.id 
-                        ? '1px solid #22c55e' 
-                        : '1px solid #3d3d54', 
-                      borderRadius: 1, p: 1.5, mb: 1,
-                      display: 'flex', alignItems: 'center', gap: 1.5, 
-                      cursor: 'pointer',
-                      transition: 'all 0.2s',
-                      '&:hover': {
-                        background: 'linear-gradient(135deg, #2d2d44 0%, #323246 100%)',
-                        borderColor: '#f59e0b', transform: 'translateX(4px)',
-                        boxShadow: '0 2px 8px rgba(245, 158, 11, 0.2)',
-                      },
-                    }}
-                  >
-                    <Box sx={{
-                      width: 32, height: 32, 
-                      background: flow.is_main 
-                        ? 'linear-gradient(135deg, #f59e0b, #fbbf24)'
-                        : 'linear-gradient(135deg, #6366f1, #8b5cf6)',
-                      borderRadius: 1, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      fontSize: 16, flexShrink: 0,
-                    }}>
-                      {flow.is_main ? '⭐' : '🔄'}
-                    </Box>
-                    <Box sx={{ flex: 1, minWidth: 0 }}>
-                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
-                        <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#e0e0e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          {flow.flow_name}
-                        </Typography>
-                        {flow.is_main && (
-                          <Chip label="Main" size="small" sx={{ bgcolor: '#f59e0b', color: '#000', height: 16, fontSize: 8 }} />
+                <Box sx={{ flex: 1, minWidth: 0 }}>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#e0e0e0', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {flow.flow_name}
+                    </Typography>
+                    {flow.is_main && <Chip label="Main" size="small" sx={{ bgcolor: '#f59e0b', color: '#000', height: 15, fontSize: 8 }} />}
+                  </Box>
+                  <Typography sx={{ fontSize: 10, color: '#707090' }}>Click to load | Drag to canvas or folder</Typography>
+                </Box>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, flexShrink: 0 }}>
+                  <Tooltip title="Duplicate flow">
+                    <IconButton size="small" onClick={(e) => { e.stopPropagation(); setConfirmFlowAction({ type: 'duplicate', flow }); }}
+                      sx={{ color: '#94a3b8', p: 0.35, '&:hover': { color: '#38bdf8', bgcolor: 'rgba(56,189,248,0.16)' } }}>
+                      <ContentCopy sx={{ fontSize: 14 }} />
+                    </IconButton>
+                  </Tooltip>
+                  <Tooltip title="Move to folder">
+                    <IconButton size="small" onClick={(e) => { e.stopPropagation(); setMoveMenuAnchor({ el: e.currentTarget, flow }); }}
+                      sx={{ color: '#94a3b8', p: 0.35, '&:hover': { color: '#c4b5fd', bgcolor: 'rgba(139,92,246,0.18)' } }}>
+                      <DriveFileMove sx={{ fontSize: 15 }} />
+                    </IconButton>
+                  </Tooltip>
+                </Box>
+              </Box>
+            );
+            return (
+              <>
+                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1.5 }}>
+                  <Typography sx={{ fontSize: 11, color: '#6366f1', fontWeight: 600 }}>Project flows ({flows.length})</Typography>
+                  <Chip label={`${allFolderNames.length} folders`} size="small" sx={{ height: 18, fontSize: 10, bgcolor: '#252538', color: '#a5b4fc' }} />
+                </Box>
+                {selectedFlow && (
+                  <Box sx={{ mb: 1.5, p: 1.25, bgcolor: '#252538', borderRadius: 1, border: '1px solid #22c55e' }}>
+                    <Typography sx={{ fontSize: 10, color: '#22c55e', fontWeight: 600 }}>
+                      Current flow {selectedFlow.folder_name ? `? ${selectedFlow.folder_name}` : ''}
+                    </Typography>
+                    <Typography sx={{ fontSize: 12.5, color: '#e0e0e0', fontWeight: 600 }}>{selectedFlow.flow_name}</Typography>
+                  </Box>
+                )}
+                <Box sx={{ display: 'flex', gap: 0.75, mb: 1.5 }}>
+                  <Button fullWidth size="small" variant="contained" onClick={() => createNewFlow()} startIcon={<Add />}
+                    sx={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)', fontSize: 11, textTransform: 'none', fontWeight: 600 }}>
+                    New flow
+                  </Button>
+                  <Tooltip title="New Folder">
+                    <Button size="small" variant="outlined" onClick={() => { setCreatingFolder((v) => !v); setNewFolderName(''); }}
+                      sx={{ minWidth: 38, px: 1, borderColor: '#4f46e5', color: '#c4b5fd', bgcolor: 'rgba(99,102,241,0.12)' }}>
+                      <CreateNewFolder sx={{ fontSize: 17 }} />
+                    </Button>
+                  </Tooltip>
+                </Box>
+                {creatingFolder && (
+                  <Box sx={{ display: 'flex', gap: 0.5, mb: 1.5, p: 0.75, bgcolor: '#222238', borderRadius: 1, border: '1px solid #6366f1' }}>
+                    <TextField size="small" fullWidth autoFocus placeholder="Folder name..." value={newFolderName}
+                      onChange={(e) => setNewFolderName(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') handleCreateFolder(); if (e.key === 'Escape') setCreatingFolder(false); }}
+                      sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#141428', color: '#f8fafc', fontSize: 12 }, '& input': { py: 0.55, px: 1 } }} />
+                    <Button size="small" variant="contained" onClick={handleCreateFolder} sx={{ bgcolor: '#22c55e', fontSize: 11, minWidth: 52, textTransform: 'none' }}>Add</Button>
+                  </Box>
+                )}
+                <Divider sx={{ borderColor: '#3d3d54', mb: 1.5 }} />
+                {allFolderNames.map((fname) => {
+                  const folderFlows = flows.filter((f: any) => String(f.folder_name || '').trim() === fname);
+                  const isOpen = expandedFolders[fname] ?? false;
+                  const isDropTarget = dragOverFolder === fname;
+                  return (
+                    <Box key={fname} sx={{ mb: 1.25 }}>
+                      <Box
+                        onDragOver={(e) => { e.preventDefault(); setDragOverFolder(fname); }}
+                        onDragLeave={() => setDragOverFolder((cur) => (cur === fname ? null : cur))}
+                        onDrop={(e) => {
+                          e.preventDefault(); setDragOverFolder(null);
+                          const fid = Number(e.dataTransfer.getData('application/x-loadai-flow-id'));
+                          if (fid) moveFlowToFolder(fid, fname);
+                        }}
+                        onClick={() => setExpandedFolders({ [fname]: !isOpen })}
+                        sx={{
+                          display: 'flex', alignItems: 'center', gap: 0.6, px: 0.85, py: 0.65, mb: isOpen ? 0.75 : 0,
+                          borderRadius: 1, cursor: 'pointer', userSelect: 'none',
+                          bgcolor: isDropTarget ? 'rgba(99,102,241,0.28)' : '#202036',
+                          border: isDropTarget ? '1px dashed #818cf8' : '1px solid #353552',
+                          '&:hover': { borderColor: '#6366f1', bgcolor: '#262640' },
+                        }}
+                      >
+                        {isOpen ? <ExpandMore sx={{ fontSize: 15, color: '#94a3b8' }} /> : <ChevronRightIcon sx={{ fontSize: 15, color: '#94a3b8' }} />}
+                        {isOpen ? <FolderOpen sx={{ fontSize: 16, color: '#f59e0b' }} /> : <Folder sx={{ fontSize: 16, color: '#f59e0b' }} />}
+                        {renamingFolder === fname ? (
+                          <TextField size="small" fullWidth autoFocus value={renameFolderVal} onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => setRenameFolderVal(e.target.value)}
+                            onBlur={() => handleRenameFolder(fname)}
+                            onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') handleRenameFolder(fname); if (e.key === 'Escape') setRenamingFolder(null); }}
+                            sx={{ '& .MuiOutlinedInput-root': { bgcolor: '#141428', color: '#fff', fontSize: 11.5 }, '& input': { py: 0.25, px: 0.75 } }} />
+                        ) : (
+                          <>
+                            <Typography sx={{ fontSize: 12, fontWeight: 600, color: '#e2e8f0', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {fname}
+                            </Typography>
+                            <Chip label={folderFlows.length} size="small" sx={{ height: 16, fontSize: 9.5, bgcolor: '#2d2d4a', color: '#cbd5e1' }} />
+                            <IconButton size="small" onClick={(e) => { e.stopPropagation(); setRenamingFolder(fname); setRenameFolderVal(fname); }} sx={{ p: 0.2, color: '#94a3b8', '&:hover': { color: '#a5b4fc' } }}>
+                              <Edit sx={{ fontSize: 13 }} />
+                            </IconButton>
+                            <IconButton size="small" onClick={(e) => { e.stopPropagation(); handleDeleteFolder(fname); }} sx={{ p: 0.2, color: '#94a3b8', '&:hover': { color: '#f87171' } }}>
+                              <Delete sx={{ fontSize: 13 }} />
+                            </IconButton>
+                          </>
                         )}
                       </Box>
-                      <Typography sx={{ fontSize: 10, color: '#707090' }}>
-                        Click to load | Drag to add
-                      </Typography>
+                      {isOpen && (folderFlows.length === 0 ? (
+                        <Typography sx={{ ml: 2, mb: 0.5, fontSize: 10.5, color: '#64748b', fontStyle: 'italic' }}>Empty folder ? drag a flow here</Typography>
+                      ) : folderFlows.map((fl: any) => renderFlowCard(fl, true)))}
                     </Box>
-                  </Box>
-                ))
-              )}
-            </>
-          )}
+                  );
+                })}
+                <Box
+                  onDragOver={(e) => { e.preventDefault(); setDragOverFolder('__root__'); }}
+                  onDragLeave={() => setDragOverFolder((cur) => (cur === '__root__' ? null : cur))}
+                  onDrop={(e) => {
+                    e.preventDefault(); setDragOverFolder(null);
+                    const fid = Number(e.dataTransfer.getData('application/x-loadai-flow-id'));
+                    if (fid) moveFlowToFolder(fid, '');
+                  }}
+                  sx={{ borderRadius: 1, p: dragOverFolder === '__root__' ? 0.75 : 0, border: dragOverFolder === '__root__' ? '1px dashed #818cf8' : 'none' }}
+                >
+                  {allFolderNames.length > 0 && (
+                    <Typography sx={{ fontSize: 10.5, fontWeight: 600, color: '#94a3b8', textTransform: 'uppercase', mb: 0.75 }}>
+                      Unfiled ({unfiledFlows.length})
+                    </Typography>
+                  )}
+                  {flowsLoading && flows.length === 0 ? (
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      {[0, 1, 2, 3].map((i) => (
+                        <Box key={i} sx={{ p: 1.35, bgcolor: '#222238', border: '1px solid #32324e', borderRadius: 1, display: 'flex', alignItems: 'center', gap: 1.25 }}>
+                          <Skeleton variant="rounded" width={30} height={30} sx={{ bgcolor: 'rgba(139,92,246,0.22)' }} />
+                          <Box sx={{ flex: 1 }}>
+                            <Skeleton variant="text" width="68%" height={18} sx={{ bgcolor: 'rgba(226,232,240,0.12)' }} />
+                            <Skeleton variant="text" width="45%" height={14} sx={{ bgcolor: 'rgba(148,163,184,0.1)' }} />
+                          </Box>
+                        </Box>
+                      ))}
+                    </Box>
+                  ) : flows.length === 0 ? (
+                    <Box sx={{ textAlign: 'center', py: 4, color: '#707090' }}>
+                      <AccountTree sx={{ fontSize: 30, mb: 1, color: '#6366f1', opacity: 0.7 }} />
+                      <Typography sx={{ fontSize: 12 }}>No flows yet</Typography>
+                    </Box>
+                  ) : unfiledFlows.map((fl: any) => renderFlowCard(fl, false))}
+                </Box>
+                <Menu anchorEl={moveMenuAnchor?.el || null} open={Boolean(moveMenuAnchor)} onClose={() => setMoveMenuAnchor(null)}
+                  PaperProps={{ sx: { bgcolor: '#1e1e36', color: '#e2e8f0', border: '1px solid #334155', minWidth: 170 } }}>
+                  <MenuItem disabled={!moveMenuAnchor?.flow?.folder_name}
+                    onClick={() => { const fl = moveMenuAnchor?.flow; setMoveMenuAnchor(null); if (fl) setConfirmFlowAction({ type: 'move', flow: fl, targetFolder: '' }); }}
+                    sx={{ fontSize: 12 }}>Unfiled (Root)</MenuItem>
+                  {allFolderNames.map((fn) => (
+                    <MenuItem key={fn} selected={moveMenuAnchor?.flow?.folder_name === fn}
+                      onClick={() => { const fl = moveMenuAnchor?.flow; setMoveMenuAnchor(null); if (fl) setConfirmFlowAction({ type: 'move', flow: fl, targetFolder: fn }); }}
+                      sx={{ fontSize: 12 }}>{fn}</MenuItem>
+                  ))}
+                </Menu>
+                <Dialog
+                  open={Boolean(confirmFlowAction)}
+                  onClose={() => setConfirmFlowAction(null)}
+                  PaperProps={{ sx: { bgcolor: '#18192c', color: '#f8fafc', border: '1px solid #35385c', borderRadius: 2.5, minWidth: 360 } }}
+                >
+                  <DialogTitle sx={{ fontSize: 15, fontWeight: 700, pb: 1, color: '#f8fafc' }}>
+                    {confirmFlowAction?.type === 'duplicate' ? 'Duplicate Workflow?' : 'Move Workflow to Folder?'}
+                  </DialogTitle>
+                  <DialogContent sx={{ pb: 1.5 }}>
+                    {confirmFlowAction?.type === 'duplicate' ? (
+                      <Typography sx={{ fontSize: 13, color: '#cbd5e1' }}>
+                        Create a copy of <strong style={{ color: '#38bdf8' }}>{confirmFlowAction?.flow?.flow_name}</strong>?
+                      </Typography>
+                    ) : (
+                      <Typography sx={{ fontSize: 13, color: '#cbd5e1' }}>
+                        Move <strong style={{ color: '#a5b4fc' }}>{confirmFlowAction?.flow?.flow_name}</strong> to{' '}
+                        <strong style={{ color: '#fbbf24' }}>{confirmFlowAction?.targetFolder || 'Unfiled (Root)'}</strong>?
+                      </Typography>
+                    )}
+                  </DialogContent>
+                  <DialogActions sx={{ px: 2.5, pb: 2, gap: 1 }}>
+                    <Button size="small" onClick={() => setConfirmFlowAction(null)} sx={{ color: '#94a3b8', textTransform: 'none' }}>
+                      Cancel
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="contained"
+                      onClick={() => {
+                        const act = confirmFlowAction;
+                        setConfirmFlowAction(null);
+                        if (!act) return;
+                        if (act.type === 'duplicate') {
+                          duplicateFlow(act.flow);
+                        } else if (act.flow?.id) {
+                          moveFlowToFolder(act.flow.id, act.targetFolder ?? '');
+                        }
+                      }}
+                      sx={{
+                        textTransform: 'none',
+                        fontWeight: 600,
+                        bgcolor: confirmFlowAction?.type === 'duplicate' ? '#0284c7' : '#6366f1',
+                        '&:hover': { bgcolor: confirmFlowAction?.type === 'duplicate' ? '#0369a1' : '#4f46e5' },
+                      }}
+                    >
+                      {confirmFlowAction?.type === 'duplicate' ? 'Duplicate' : 'Move'}
+                    </Button>
+                  </DialogActions>
+                </Dialog>
+              </>
+            );
+          })()}
 
           {/* Connectors Tab */}
           {sidebarTab === 3 && <ConnectorsSidebarTab onDragStart={handleDragStart} />}

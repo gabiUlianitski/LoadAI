@@ -185,15 +185,23 @@ class ApiRequestComponent(BaseComponent):
         
         # Fetch API details from registry
         try:
-            async with httpx.AsyncClient(timeout=10) as client:
-                response = await client.get(f"http://localhost:8000/custom-apis/{api_key}")
-                if response.status_code != 200:
-                    return ExecutionResult(
-                        success=False,
-                        error=f"API {api_key} not found",
-                        logs=[f"Error: API {api_key} not found in registry"]
-                    )
-                api_info = response.json()
+            # Read directly: server runs have no user login to call the registry route with.
+            from core.database import get_connection
+            from core.tenancy import OWN_FIRST, VISIBLE_APIS, resolve_tenant
+            conn = await get_connection()
+            try:
+                api_info = await conn.fetchrow(
+                    f"SELECT endpoint, method FROM flw_api_registry WHERE {VISIBLE_APIS} AND api_key = $3 ORDER BY {OWN_FIRST} LIMIT 1",
+                    *resolve_tenant(), api_key,
+                )
+            finally:
+                await conn.close()
+            if not api_info:
+                return ExecutionResult(
+                    success=False,
+                    error=f"API {api_key} not found",
+                    logs=[f"Error: API {api_key} not found in registry"]
+                )
         except Exception as e:
             return ExecutionResult(
                 success=False,
@@ -202,8 +210,11 @@ class ApiRequestComponent(BaseComponent):
             )
         
         # Build URL with params
-        endpoint = api_info.get("endpoint", "")
-        method = api_info.get("method", "GET")
+        endpoint = str(api_info["endpoint"] or "")
+        method = str(api_info["method"] or "GET").upper()
+        # The user's login is sent with this request, so the address must stay on this server.
+        if not endpoint.startswith("/"):
+            return ExecutionResult(success=False, error=f"API {api_key}: an internal endpoint must start with '/'. Use External API for other addresses.")
         base_url = "http://localhost:8000"
         
         # Replace path parameters
@@ -247,7 +258,17 @@ class ApiRequestComponent(BaseComponent):
                     data = response.json()
                 else:
                     data = response.text
-                
+
+                if not response.is_success:
+                    hint = ""
+                    if response.status_code == 401 and "Authorization" not in internal_headers:
+                        hint = " This API needs a signed-in user, and scheduled or server runs do not have one."
+                    return ExecutionResult(
+                        success=False,
+                        error=f"Internal API {api_key} returned HTTP {response.status_code}: {str(data)[:240]}{hint}",
+                        logs=[f"Internal API {api_key}: {method} {url} -> {response.status_code}"],
+                    )
+
                 records = []
                 if isinstance(data, list):
                     records = [r if isinstance(r, dict) else {"value": r} for r in data]

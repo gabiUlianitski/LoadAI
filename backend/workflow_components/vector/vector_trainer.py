@@ -204,7 +204,8 @@ class VectorVaultTrainerComponent(BaseComponent):
 
         output_name = (config.get("output_model_name") or "custom-domain-embedder-v1").strip()
         slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", output_name).strip("-").lower() or "custom-model"
-        save_dir = TRAINED_MODELS_DIR / slug
+        from core.tenancy import resolve_tenant
+        save_dir = TRAINED_MODELS_DIR / str(resolve_tenant()[1]) / slug  # two projects may use the same name
 
         text_col = (config.get("text_column") or "text").strip()
         pos_col = (config.get("positive_column") or "").strip()

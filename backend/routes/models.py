@@ -3,15 +3,24 @@ import asyncio
 import time
 from typing import Optional
 from asyncpg import UniqueViolationError
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from core.auth import ProjectContext, require_permission
 from core.database import get_connection
+from core.tenancy import VISIBLE_MODELS
 from engine.embedding_models import (
     PROVIDERS, COLS, import_legacy_model_connectors, list_models, new_model_id, row_to_model
 )
 from engine.embeddings import embed_texts_sync
 
 router = APIRouter()
+
+
+async def _not_editable(conn, ctx: ProjectContext, model_id: str) -> HTTPException:
+    """403 for a standard model, 404 for one that does not exist or belongs to someone else."""
+    if await conn.fetchval(f"SELECT 1 FROM embedding_models WHERE {VISIBLE_MODELS} AND id = $3", ctx.org_id, ctx.project_id, model_id):
+        return HTTPException(status_code=403, detail="This is a standard model shared by all projects. Add it as a new model to use your own API key or settings.")
+    return HTTPException(status_code=404, detail="Embedding model not found")
 
 
 class ModelPayload(BaseModel):
@@ -66,9 +75,9 @@ async def _run_validation(model_id: str, provider: str, dimensions: Optional[int
 
 
 @router.get("")
-async def get_models(dimensions: Optional[int] = Query(None, ge=1, le=65536)):
+async def get_models(dimensions: Optional[int] = Query(None, ge=1, le=65536), ctx: ProjectContext = Depends(require_permission("models:read"))):
     await import_legacy_model_connectors()
-    return {"models": await list_models(dimensions=dimensions), "providers": PROVIDERS}
+    return {"models": await list_models(dimensions, ctx.org_id, ctx.project_id), "providers": PROVIDERS}
 
 
 class ModelDiscoverPayload(BaseModel):
@@ -91,7 +100,7 @@ class ModelEnvCheckPayload(BaseModel):
 
 
 @router.post("/check-env")
-async def check_model_environment(body: ModelEnvCheckPayload):
+async def check_model_environment(body: ModelEnvCheckPayload, ctx: ProjectContext = Depends(require_permission("models:write"))):
     import os, shutil, importlib.util
     prov = (body.provider or "huggingface").strip().lower()
     mid = (body.model_id or "").strip()
@@ -209,7 +218,7 @@ async def check_model_environment(body: ModelEnvCheckPayload):
 
 
 @router.post("/discover")
-async def discover_provider_models(body: ModelDiscoverPayload):
+async def discover_provider_models(body: ModelDiscoverPayload, ctx: ProjectContext = Depends(require_permission("models:write"))):
     import urllib.request, urllib.error, json
     prov = (body.provider or "custom").strip().lower()
     base = (body.base_url or "").strip().rstrip("/")
@@ -251,14 +260,14 @@ async def discover_provider_models(body: ModelDiscoverPayload):
 
 
 @router.post("/validate")
-async def validate_model_config(body: ModelValidatePayload):
+async def validate_model_config(body: ModelValidatePayload, ctx: ProjectContext = Depends(require_permission("models:write"))):
     effective_key = (body.api_key or "").strip() or None
     effective_url = (body.base_url or "").strip() or None
     rec_id = body.existing_model_record_id or body.existing_id
     if not effective_key and rec_id:
         conn = await get_connection()
         try:
-            row = await conn.fetchrow("SELECT api_key, base_url FROM embedding_models WHERE id = $1", rec_id)
+            row = await conn.fetchrow("SELECT api_key, base_url FROM embedding_models WHERE id = $1 AND org_id = $2 AND project_id = $3", rec_id, ctx.org_id, ctx.project_id)
             if row:
                 effective_key = row["api_key"]
                 if not effective_url:
@@ -281,12 +290,18 @@ async def validate_model_config(body: ModelValidatePayload):
 
 
 @router.post("/{model_id}/validate")
-async def validate_saved_model(model_id: str):
+async def validate_saved_model(model_id: str, ctx: ProjectContext = Depends(require_permission("models:write"))):
     conn = await get_connection()
     try:
-        row = await conn.fetchrow(f"SELECT {COLS} FROM embedding_models WHERE id = $1", model_id)
+        row = await conn.fetchrow(f"SELECT {COLS} FROM embedding_models WHERE {VISIBLE_MODELS} AND id = $3", ctx.org_id, ctx.project_id, model_id)
         if not row:
             raise HTTPException(status_code=404, detail="Embedding model not found")
+        if row["project_id"] != ctx.project_id:  # a standard model: check it, but do not change the shared entry
+            try:
+                res = await _run_validation(row["model_id"], row["provider"], row["dimensions"], None, None)
+            except Exception as exc:
+                res = {"ok": False, "message": str(exc)}
+            return {**res, "model": row_to_model(row, project_id=ctx.project_id)}
         try:
             res = await _run_validation(row["model_id"], row["provider"], row["dimensions"], row["api_key"], row["base_url"])
             updated = await conn.fetchrow(
@@ -306,7 +321,7 @@ async def validate_saved_model(model_id: str):
 
 
 @router.post("", status_code=201)
-async def create_model(body: ModelPayload):
+async def create_model(body: ModelPayload, ctx: ProjectContext = Depends(require_permission("models:write"))):
     provider = body.provider if body.provider in PROVIDERS else "custom"
     clean_key = (body.api_key or "").strip() or None
     clean_url = (body.base_url or "").strip() or None
@@ -315,26 +330,26 @@ async def create_model(body: ModelPayload):
     conn = await get_connection()
     try:
         row = await conn.fetchrow(
-            f"""INSERT INTO embedding_models (id, name, model_id, provider, dimensions, notes, api_key, base_url, is_verified, validation_error)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING {COLS}""",
+            f"""INSERT INTO embedding_models (id, name, model_id, provider, dimensions, notes, api_key, base_url, is_verified, validation_error, org_id, project_id)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING {COLS}""",
             new_model_id(), body.name.strip(), body.model_id.strip(), provider, body.dimensions,
-            (body.notes or "").strip() or None, clean_key, clean_url, verified, val_err,
+            (body.notes or "").strip() or None, clean_key, clean_url, verified, val_err, ctx.org_id, ctx.project_id,
         )
         return {"model": row_to_model(row)}
     except UniqueViolationError as exc:
-        raise HTTPException(status_code=409, detail="A model with this model ID is already registered") from exc
+        raise HTTPException(status_code=409, detail="A model with this model ID is already registered in this project") from exc
     finally:
         await conn.close()
 
 
 @router.put("/{model_id}")
 @router.patch("/{model_id}")
-async def update_model(model_id: str, body: ModelUpdate):
+async def update_model(model_id: str, body: ModelUpdate, ctx: ProjectContext = Depends(require_permission("models:write"))):
     conn = await get_connection()
     try:
-        existing = await conn.fetchrow(f"SELECT {COLS} FROM embedding_models WHERE id = $1", model_id)
+        existing = await conn.fetchrow(f"SELECT {COLS} FROM embedding_models WHERE id = $1 AND org_id = $2 AND project_id = $3", model_id, ctx.org_id, ctx.project_id)
         if not existing:
-            raise HTTPException(status_code=404, detail="Embedding model not found")
+            raise await _not_editable(conn, ctx, model_id)
         name = body.name.strip() if body.name is not None else existing["name"]
         mid = body.model_id.strip() if body.model_id is not None else existing["model_id"]
         provider = (body.provider if body.provider in PROVIDERS else "custom") if body.provider is not None else existing["provider"]
@@ -352,6 +367,8 @@ async def update_model(model_id: str, body: ModelUpdate):
         return {"model": row_to_model(row)}
     except UniqueViolationError as exc:
         raise HTTPException(status_code=409, detail="Another model entry already uses this Model ID.") from exc
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to update model: {exc}") from exc
     finally:
@@ -359,12 +376,12 @@ async def update_model(model_id: str, body: ModelUpdate):
 
 
 @router.delete("/{model_id}")
-async def delete_model(model_id: str):
+async def delete_model(model_id: str, ctx: ProjectContext = Depends(require_permission("models:write"))):
     conn = await get_connection()
     try:
-        deleted = await conn.fetchval("DELETE FROM embedding_models WHERE id = $1 RETURNING id", model_id)
+        deleted = await conn.fetchval("DELETE FROM embedding_models WHERE id = $1 AND org_id = $2 AND project_id = $3 RETURNING id", model_id, ctx.org_id, ctx.project_id)
         if not deleted:
-            raise HTTPException(status_code=404, detail="Embedding model not found")
+            raise await _not_editable(conn, ctx, model_id)
         return {"deleted": deleted}
     finally:
         await conn.close()

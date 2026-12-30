@@ -53,7 +53,7 @@ async def pick_nodes(client):
     return pick(["file_source", "source"]), pick(["embed", "document_embedder"]), next((x for x in ids if x == "vector-target"), pick(["sqlite_vec", "pgvector"]))
 
 @pytest_asyncio.fixture
-async def ctx():
+async def ctx(database):
     import core.config as config, core.database as database, main
     config.APP_CONFIG.update({"deployment_mode": "saas", "self_hosted_auto_login": False, "storage_root": str(STORE)})
     orgs, emails = [], []
@@ -75,6 +75,7 @@ async def signup(client, email, pw, name, org, orgs, emails):
     orgs.append(oid)
     return tok, oid
 
+@pytest.mark.slow
 @pytest.mark.asyncio
 async def test_e2e_saas(ctx):
     client, orgs, emails = ctx
@@ -101,7 +102,7 @@ async def test_e2e_saas(ctx):
     assert secret not in str(vec_row) and "****" in str(vec_row)
 
     s_t, e_t, v_t = await pick_nodes(client)
-    flow = {"flow_name": f"Ingest {tag}", "nodes": [{"id": "s", "type": s_t, "data": {"connector_id": src_id, "file_path": rel}}, {"id": "e", "type": e_t, "data": {"text_column": "text"}}, {"id": "v", "type": v_t, "data": {"connector_id": vec_id, "collection": col, "id_strategy": "deterministic", "upsert": True}}], "edges": [{"id": "e1", "source": "s", "target": "e"}, {"id": "e2", "source": "e", "target": "v"}]}
+    flow = {"flow_name": f"Ingest {tag}", "folder_name": "E2E", "nodes": [{"id": "s", "type": s_t, "data": {"connector_id": src_id, "file_path": rel}}, {"id": "e", "type": e_t, "data": {"text_column": "text"}}, {"id": "v", "type": v_t, "data": {"connector_id": vec_id, "collection": col, "id_strategy": "deterministic", "upsert": True}}], "edges": [{"id": "e1", "source": "s", "target": "e"}, {"id": "e2", "source": "e", "target": "v"}]}
     flow_resp = await client.post("/state-flows", headers=ha, json=flow, follow_redirects=True)
     assert flow_resp.status_code in (200, 201), f"{flow_resp.status_code}: {flow_resp.text}"
     fid = (flow_resp.json().get("flow") or flow_resp.json())["id"]
