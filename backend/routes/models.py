@@ -269,7 +269,8 @@ async def validate_model_config(body: ModelValidatePayload, ctx: ProjectContext 
         try:
             row = await conn.fetchrow("SELECT api_key, base_url FROM embedding_models WHERE id = $1 AND org_id = $2 AND project_id = $3", rec_id, ctx.org_id, ctx.project_id)
             if row:
-                effective_key = row["api_key"]
+                from core.credential_vault import decrypt_text
+                effective_key = decrypt_text(row["api_key"])
                 if not effective_url:
                     effective_url = row["base_url"]
         finally:
@@ -322,8 +323,9 @@ async def validate_saved_model(model_id: str, ctx: ProjectContext = Depends(requ
 
 @router.post("", status_code=201)
 async def create_model(body: ModelPayload, ctx: ProjectContext = Depends(require_permission("models:write"))):
+    from core.credential_vault import encrypt_text
     provider = body.provider if body.provider in PROVIDERS else "custom"
-    clean_key = (body.api_key or "").strip() or None
+    clean_key = encrypt_text((body.api_key or "").strip() or None)
     clean_url = (body.base_url or "").strip() or None
     verified = bool(body.is_verified)
     val_err = None if verified else "Not yet verified ? run Test Connection"
@@ -355,7 +357,8 @@ async def update_model(model_id: str, body: ModelUpdate, ctx: ProjectContext = D
         provider = (body.provider if body.provider in PROVIDERS else "custom") if body.provider is not None else existing["provider"]
         dims = body.dimensions if body.dimensions is not None else existing["dimensions"]
         notes = ((body.notes or "").strip() or None) if body.notes is not None else existing["notes"]
-        api_key = body.api_key.strip() if (body.api_key and body.api_key.strip()) else existing["api_key"]
+        from core.credential_vault import encrypt_text
+        api_key = encrypt_text(body.api_key.strip()) if (body.api_key and body.api_key.strip()) else existing["api_key"]
         base_url = ((body.base_url or "").strip() or None) if body.base_url is not None else existing["base_url"]
         verified = bool(body.is_verified) if body.is_verified is not None else bool(existing["is_verified"])
         val_err = None if verified else (existing["validation_error"] or "Not yet verified")

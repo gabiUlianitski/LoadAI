@@ -636,9 +636,18 @@ class RelationalDBTargetComponent(BaseComponent):
         prov = normalize_provider(connector)
         raw_tbl = str(config.get("table_name") or connector["config"].get("table") or "").strip()
         if not raw_tbl: return ExecutionResult(success=False, error="Specify a Target Table Name")
+        all_raw_keys: list = []
+        seen_keys: set = set()
+        for r in rows:
+            if not isinstance(r, dict):
+                continue
+            for k, v in r.items():
+                if k not in seen_keys and not isinstance(v, (bytes, memoryview)):
+                    seen_keys.add(k)
+                    all_raw_keys.append(k)
         if prov != "postgresql":
             eff_tbl = raw_tbl.upper() if prov == "oracle" else raw_tbl.lower()
-            cols = [str(k) for k in rows[0].keys() if not isinstance(rows[0][k], (bytes, memoryview))]
+            cols = [str(k) for k in all_raw_keys]
             w_mode = str(config.get("write_mode") or "append").strip().lower()
             u_key = str(config.get("upsert_key") or "id").strip()
             b_size = max(1, positive_int(config.get("batch_size"), 500))
@@ -651,8 +660,8 @@ class RelationalDBTargetComponent(BaseComponent):
         tbl = raw_tbl.lower()
         if not tbl:
             return ExecutionResult(success=False, error="Specify a Target Table Name")
-        cols = [str(k).lower() for k in rows[0].keys() if not isinstance(rows[0][k], (bytes, memoryview))]
-        raw_keys = [k for k in rows[0].keys() if not isinstance(rows[0][k], (bytes, memoryview))]
+        cols = [str(k).lower() for k in all_raw_keys]
+        raw_keys = list(all_raw_keys)
         write_mode = str(config.get("write_mode") or "append").strip().lower()
         upsert_key = str(config.get("upsert_key") or "id").strip().lower()
         batch_mode = str(config.get("batch_mode") or "all").strip().lower()
@@ -937,10 +946,22 @@ class FileSourceComponent(BaseComponent):
         connector = await load_connector(config.get("connector_id"))
         if not connector:
             return ExecutionResult(success=False, error="File connector not found")
+        from services.storage_provider import is_saas_mode, resolve_project_path, ensure_in_project_storage
         node_file = str(config.get("file_pattern") or config.get("source_file") or config.get("filename") or config.get("file_name") or "").strip()
         c_cfg = connector.get("config") or {}
         c_dir = str(c_cfg.get("directory") or c_cfg.get("folder_path") or c_cfg.get("base_path") or "").strip()
-        if c_dir and Path(c_dir).is_dir():
+        if is_saas_mode():
+            if c_dir:
+                resolved_dir = resolve_project_path(c_dir)
+                if node_file and not any(ch in node_file for ch in "*?[]") and not node_file.startswith("re:"):
+                    cand = ensure_in_project_storage(resolved_dir / node_file)
+                    fpath = cand if cand.exists() else None
+                else:
+                    fpath = resolved_dir
+            else:
+                raw_fp = str(c_cfg.get("file_path") or c_cfg.get("path") or "").strip()
+                fpath = resolve_project_path(raw_fp) if raw_fp else None
+        elif c_dir and Path(c_dir).is_dir():
             if node_file and not any(ch in node_file for ch in "*?[]") and not node_file.startswith("re:"):
                 cand = Path(c_dir) / node_file
                 fpath = cand if cand.exists() else None
@@ -1144,7 +1165,18 @@ class FileTargetComponent(BaseComponent):
         write_mode = str(config.get("write_mode") or "overwrite").lower()
         flow_vars = inputs.get("_flow_variables") if isinstance(inputs, dict) and isinstance(inputs.get("_flow_variables"), dict) else {}
         has_dynamic = ("{{" in raw_filename and "}}" in raw_filename) or bool(split_by) or (raw_filename and raw_filename != "output.jsonl")
-        if cfg.get("directory"):
+        from services.storage_provider import is_saas_mode, resolve_project_path, ensure_in_project_storage
+        if is_saas_mode():
+            if cfg.get("directory"):
+                base_dir = resolve_project_path(cfg["directory"])
+            elif cfg.get("file_path"):
+                fixed_path = resolve_project_path(cfg["file_path"])
+                base_dir = fixed_path.parent
+                if not has_dynamic:
+                    raw_filename = fixed_path.name
+            else:
+                base_dir = resolve_project_path(None)
+        elif cfg.get("directory"):
             base_dir = Path(cfg["directory"])
         elif cfg.get("file_path"):
             fixed_path = Path(cfg["file_path"])
@@ -1170,12 +1202,12 @@ class FileTargetComponent(BaseComponent):
                     fname = f"{Path(filename_tpl).stem}_{gk}{Path(filename_tpl).suffix or '.jsonl'}"
                 else:
                     fname = f"{gk}{Path(filename_tpl).suffix or '.jsonl'}" 
-                target_path = base_dir / fname
+                target_path = ensure_in_project_storage(base_dir / fname) if is_saas_mode() else (base_dir / fname)
                 _write_rows_to_file(target_path, group_rows, write_mode=write_mode)
                 written_files.append(str(target_path))
         else:
             fname = _render_dynamic_filename(filename_tpl, flow_vars, rows[0] if rows and isinstance(rows[0], dict) else None)
-            target_path = base_dir / fname
+            target_path = ensure_in_project_storage(base_dir / fname) if is_saas_mode() else (base_dir / fname)
             _write_rows_to_file(target_path, [r if isinstance(r, dict) else {"value": r} for r in rows], write_mode=write_mode)
             written_files.append(str(target_path))
         return ExecutionResult(success=True, data={"rows_written": len(rows), "files_written": written_files, "file_path": written_files[0] if written_files else "", **connector_summary(connector)}, logs=[f"Wrote {len(rows)} records across {len(written_files)} file(s): {', '.join(written_files[:5])}"])

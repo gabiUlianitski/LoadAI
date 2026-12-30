@@ -53,7 +53,13 @@ async def poll_event_source(req: EventPollRequest, org_id, project_id):
         new_cursor = last_cursor
 
         if req.platform.startswith("Local Folder"):
-            target_dir = req.watch_target.strip()
+            from pathlib import Path
+            from services.storage_provider import is_saas_mode, resolve_project_path, ensure_in_project_storage
+            raw_target = req.watch_target.strip()
+            if is_saas_mode():
+                target_dir = str(resolve_project_path(raw_target, org_id, project_id))
+            else:
+                target_dir = raw_target
             if os.path.isfile(target_dir):
                 req.event_filter = os.path.basename(target_dir)
                 target_dir = os.path.dirname(target_dir)
@@ -138,11 +144,14 @@ async def poll_event_source(req: EventPollRequest, org_id, project_id):
         if req.run_workflow and req.flow_id and new_records:
             exec_result = await _execute_flow_by_id(conn, int(req.flow_id), {"records": new_records}, trigger_source="event", trigger_detail=req.platform)
         if req.delete_after_execution and req.platform.startswith("Local Folder") and new_records:
+            from pathlib import Path
+            from services.storage_provider import ensure_in_project_storage
             if not exec_result or exec_result.get("success", True) or req.delete_on_failure:
                 for rec in new_records:
                     fp = rec.get("file_path")
                     if fp and os.path.isfile(fp):
                         try:
+                            ensure_in_project_storage(Path(fp), org_id, project_id)
                             os.remove(fp)
                         except Exception as rm_err:
                             print(f"[event_watcher] failed to remove {fp}: {rm_err}")

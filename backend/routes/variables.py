@@ -60,6 +60,48 @@ async def upsert_global_variable(payload: GlobalVariableIn, ctx: ProjectContext 
     finally:
         await conn.close()
 
+class GlobalVariablesBulkIn(BaseModel):
+    variables: list[GlobalVariableIn] = []
+
+
+@router.put("")
+async def replace_global_variables(payload: GlobalVariablesBulkIn, ctx: ProjectContext = Depends(require_permission("flows:write"))):
+    conn = await get_connection()
+    try:
+        async with conn.transaction():
+            kept_names: list[str] = []
+            saved = []
+            for item in payload.variables:
+                clean = item.name.strip()
+                if not clean:
+                    continue
+                kept_names.append(clean)
+                dv = "" if item.defaultValue is None else str(item.defaultValue)
+                cv = dv if item.currentValue is None else str(item.currentValue)
+                row = await conn.fetchrow("""
+                    INSERT INTO flw_global_variables (name, var_type, default_value, current_value, description, org_id, project_id, updated_at)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
+                    ON CONFLICT (org_id, project_id, name) DO UPDATE SET
+                        var_type = EXCLUDED.var_type, default_value = EXCLUDED.default_value,
+                        current_value = EXCLUDED.current_value, description = EXCLUDED.description, updated_at = CURRENT_TIMESTAMP
+                    RETURNING *
+                """, clean, item.type or "string", dv, cv, item.description or "", ctx.org_id, ctx.project_id)
+                saved.append(_row_to_dict(row))
+            if kept_names:
+                await conn.execute(
+                    "DELETE FROM flw_global_variables WHERE org_id = $1 AND project_id = $2 AND NOT (name = ANY($3::text[]))",
+                    ctx.org_id, ctx.project_id, kept_names,
+                )
+            else:
+                await conn.execute(
+                    "DELETE FROM flw_global_variables WHERE org_id = $1 AND project_id = $2",
+                    ctx.org_id, ctx.project_id,
+                )
+        return {"variables": saved}
+    finally:
+        await conn.close()
+
+
 @router.delete("/{var_name}")
 async def delete_global_variable(var_name: str, ctx: ProjectContext = Depends(require_permission("flows:write"))):
     conn = await get_connection()

@@ -15,7 +15,7 @@ Evidence labels:
 
 | Check | Result |
 |---|---|
-| Backend tests | 192 passed, 14 known bugs still open, no new failures |
+| Backend tests | 206 passed, 8 known bugs still open, no new failures |
 | Frontend type check and production build | Pass |
 | Frontend lint | 584 errors, 36 warnings (532 are `any` types) |
 | Frontend automated tests | None exist |
@@ -38,6 +38,13 @@ Tests: `test_flow_data_integrity.py`, `test_job_dispatcher.py`, `test_permission
 - **S5:** runs, logs, the queue, servers and daemons can be read and changed only by their own organization. On a shared worker, another customer's job shows as busy without details.
 - **S9:** server instances need an admin. Copying a workflow needs permission to edit workflows and connectors, and access to both projects. Writing run logs needs `flows:run`.
 - **Server settings:** a server cannot be given another customer's project. In SaaS the log path is fixed, because a free path let an admin read any file on the server, such as `.env`.
+- **S10:** passwords inside `connection_uri` are now extracted into `encrypted_secrets`; embedding model API keys are encrypted at rest; Google OAuth state is kept server-side behind a random nonce instead of putting `client_secret` in the URL.
+- **S11:** added `.dockerignore` at repo root and `backend/.dockerignore` excluding `.env`, `.venv`, `node_modules`, `Samples`, and logs.
+- **S13:** the job dispatcher now assigns jobs only to platform workers or workers owned by the job's organization/project; starting, stopping, and provisioning server processes is blocked in SaaS mode unless `ALLOW_SAAS_SERVER_CONTROL=true`.
+- **D4:** silent hash-based fallback vectors are now off by default (including in `.env.saas.example`) and fail with a clear error unless explicitly opted in.
+- **D6:** Relational DB Target now collects columns across all rows instead of only the first row, so columns appearing in later rows are kept.
+- **D7:** added `PUT /api/variables` for bulk variable updates from the UI, scoped to the current project.
+- **S7 & S14:** in SaaS mode, connector previews, file source/target steps, folder event triggers (including file deletion), sample lookup and workflow log files are now limited to the project's storage folder. In `self_hosted` mode, local folder access stays open.
 - **S6:** variables, models, templates and API entries belong to one project. Entries shipped with LoadAI stay readable by everyone, but only their owner can change them, and a key saved on a shared model is not passed on. A webhook runs only workflows of its own project. Migration `011_tenant_unique_keys.sql` lets two customers use the same names.
 - **S12:** Database Table triggers read through the project's own connector. Tested on PostgreSQL and SQLite; for SQL Server, Oracle and MySQL only the generated SQL was tested. The row filter is still raw SQL, but it now runs only on the customer's own database.
 - **Duplicate project:** always crashed because of a missing function; it now works.
@@ -50,21 +57,13 @@ Tests: `test_flow_data_integrity.py`, `test_job_dispatcher.py`, `test_permission
 
 | # | Problem | Evidence | Fix |
 |---|---|---|---|
-| S7 | File connectors can read any folder on the server. Folder event triggers can too, and can delete the files after a run. | Tested; triggers from code | Limit paths to the project's storage folder |
 | S8 | Python code in Transform Data runs inside the server process. The restriction can be bypassed: the supplied `json` module gives access to file functions. | Tested (access only) | Run user code in an isolated process or container, or disable Python mode in SaaS |
-| S10 | Model API keys and passwords inside connection URIs are stored as plain text; the Google client secret appears in the browser URL | Tested | Encrypt both; keep OAuth state on the server |
-| S13 | Workers are shared: a job goes to any free worker, including one registered by another customer. Any organization admin can also start processes, `pip install` and Docker containers on the host. | Code | Assign jobs only to the customer's own or platform workers; keep server management for the platform operator in SaaS |
-| S14 | The "log file path" of a workflow lets a user who can edit and run workflows append to any file on the server | Code | Limit it to the project's storage folder |
-| S11 | No `.dockerignore`, so building an image on this machine copies `backend/.env` with its secrets into it | Code | Add `.dockerignore` for `.env`, `.venv`, `node_modules`, `Samples`, logs |
 
 ### Wrong or lost data
 
 | # | Problem | Evidence | Fix |
 |---|---|---|---|
-| D4 | If no embedding model is available, the system silently writes hash-based vectors that carry no real meaning. This is on by default and in the SaaS example file. | Code | Turn it off by default and fail with a clear error |
-| D6 | Relational DB Target takes its column list from the first row only. Columns that appear only in later rows are dropped without a message. | Code | Use the columns of all rows, or fail with a clear error |
 | D5 | Event triggers save their position before the workflow runs, so files or rows from a failed run are never retried | Code | Save the position after success, or add a retry queue |
-| D7 | Several global variable edits in the UI call `PUT /api/variables`, which does not exist (405), so they are not saved | Route tested; UI from code | Add the route or use the existing `POST` |
 
 ### Running and deploying
 
@@ -118,8 +117,8 @@ Tests: `test_flow_data_integrity.py`, `test_job_dispatcher.py`, `test_permission
 
 1. Commit the current work safely (R6).
 2. Done: D1, D2, D3, R1. Next in this group: D6.
-3. Done: S1 to S6, S9, S12.
-4. Finish separating customers: S7, S13, S14.
+3. Done: S1 to S7, S9 to S14.
+4. Remaining P0 security: S8 (isolate or disable Python Transform in SaaS).
 5. Isolate user code and protect secrets: S8, S10, S11.
 6. Fix database creation and Docker deployment: R2 to R5, R7. Test on a clean machine.
 7. Fix D4, D5, D7 and the P1 list.
@@ -127,7 +126,7 @@ Tests: `test_flow_data_integrity.py`, `test_job_dispatcher.py`, `test_permission
 
 ## Ready for production when
 
-- All 14 known-bug tests pass as normal tests.
+- All 8 known-bug tests pass as normal tests.
 - Every P0 item has a test.
 - A clean machine can be deployed using only the repository and its instructions.
 - A backup has been restored successfully.

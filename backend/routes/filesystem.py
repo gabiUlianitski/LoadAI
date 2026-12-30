@@ -233,46 +233,57 @@ async def preview_connector_schema(
         or next((str(v) for v in cfg.values() if isinstance(v, str) and v.lower().endswith(tuple(supported_exts))), "")
     )
 
+    sp = StorageProvider(ctx)
     matched_files: list[Path] = []
     search_folder: Optional[Path] = None
 
     if folder_str:
-        cand_dir = Path(folder_str)
-        if not cand_dir.exists() and not cand_dir.is_absolute():
-            cand_dir = (base_root / cand_dir).resolve()
+        if sp.mode == "saas":
+            cand_dir = sp.resolve_path(folder_str)
+        else:
+            cand_dir = Path(folder_str)
+            if not cand_dir.exists() and not cand_dir.is_absolute():
+                cand_dir = (base_root / cand_dir).resolve()
         if cand_dir.exists() and cand_dir.is_dir():
             search_folder = cand_dir
             glob_pat = pattern_str.strip() or "*"
             matched_files = sorted(
                 f for f in cand_dir.glob(glob_pat)
                 if f.is_file() and f.suffix.lower() in supported_exts
+                and (sp.mode != "saas" or f.resolve().is_relative_to(sp.root))
             )
 
     if not matched_files and direct_file_str:
-        cand = Path(direct_file_str)
-        if not cand.exists() and not cand.is_absolute():
-            found = next(
-                (f for f in base_root.rglob(cand.name) if ".venv" not in f.parts and "node_modules" not in f.parts),
-                None,
-            )
-            if found:
-                cand = found
+        if sp.mode == "saas":
+            cand = sp.resolve_path(direct_file_str)
+        else:
+            cand = Path(direct_file_str)
+            if not cand.exists() and not cand.is_absolute():
+                found = next(
+                    (f for f in base_root.rglob(cand.name) if ".venv" not in f.parts and "node_modules" not in f.parts),
+                    None,
+                )
+                if found:
+                    cand = found
         if cand.is_dir():
             search_folder = cand
             glob_pat = pattern_str.strip() or "*"
             matched_files = sorted(
                 f for f in cand.glob(glob_pat)
                 if f.is_file() and f.suffix.lower() in supported_exts
+                and (sp.mode != "saas" or f.resolve().is_relative_to(sp.root))
             )
         elif cand.exists() and cand.is_file():
+            sp.ensure_within_root(cand)
             search_folder = cand.parent
             matched_files = [cand]
-        elif cand.parent.exists() and cand.parent.is_dir():
+        elif cand.parent.exists() and cand.parent.is_dir() and (sp.mode != "saas" or cand.parent.resolve().is_relative_to(sp.root)):
             search_folder = cand.parent
             glob_pat = cand.name if any(ch in cand.name for ch in "*?[]") else (pattern_str.strip() or "*")
             matched_files = sorted(
                 f for f in cand.parent.glob(glob_pat)
                 if f.is_file() and f.suffix.lower() in supported_exts
+                and (sp.mode != "saas" or f.resolve().is_relative_to(sp.root))
             )
 
     if not matched_files:
@@ -284,6 +295,7 @@ async def preview_connector_schema(
         picked = next((f for f in matched_files if f.name == file_name), None)
         if picked:
             file_path = picked
+    sp.ensure_within_root(file_path)
 
     suffix = file_path.suffix.lower()
     rows = []
@@ -430,23 +442,29 @@ async def inspect_json_structure(
     if not conn and not pasted_text:
         raise HTTPException(status_code=404, detail="Connector not found")
 
+    sp = StorageProvider(ctx)
     cc = (conn or {}).get("config") or {}
     folder_str = str(cc.get("directory") or "").strip()
     direct_str = str(cc.get("file_path") or "").strip()
     target: Path | None = None
 
-    if direct_str and Path(direct_str).is_file():
-        target = Path(direct_str)
+    resolved_direct = sp.resolve_path(direct_str) if (direct_str and sp.mode == "saas") else (Path(direct_str) if direct_str else None)
+    resolved_folder = sp.resolve_path(folder_str) if (folder_str and sp.mode == "saas") else (Path(folder_str) if folder_str else None)
+
+    if resolved_direct and resolved_direct.is_file():
+        target = resolved_direct
         available_files = [target.name]
-    elif folder_str and Path(folder_str).is_dir():
-        folder = Path(folder_str)
+    elif resolved_folder and resolved_folder.is_dir():
+        folder = resolved_folder
         all_json = sorted(f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in (".json", ".jsonl", ".json5", ".ndjson"))
         available_files = [f.name for f in all_json]
         if not pasted_text:
             if not file_name:
                 raise HTTPException(status_code=400, detail="Enter a File Name, Glob Mask (e.g. *.json), or Regex (re:...) first.")
             if file_name and not any(ch in file_name for ch in "*?[]") and not file_name.startswith("re:"):
-                cand = folder / file_name
+                cand = (folder / file_name).resolve()
+                if sp.mode == "saas" and not cand.is_relative_to(sp.root):
+                    raise HTTPException(status_code=403, detail="Cross-tenant path traversal blocked")
                 if cand.is_file():
                     target = cand
             if target is None:
@@ -455,7 +473,11 @@ async def inspect_json_structure(
                     matches = [f for f in all_json if rx.search(f.name)]
                 else:
                     glob_pat = file_name if (file_name and any(ch in file_name for ch in "*?[]")) else "*"
-                    matches = sorted(f for f in folder.glob(glob_pat) if f.is_file() and f.suffix.lower() in (".json", ".jsonl", ".json5", ".ndjson"))
+                    matches = sorted(
+                        f for f in folder.glob(glob_pat)
+                        if f.is_file() and f.suffix.lower() in (".json", ".jsonl", ".json5", ".ndjson")
+                        and (sp.mode != "saas" or f.resolve().is_relative_to(sp.root))
+                    )
                 if matches:
                     target = matches[0]
                     available_files = [f.name for f in matches]
@@ -541,17 +563,20 @@ async def list_connector_directory_files(
     conn = await load_connector(connector_id, org_id=ctx.org_id, project_id=ctx.project_id)
     if not conn:
         raise HTTPException(status_code=404, detail="Connector not found")
+    sp = StorageProvider(ctx)
     cc = conn.get("config") or {}
     folder_str = str(cc.get("directory") or cc.get("folder_path") or cc.get("base_path") or cc.get("dir") or "").strip()
     direct_str = str(cc.get("file_path") or cc.get("path") or "").strip()
     target_dir = None
-    if folder_str and Path(folder_str).is_dir():
-        target_dir = Path(folder_str)
+    if folder_str:
+        cand_dir = sp.resolve_path(folder_str) if sp.mode == "saas" else Path(folder_str)
+        if cand_dir.is_dir():
+            target_dir = cand_dir
     elif direct_str:
-        p_direct = Path(direct_str)
+        p_direct = sp.resolve_path(direct_str) if sp.mode == "saas" else Path(direct_str)
         if p_direct.is_dir():
             target_dir = p_direct
-        elif p_direct.parent.is_dir():
+        elif p_direct.parent.is_dir() and (sp.mode != "saas" or p_direct.parent.resolve().is_relative_to(sp.root)):
             target_dir = p_direct.parent
     if not target_dir or not target_dir.is_dir():
         return {"files": []}
@@ -565,15 +590,19 @@ async def locate_sample_directory(
     file_size: int = -1,
     ctx: ProjectContext = Depends(require_permission("files:read")),
 ):
+    sp = StorageProvider(ctx)
     target_name = Path(file_name).name
     if not target_name:
         return {"directory": ""}
-    roots: list[Path] = []
-    for base in [Path.cwd(), Path.cwd().parent, Path(r"C:\python\LoadAI")]:
-        for sub in ("Samples", "samples", "data", "uploads"):
-            cand = (base / sub).resolve()
-            if cand.is_dir() and cand not in roots:
-                roots.append(cand)
+    if sp.mode == "saas":
+        roots: list[Path] = [sp.root]
+    else:
+        roots = []
+        for base in [Path.cwd(), Path.cwd().parent, Path(r"C:\python\LoadAI")]:
+            for sub in ("Samples", "samples", "data", "uploads"):
+                cand = (base / sub).resolve()
+                if cand.is_dir() and cand not in roots:
+                    roots.append(cand)
     matches: list[Path] = []
     for r in roots:
         try:
@@ -586,4 +615,7 @@ async def locate_sample_directory(
             continue
         if matches:
             break
+    if sp.mode == "saas":
+        rel_matches = ["" if m == sp.root else m.relative_to(sp.root).as_posix() for m in matches]
+        return {"directory": rel_matches[0] if rel_matches else "", "candidates": rel_matches}
     return {"directory": str(matches[0]) if matches else "", "candidates": [str(m) for m in matches]}

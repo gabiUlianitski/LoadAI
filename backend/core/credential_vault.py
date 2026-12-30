@@ -53,6 +53,65 @@ def decrypt_secrets(encrypted_blob: bytes | None) -> dict[str, Any]:
     return json.loads(_fernet().decrypt(raw).decode("utf-8"))
 
 
+_ENC_PREFIX = "enc:"
+
+
+def encrypt_text(value: str | None) -> str | None:
+    if not value:
+        return value
+    if value.startswith(_ENC_PREFIX):
+        return value
+    return _ENC_PREFIX + _fernet().encrypt(value.encode("utf-8")).decode("utf-8")
+
+
+def decrypt_text(value: str | None) -> str | None:
+    if not value or not isinstance(value, str):
+        return value
+    if not value.startswith(_ENC_PREFIX):
+        return value
+    return _fernet().decrypt(value[len(_ENC_PREFIX):].encode("utf-8")).decode("utf-8")
+
+
+def extract_uri_passwords(config_dict: dict[str, Any], credentials: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Move any plain-text password out of connection URIs in config into encrypted credentials."""
+    from urllib.parse import urlsplit, urlunsplit
+    clean_cfg = dict(config_dict or {})
+    clean_creds = dict(credentials or {})
+    for key in ("connection_uri", "uri", "dsn", "connection_string"):
+        val = clean_cfg.get(key)
+        if not isinstance(val, str) or "://" not in val or "@" not in val:
+            continue
+        parsed = urlsplit(val)
+        if parsed.password and parsed.password != "****" and not parsed.password.startswith("****"):
+            clean_creds[f"_uri_pw_{key}"] = parsed.password
+            host = parsed.hostname or ""
+            if ":" in host and not host.startswith("["):
+                host = f"[{host}]"
+            port = f":{parsed.port}" if parsed.port else ""
+            user = f"{parsed.username}:****@" if parsed.username else "****@"
+            clean_cfg[key] = urlunsplit((parsed.scheme, f"{user}{host}{port}", parsed.path, parsed.query, parsed.fragment))
+    return clean_cfg, clean_creds
+
+
+def restore_uri_passwords(config_dict: dict[str, Any], credentials: dict[str, Any]) -> dict[str, Any]:
+    """Restore encrypted URI passwords into an internal (in-memory) config dict."""
+    from urllib.parse import urlsplit, urlunsplit
+    out = dict(config_dict or {})
+    for key in ("connection_uri", "uri", "dsn", "connection_string"):
+        pw = (credentials or {}).get(f"_uri_pw_{key}")
+        val = out.get(key)
+        if pw and isinstance(val, str) and "://" in val and "@" in val:
+            parsed = urlsplit(val)
+            if parsed.password == "****":
+                host = parsed.hostname or ""
+                if ":" in host and not host.startswith("["):
+                    host = f"[{host}]"
+                port = f":{parsed.port}" if parsed.port else ""
+                user = f"{parsed.username}:{pw}@" if parsed.username else f"{pw}@"
+                out[key] = urlunsplit((parsed.scheme, f"{user}{host}{port}", parsed.path, parsed.query, parsed.fragment))
+    return out
+
+
 def hydrate_connector_config(
     config_json: dict[str, Any] | str | None,
     encrypted_secrets: bytes | None,

@@ -229,3 +229,62 @@ async def test_replace_commits_once_on_every_database(monkeypatch, provider, cle
     monkeypatch.setattr(rdb, "_open_blocking_conn", lambda *a, **k: conn)
     await load({"provider": provider, "config": {}}, "replace", [1], [2])
     assert conn.log == [clear, "INSERT", "INSERT", "COMMIT"]
+
+
+# --- D4: no silent hash vectors by default ---
+
+def test_hash_fallback_is_off_by_default(monkeypatch):
+    import builtins
+    import engine.embeddings as emb
+
+    monkeypatch.delenv("EMBEDDING_ALLOW_HASH_FALLBACK", raising=False)
+    monkeypatch.setattr(emb, "_embed_fastembed_sync", lambda *a, **k: None)
+    real_import = builtins.__import__
+
+    def no_st(name, *args, **kwargs):
+        if name == "sentence_transformers":
+            raise ImportError("no sentence_transformers")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", no_st)
+    with pytest.raises(RuntimeError, match="No lightweight embedding runtime available"):
+        emb.embed_texts_sync("sentence-transformers/all-MiniLM-L6-v2", ["hello"], dimensions=384)
+
+
+# --- D6: RDB target keeps columns that appear only in later rows ---
+
+async def test_rdb_target_keeps_columns_from_later_rows(alice, tmp_path):
+    from core.tenancy import tenant_scope
+    from workflow_components.vector.data_io import RelationalDBTargetComponent
+
+    db_path = tmp_path / "later_cols.db"
+    conn = await alice.create_connector("SQLiteLater", category="rdb", provider="sqlite", config={"file_path": str(db_path)})
+    rows = [{"id": 1, "name": "first"}, {"id": 2, "name": "second", "extra": "kept"}]
+    with tenant_scope(alice.org_id, alice.project_id):
+        res = await RelationalDBTargetComponent().execute(
+            {"records": rows},
+            {"connector_id": conn["id"], "table_name": "items", "auto_create_table": True, "write_mode": "append"},
+        )
+    assert res.success, res.error
+    with sqlite3.connect(db_path) as c:
+        got = c.execute("SELECT id, name, extra FROM items ORDER BY id").fetchall()
+    assert got == [("1", "first", None), ("2", "second", "kept")]
+
+
+# --- D7: PUT /api/variables bulk replace works and stays inside one project ---
+
+async def test_put_global_variables_updates_and_isolates_projects(alice, bob):
+    await bob.request("POST", "/api/variables", json={"name": "bob_var", "currentValue": "keep"})
+    res = await alice.request("PUT", "/api/variables", json={"variables": [
+        {"name": "alpha", "currentValue": "1"},
+        {"name": "beta", "currentValue": "2"},
+    ]})
+    assert res.status_code == 200, res.text
+    assert sorted(v["name"] for v in (await alice.request("GET", "/api/variables")).json()["variables"]) == ["alpha", "beta"]
+
+    res2 = await alice.request("PUT", "/api/variables", json={"variables": [{"name": "alpha", "currentValue": "99"}]})
+    assert res2.status_code == 200, res2.text
+    alice_vars = (await alice.request("GET", "/api/variables")).json()["variables"]
+    assert [(v["name"], v["currentValue"]) for v in alice_vars] == [("alpha", "99")]
+    bob_vars = (await bob.request("GET", "/api/variables")).json()["variables"]
+    assert [(v["name"], v["currentValue"]) for v in bob_vars] == [("bob_var", "keep")]

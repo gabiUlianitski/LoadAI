@@ -133,6 +133,7 @@ def _iso(value: Any) -> Optional[str]:
 
 
 def row_to_internal(row: Any) -> Dict[str, Any]:
+    from core.credential_vault import restore_uri_passwords
     config = _loads(row["config_json"])
     enc_blob = row["encrypted_secrets"] if "encrypted_secrets" in row else None
     creds = decrypt_secrets(enc_blob) if enc_blob else _loads(row["credentials_json"])
@@ -143,7 +144,7 @@ def row_to_internal(row: Any) -> Dict[str, Any]:
         "name": row["name"],
         "category": row["category"],
         "provider": row["provider"],
-        "config": _redact_config_secrets(config),
+        "config": restore_uri_passwords(_redact_config_secrets(config), creds),
         "credentials": creds,
         "dimensions": None,
         "status": row["status"] or "untested",

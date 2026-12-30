@@ -29,12 +29,13 @@ def model_calibrations(model_id: str) -> List[Dict[str, Any]]:
 
 def row_to_model(row: Any, include_secret: bool = False, project_id: Any = None) -> Dict[str, Any]:
     """`project_id` is the reader: a standard model is shown without the key and address its owner saved on it."""
+    from core.credential_vault import decrypt_text
     row = dict(row)
     shared = project_id is not None and str(row["project_id"]) != str(project_id)
     if shared:
         row["api_key"] = row["base_url"] = None
     cal = model_calibrations(row["model_id"])
-    raw_key = row["api_key"] if "api_key" in row else None
+    raw_key = decrypt_text(row["api_key"]) if "api_key" in row else None
     out: Dict[str, Any] = {
         "id": row["id"], "name": row["name"], "model_id": row["model_id"],
         "provider": row["provider"], "provider_label": PROVIDERS.get(row["provider"], row["provider"]),

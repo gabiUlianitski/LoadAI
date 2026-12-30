@@ -186,3 +186,34 @@ async def test_copy_needs_access_to_both_projects(alice, bob):
     assert (await alice.request("POST", url, json={"target_project_id": "nonsense"})).status_code == 400
     developer = await alice.add_member("developer")
     assert (await developer.request("POST", url, json=body)).status_code == 200
+
+
+# --- S13: jobs stay on the owning customer's worker; SaaS blocks host process controls ---
+
+async def test_dispatcher_never_assigns_job_to_another_orgs_worker(alice, bob, db):
+    from services.job_dispatcher import dispatch_pending_jobs
+
+    bob_srv = (await server(bob)).json()["name"]
+    flow_id = await alice.create_flow("AliceJob")
+    await db.execute(
+        "INSERT INTO flw_worker_nodes (worker_id, hostname, worker_group, status, last_heartbeat, max_concurrent_jobs) VALUES ($1, 'h', 'default', 'online', NOW(), 4)",
+        bob_srv,
+    )
+    job_id = await db.fetchval(
+        "INSERT INTO flw_job_queue (flow_id, flow_name, org_id, project_id, status) VALUES ($1, 'AliceJob', $2, $3, 'pending') RETURNING id",
+        flow_id, alice.org_id, alice.project_id,
+    )
+    try:
+        await dispatch_pending_jobs()
+        row = await db.fetchrow("SELECT status, assigned_worker FROM flw_job_queue WHERE id = $1", job_id)
+        assert row["status"] == "pending" and row["assigned_worker"] is None
+    finally:
+        await db.execute("DELETE FROM flw_job_queue WHERE id = $1", job_id)
+        await db.execute("DELETE FROM flw_worker_nodes WHERE worker_id = $1", bob_srv)
+
+
+async def test_saas_blocks_server_start_stop_and_provision(alice, no_processes):
+    inst_id = (await server(alice)).json()["id"]
+    for action in ("start", "stop", "provision"):
+        res = await alice.request("POST", f"/orgs/{alice.org_id}/server-instances/{inst_id}/{action}")
+        assert res.status_code == 403, f"{action} -> {res.status_code} {res.text}"

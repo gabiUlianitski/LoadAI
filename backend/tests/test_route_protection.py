@@ -48,9 +48,11 @@ def test_mcp_stdio_setting(monkeypatch, mode, override, allowed):
 
 # --- flow ownership -------------------------------------------------------------
 
-async def test_poll_event_rejects_another_customers_flow(alice, bob, tmp_path):
-    (tmp_path / "new.csv").write_text("a\n1\n")
-    body = {"watch_target": str(tmp_path), "run_workflow": False}
+async def test_poll_event_rejects_another_customers_flow(alice, bob, storage_root):
+    inbox = storage_root / "orgs" / alice.org_id / "projects" / alice.project_id / "inbox"
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / "new.csv").write_text("a\n1\n")
+    body = {"watch_target": "inbox", "run_workflow": False}
     flow_id = await alice.create_flow("Watched")
     assert (await bob.request("POST", "/custom-apis/poll-event", json={**body, "flow_id": flow_id})).status_code == 404
     own = await alice.request("POST", "/custom-apis/poll-event", json={**body, "flow_id": flow_id})

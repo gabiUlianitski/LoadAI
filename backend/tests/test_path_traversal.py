@@ -1,8 +1,6 @@
 """In SaaS mode, file access must stay inside the project's own storage folder."""
 import pytest
 
-from support.markers import known_bug
-
 pytestmark = pytest.mark.security
 
 REJECTED = {400, 403, 404}
@@ -66,7 +64,7 @@ async def test_upload_rejects_executable_types(alice):
 
 
 @pytest.mark.parametrize("url", [
-    pytest.param(url, marks=known_bug("connector folders are not limited to the tenant's storage"), id=url.split("/")[3])
+    pytest.param(url, id=url.split("/")[3])
     for url in [
         "/api/filesystem/connector-preview/{id}",
         "/api/filesystem/connector-files/{id}",
@@ -76,4 +74,43 @@ async def test_upload_rejects_executable_types(alice):
 async def test_connector_cannot_read_server_folders(alice, outside, url):
     conn = await alice.create_connector("Outside", config={"directory": str(outside)})
     res = await alice.request("GET", url.format(id=conn["id"]))
+    assert res.status_code in REJECTED
     assert "server-secret" not in res.text and "server.csv" not in res.text
+
+
+async def test_folder_event_trigger_cannot_read_or_delete_outside_storage(alice, outside):
+    target = outside / "server.csv"
+    res = await alice.request("POST", "/custom-apis/poll-event", json={
+        "platform": "Local Folder (New File)",
+        "watch_target": str(outside),
+        "event_filter": "*.csv",
+        "run_workflow": False,
+        "delete_after_execution": True,
+    })
+    assert res.status_code in REJECTED
+    assert target.is_file()
+
+
+async def test_workflow_log_file_cannot_write_outside_storage(alice, outside, storage_root):
+    outside_log = outside / "pwned.jsonl"
+    flow_id = await alice.create_flow("LogEscape", properties={
+        "logging": {"storage_target": "file", "override_mode": "override", "level": "normal", "file_path": str(outside_log)},
+    })
+    res = await alice.request("POST", f"/state-flows/{flow_id}/logs", json={"status": "completed", "payload": {"x": 1}})
+    assert res.status_code in REJECTED
+    assert not outside_log.exists()
+
+    safe_flow = await alice.create_flow("LogInside", properties={
+        "logging": {"storage_target": "file", "override_mode": "override", "level": "normal", "file_path": "logs/run.jsonl"},
+    })
+    ok = await alice.request("POST", f"/state-flows/{safe_flow}/logs", json={"status": "completed", "payload": {"x": 1}})
+    assert ok.status_code == 200, ok.text
+    assert (storage_root / "orgs" / alice.org_id / "projects" / alice.project_id / "logs" / "run.jsonl").is_file()
+
+
+async def test_self_hosted_mode_keeps_local_folder_access(alice, outside, monkeypatch):
+    monkeypatch.setenv("DEPLOYMENT_MODE", "self_hosted")
+    conn = await alice.create_connector("LocalFolder", config={"directory": str(outside)})
+    res = await alice.request("GET", f"/api/filesystem/connector-files/{conn['id']}")
+    assert res.status_code == 200, res.text
+    assert "server.csv" in res.json()["files"]

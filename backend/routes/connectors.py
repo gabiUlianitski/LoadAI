@@ -181,12 +181,15 @@ async def create_connector_table(payload: Dict[str, Any] = Body(default={}), ctx
     except Exception as exc: raise HTTPException(status_code=400, detail=f"Failed to create table: {exc}")
     return {"created": True, "table_name": eff_t, "ddl": ddl}
 
+_OAUTH_PENDING_STATES: Dict[str, Dict[str, Any]] = {}
+
+
 @router.post("/google/oauth/start")
 async def google_oauth_start(
     payload: Dict[str, Any] = Body(default={}),
     ctx: ProjectContext = Depends(require_permission("connectors:write")),
 ):
-    import base64, os
+    import os, secrets, time
     from urllib.parse import urlencode
     def _clean(val: Any) -> str:
         s = str(val or "").strip()
@@ -221,22 +224,28 @@ async def google_oauth_start(
         "https://www.googleapis.com/auth/userinfo.email",
         "https://www.googleapis.com/auth/gmail.modify" if provider == "gmail" else "https://www.googleapis.com/auth/spreadsheets",
     ]
-    state_raw = json.dumps({"org_id": str(ctx.org_id), "project_id": str(ctx.project_id), "user_id": str(getattr(ctx, "user_id", "") or ""), "provider": provider, "connector_id": connector_id, "name": name, "client_id": cid_val, "client_secret": csec_val}, default=str)
-    state = base64.urlsafe_b64encode(state_raw.encode()).decode()
+    now = time.time()
+    for k in [k for k, v in _OAUTH_PENDING_STATES.items() if v.get("expires_at", 0) < now]:
+        _OAUTH_PENDING_STATES.pop(k, None)
+    state = secrets.token_urlsafe(32)
+    _OAUTH_PENDING_STATES[state] = {
+        "org_id": str(ctx.org_id), "project_id": str(ctx.project_id), "user_id": str(getattr(ctx, "user_id", "") or ""),
+        "provider": provider, "connector_id": connector_id, "name": name,
+        "client_id": cid_val, "client_secret": csec_val, "expires_at": now + 600,
+    }
     params = urlencode({"client_id": cid_val, "redirect_uri": redirect_uri, "response_type": "code", "scope": " ".join(scopes), "access_type": "offline", "prompt": "consent", "state": state})
     return {"auth_url": f"https://accounts.google.com/o/oauth2/v2/auth?{params}"}
 
 
 @router.get("/google/oauth/callback")
 async def google_oauth_callback(code: str = "", state: str = "", error: str = ""):
-    import base64, os, httpx
+    import os, time, httpx
     from fastapi.responses import HTMLResponse
     if error:
         return HTMLResponse(f"<script>window.opener?.postMessage({{type:'google-oauth-error',error:{json.dumps(error)}}},'*');window.close();</script><p>Google OAuth error: {error}</p>")
-    try:
-        st = json.loads(base64.urlsafe_b64decode(state + "===").decode())
-    except Exception:
-        raise HTTPException(status_code=400, detail="Invalid OAuth state")
+    st = _OAUTH_PENDING_STATES.pop(state, None)
+    if not st or st.get("expires_at", 0) < time.time():
+        raise HTTPException(status_code=400, detail="Invalid or expired OAuth state")
     client_id = str(st.get("client_id") or os.getenv("GOOGLE_CLIENT_ID") or "").strip()
     client_secret = str(st.get("client_secret") or os.getenv("GOOGLE_CLIENT_SECRET") or "").strip()
     redirect_uri = str(os.getenv("GOOGLE_OAUTH_REDIRECT_URI") or "http://localhost:8000/api/connectors/google/oauth/callback").strip()
@@ -370,9 +379,11 @@ async def create_connector(
     if not name:
         raise HTTPException(status_code=400, detail="name is required")
     _validate_provider(connector.category, connector.provider)
+    from core.credential_vault import extract_uri_passwords
     config = _clean_config(connector.config)
     credentials = merge_credentials({}, connector.credentials or {})
     config = _check_supabase_https(connector.provider, config, credentials)
+    config, credentials = extract_uri_passwords(config, credentials)
     enc_blob = encrypt_credentials_blob(credentials)
     await ensure_integrations_category_allowed()
 
@@ -412,9 +423,11 @@ async def update_connector(
         current = row_to_internal(row)
         provider = update.provider or current["provider"]
         _validate_provider(current["category"], provider)
+        from core.credential_vault import extract_uri_passwords
         config = merge_config(current["config"], _clean_config(update.config)) if update.config is not None else current["config"]
         credentials = merge_credentials(current["credentials"], update.credentials)
         config = _check_supabase_https(provider, config, credentials)
+        config, credentials = extract_uri_passwords(config, credentials)
         name = update.name.strip() if update.name is not None else current["name"]
         if not name:
             raise HTTPException(status_code=400, detail="name is required")

@@ -698,8 +698,19 @@ async def api_create_server_instance(
     finally:
         await conn.close()
 
+def _require_self_hosted_server_ops() -> None:
+    import os
+    from services.storage_provider import is_saas_mode
+    if is_saas_mode() and os.getenv("ALLOW_SAAS_SERVER_CONTROL", "false").lower() != "true":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Starting, stopping, or provisioning server processes is restricted to the platform operator in SaaS mode",
+        )
+
+
 @router.post("/server-instances/{instance_id}/start")
 async def api_start_server_instance(org_id: str, instance_id: int, ctx: OrgContext = Depends(_own_server)):
+    _require_self_hosted_server_ops()
     from services.server_manager import start_server_instance
     try:
         return await start_server_instance(instance_id)
@@ -708,6 +719,7 @@ async def api_start_server_instance(org_id: str, instance_id: int, ctx: OrgConte
 
 @router.post("/server-instances/{instance_id}/stop")
 async def api_stop_server_instance(org_id: str, instance_id: int, ctx: OrgContext = Depends(_own_server)):
+    _require_self_hosted_server_ops()
     from services.server_manager import stop_server_instance
     try:
         return await stop_server_instance(instance_id)
@@ -727,6 +739,7 @@ async def api_delete_server_instance(org_id: str, instance_id: int, ctx: OrgCont
 
 @router.post("/server-instances/{instance_id}/provision")
 async def api_provision_server_instance(org_id: str, instance_id: int, ctx: OrgContext = Depends(_own_server)):
+    _require_self_hosted_server_ops()
     from services.server_manager import provision_server_instance
     try:
         return await provision_server_instance(instance_id)

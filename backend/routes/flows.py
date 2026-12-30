@@ -766,10 +766,14 @@ async def record_flow_execution_log(flow_id: int, body: FlowLogCreate, ctx: Proj
                 flow_id, row["flow_name"], body.status, effective_level, storage_target, json.dumps(record["payload"], default=str),
             )
         if storage_target in ("file", "both") and logging_cfg.get("file_path"):
-            fp = str(logging_cfg["file_path"]).strip()
-            if os.path.dirname(fp):
-                os.makedirs(os.path.dirname(fp), exist_ok=True)
-            with open(fp, "a", encoding="utf-8") as lf:
+            from pathlib import Path
+            from services.storage_provider import StorageProvider
+            raw_fp = str(logging_cfg["file_path"]).strip()
+            sp = StorageProvider(ctx)
+            log_path = sp.resolve_path(raw_fp) if sp.mode == "saas" else Path(raw_fp)
+            if log_path.parent:
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(log_path, "a", encoding="utf-8") as lf:
                 lf.write(json.dumps(record, default=str) + "\n")
         return {"id": log_id, "logged": True, "storage_target": storage_target, "log_level": effective_level}
     finally:

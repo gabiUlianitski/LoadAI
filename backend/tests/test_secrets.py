@@ -7,7 +7,6 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 
 from core.credential_vault import decrypt_secrets, split_and_encrypt_config
-from support.markers import known_bug
 
 pytestmark = pytest.mark.security
 
@@ -72,7 +71,6 @@ async def test_password_in_connection_uri_is_masked_in_responses(alice):
     assert "hunter2pw" not in (await alice.request("GET", "/api/connectors")).text
 
 
-@known_bug("a password inside connection_uri is stored in plain text in config_json")
 async def test_password_in_connection_uri_is_encrypted_at_rest(alice, db):
     conn = await alice.create_connector(
         "URI", category="db", provider="pgvector", config={"connection_uri": "postgresql://u:hunter2pw@db.example.com/x"},
@@ -80,7 +78,6 @@ async def test_password_in_connection_uri_is_encrypted_at_rest(alice, db):
     assert "hunter2pw" not in (await _stored(db, conn["id"]))["config_json"]
 
 
-@known_bug("embedding model API keys are stored in plain text")
 async def test_model_api_key_is_encrypted_at_rest(alice, db, secret):
     res = await alice.request("POST", "/api/models", json={
         "name": "Keyed", "model_id": f"keyed/{uuid.uuid4().hex}", "provider": "openai", "dimensions": 8, "api_key": secret,
@@ -91,8 +88,8 @@ async def test_model_api_key_is_encrypted_at_rest(alice, db, secret):
     assert await db.fetchval("SELECT api_key FROM embedding_models WHERE id = $1", res.json()["model"]["id"]) != secret
 
 
-@known_bug("the Google OAuth client secret is put in the browser URL inside the unsigned state value")
 async def test_oauth_state_does_not_expose_client_secret(alice, secret):
     res = await alice.request("POST", "/api/connectors/google/oauth/start", json={"client_id": "cid", "client_secret": secret})
     state = parse_qs(urlparse(res.json()["auth_url"]).query)["state"][0]
-    assert secret not in base64.urlsafe_b64decode(state + "===").decode()
+    assert secret not in state
+    assert secret not in res.json()["auth_url"]

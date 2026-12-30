@@ -243,7 +243,7 @@ def embed_texts_sync(
                     if _line.strip().startswith("EMBEDDING_ALLOW_HASH_FALLBACK="):
                         _allow_hash = _line.split("=", 1)[1].strip()
                         break
-    if (_allow_hash or "true").lower() == "true":
+    if (_allow_hash or "false").lower() == "true":
         return _embed_hash_fallback(texts, dimensions=int(dimensions or 384))
 
     raise RuntimeError(

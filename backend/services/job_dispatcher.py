@@ -202,16 +202,18 @@ async def dispatch_pending_jobs() -> int:
     try:
         await ensure_queue_tables(conn)
         workers = await conn.fetch("""
-            SELECT worker_id, hostname, worker_group, cpu_percent, memory_percent, active_jobs, max_concurrent_jobs
-            FROM flw_worker_nodes
-            WHERE status = 'online' AND last_heartbeat >= NOW() - INTERVAL '15 seconds'
+            SELECT w.worker_id, w.hostname, w.worker_group, w.cpu_percent, w.memory_percent, w.active_jobs, w.max_concurrent_jobs,
+                   s.org_id AS owner_org_id, s.project_id AS owner_project_id
+            FROM flw_worker_nodes w
+            LEFT JOIN flw_server_instances s ON s.name = w.worker_id
+            WHERE w.status = 'online' AND w.last_heartbeat >= NOW() - INTERVAL '15 seconds'
         """)
         if not workers:
             return 0
 
         worker_map = {w["worker_id"]: dict(w) for w in workers}
         pending = await conn.fetch("""
-            SELECT id, flow_id, flow_name, target_worker
+            SELECT id, flow_id, flow_name, org_id, project_id, target_worker
             FROM flw_job_queue
             WHERE status = 'pending'
             ORDER BY priority ASC, created_at ASC
@@ -219,19 +221,32 @@ async def dispatch_pending_jobs() -> int:
             FOR UPDATE SKIP LOCKED
         """)
 
+        def _worker_matches_job(w: dict, job: Any) -> bool:
+            w_org = str(w.get("owner_org_id") or "").strip()
+            if not w_org:
+                return True  # Platform-level shared worker
+            j_org = str(job["org_id"] or "").strip()
+            if w_org != j_org:
+                return False
+            w_proj = str(w.get("owner_project_id") or "").strip()
+            j_proj = str(job["project_id"] or "").strip()
+            return not w_proj or w_proj == j_proj
+
         for job in pending:
             explicit = str(job["target_worker"] or "").strip()
             chosen_id: Optional[str] = None
             reason = ""
             if explicit:
                 w = worker_map.get(explicit)
-                if w and int(w["active_jobs"]) < int(w["max_concurrent_jobs"]):
+                if w and _worker_matches_job(w, job) and int(w["active_jobs"]) < int(w["max_concurrent_jobs"]):
                     chosen_id = explicit
                     reason = f"explicit target override ({explicit})"
             else:
                 eligible = [
                     w for w in worker_map.values()
-                    if w.get("worker_group") != "controller" and int(w["active_jobs"]) < int(w["max_concurrent_jobs"])
+                    if w.get("worker_group") != "controller"
+                    and _worker_matches_job(w, job)
+                    and int(w["active_jobs"]) < int(w["max_concurrent_jobs"])
                 ]
                 if eligible:
                     best = min(eligible, key=lambda w: (float(w["cpu_percent"]) * 0.5) + (float(w["memory_percent"]) * 0.3) + (int(w["active_jobs"]) * 10.0))

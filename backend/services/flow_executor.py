@@ -76,19 +76,22 @@ async def _resolve_matched_source_files(cfg: Dict[str, Any]) -> List[str]:
     connector = await load_connector(cfg.get("connector_id"))
     if not connector:
         return []
+    from services.storage_provider import is_saas_mode, resolve_project_path, ensure_in_project_storage
     c_cfg = connector.get("config") or {}
     c_dir = str(c_cfg.get("directory") or c_cfg.get("folder_path") or c_cfg.get("base_path") or "").strip()
     pat = str(cfg.get("file_pattern") or cfg.get("source_file") or cfg.get("filename") or cfg.get("file_name") or c_cfg.get("file_pattern") or "").strip()
-    if not c_dir or not Path(c_dir).is_dir() or not pat:
+    if not c_dir or not pat:
         return []
-    folder = Path(c_dir)
+    folder = resolve_project_path(c_dir) if is_saas_mode() else Path(c_dir)
+    if not folder.is_dir():
+        return []
     all_f = sorted(f for f in folder.iterdir() if f.is_file() and not f.name.startswith("."))
     if pat.startswith("re:"):
         rx = re.compile(pat[3:], re.IGNORECASE)
         return [f.name for f in all_f if rx.search(f.name)]
     if any(ch in pat for ch in "*?[]"):
         return [f.name for f in sorted(folder.glob(pat)) if f.is_file()]
-    cand = folder / pat
+    cand = ensure_in_project_storage(folder / pat) if is_saas_mode() else (folder / pat)
     return [cand.name] if cand.is_file() else []
 
 
